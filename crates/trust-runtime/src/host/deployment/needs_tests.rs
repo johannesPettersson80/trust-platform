@@ -18,6 +18,7 @@ use trust_runtime_core::native::image::{
     TABLE_PREFIX_BYTES,
 };
 use trust_runtime_services::installation::encode_image;
+use trust_runtime_services::project_clients::ProjectClients;
 
 use super::super::{online_change, program};
 use super::*;
@@ -208,7 +209,8 @@ fn sent_to(
 fn installed(capabilities: Value, container: &[u8]) -> (String, Vec<String>) {
     let wait = Duration::from_secs(1);
     sent_to(capabilities, |client| {
-        program(client, container, false, wait, wait).map(|_| ())
+        let project = ProjectClients::default();
+        program(client, container, &project, false, wait, wait).map(|_| ())
     })
 }
 

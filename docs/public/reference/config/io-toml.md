@@ -57,7 +57,7 @@ drivers = [
 Each entry takes `name`, `params` and, optionally, `enabled`. An entry with
 `enabled = false` stays in the file, but the runtime does not start that
 driver, and neither its start nor `trust-runtime validate` checks the driver's
-parameters. Devices & Connections' **Disable** writes it, and its **Enable**
+parameters. **Turn off** in Devices & Connections writes it, and **Turn on**
 turns the driver back on; an edit from the command line,
 `trust-runtime comm apply --action edit`, keeps it disabled. A save from the Web
 IDE's Settings tab, or of a module's settings or an MQTT, Modbus/TCP or EtherCAT
@@ -248,6 +248,10 @@ tls_client_cert_path = "/etc/trust/certs/runtime-client.pem"
 tls_client_key_path = "/etc/trust/private/runtime-client-key.pem"
 tls_alpn = ["mqtt"]
 ```
+
+A relative path of these files starts in the project folder:
+`tls_ca_path = "certs/mqtt-ca.pem"` is the file `certs/mqtt-ca.pem` of the
+project.
 
 MQTT TLS uses the broker host name as the TLS server name/SNI value, so the
 broker's certificate must name that host: a DNS name, or an IP address among its

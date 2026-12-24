@@ -29,7 +29,7 @@ package "trust-lsp crate" as lsp #LightGreen {
 package "trust-devices crate" as devices #Wheat {
     component "Controller bar rules\n(state words, controls and reasons,\nconfirmations, requests, next step;\nthe panel's program controls)" as rules <<controller.rs>>
     component "One request to a runtime\n(the bar's and the panel's)" as sending <<controller/sending.rs>>
-    component "Runtime inspector on the active canvas\n(Devices & Connections)" as inspector <<canvas/controls.rs>>
+    component "A runtime's panel on the canvas\n(Devices & Connections)" as inspector <<view/lifecycle.rs>>
     component "Runtime status reader" as status <<view/status.rs>>
     component "The bar's words" as words <<texts/controller.rs>>
 }
@@ -53,8 +53,8 @@ values --> session : match online connection
 values --> runtime : variables.read on the selected link
 bar --> commands : the selected target's facts;\nthe chosen control and its confirmation
 statusbar ..> bar : the same answer
-surfaces --> commands : controllerConnect, controllerAccept,\ncontrollerDisconnect, controllerInspector and controllerAct
-surfaces --> inspector : devicesTopology with the selected\ncontroller's controls and identity
+surfaces --> commands : controllerConnect, controllerAccept,\ncontrollerDisconnect and controllerAct
+surfaces --> inspector : devicesView and devicesAct,\nwith the connection and the run target
 inspector --> rules : same enabled actions and reasons
 commands --> sending : takes the runtime's right\nbefore it reads the target again
 deploy --> sending

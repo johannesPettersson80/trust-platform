@@ -312,7 +312,7 @@ fn the_json_lines_carry_the_terminals_words_and_an_install_ends_without_its_toke
     assert_eq!(
         install.text(&Event::Failed {
             step: Step::Connect,
-            error: String::from("192.168.7.2 does not answer on port 22"),
+            error: String::from("The connection to 192.168.7.2 was lost. Try again."),
         }),
         None
     );

@@ -6,14 +6,18 @@
 use std::collections::BTreeSet;
 
 use smol_str::SmolStr;
+use trust_hir::types::TypeRegistry;
+use trust_hir::{Type, TypeId};
 
 use super::super::classes::Owner;
 use super::super::dispatch::{body_function, virtual_function};
+use super::super::front::Front;
 use super::super::lower::Need;
 use super::super::model::Model;
 use super::super::rust_pous::StructuredTextUse;
 use super::super::types::{mangle, Kind, Ty, Types};
 use super::super::NativeError;
+use super::rust_shared;
 use super::st_bindings::{
     field_name, load, parameters, returned, rust_type, store, Parameters, Returned, Scope,
 };
@@ -39,6 +43,57 @@ pub(super) struct HeldMember {
     rust: String,
     /// Its type.
     pub(super) ty: Ty,
+    /// Whether its address overlaps another variable's (specification 44 §7.7).
+    shares: bool,
+}
+
+/// Whether the block with the inputs `inputs` has one whose address overlaps another variable's.
+/// Its binding then remembers in `__given` the inputs as the block last had them, so that only
+/// those that the Rust POU changed since go to the instance ([`rust_shared`]).
+fn remembers(inputs: &[HeldMember]) -> bool {
+    inputs.iter().any(|input| input.shares)
+}
+
+/// The type of the instances of `owner`, a Structured Text block or class that the project's crate
+/// names: the program's, or the one a field of a Rust function block holds, laid out here when no
+/// program has an instance of that block, since the crate is compiled as a whole (RU-38). `None` when no
+/// field holds one.
+///
+/// # Errors
+///
+/// [`NativeError`] for a type the generator does not compile.
+pub(super) fn held_type<'a>(
+    front: &Front,
+    model: &mut Model<'a>,
+    owner: Owner<'a>,
+) -> Result<Option<Ty>, NativeError> {
+    if let Some(ty) = model.types.by_rust(&owner.rust()) {
+        return Ok(Some(ty));
+    }
+    let held = front.rust.keys().any(|rust| {
+        let fields = model.types.owner(rust).map_or(&[][..], Owner::vars);
+        fields
+            .iter()
+            .any(|field| is_instance(model.types.registry(), field.type_id, owner.name()))
+    });
+    if !held {
+        return Ok(None);
+    }
+    model.types.class_like(owner).map(Some)
+}
+
+/// Whether a variable of the type `id` is an instance of the function block or the class `name`, or an
+/// array of them.
+fn is_instance(registry: &TypeRegistry, id: TypeId, name: &str) -> bool {
+    match registry.get(id) {
+        Some(Type::FunctionBlock { name: own } | Type::Class { name: own }) => {
+            own.eq_ignore_ascii_case(name)
+        }
+        Some(Type::Array { element: ty, .. } | Type::Alias { target: ty, .. }) => {
+            is_instance(registry, *ty, name)
+        }
+        _ => false,
+    }
 }
 
 /// The generated function a binding's `call` runs on an instance of the block `owner`, of type `ty`,
@@ -129,6 +184,7 @@ pub(super) fn held_members(
             cells: member.field(),
             rust,
             ty: member.ty,
+            shares: types.member_shares(member) && rust_shared::by_value(types, member.ty),
         });
     }
     Ok((inputs, outputs))
@@ -148,16 +204,51 @@ fn member_loads(types: &Types<'_>, members: &[HeldMember]) -> String {
         .join(", ")
 }
 
-/// The statements that write each of `members`, the fields of `from`, into the cells of the
-/// instance `me` (RU-39).
-fn member_stores(types: &Types<'_>, members: &[HeldMember], from: &str) -> String {
+/// The statement that writes the input `member` of a held block, a field of `now`, into the cells of
+/// the instance at `place` (RU-39); one whose address overlaps another variable's only when the
+/// block last had another value, the field of `given`.
+///
+/// # Errors
+///
+/// None: the bindings store every type that they pass.
+pub(super) fn member_store(
+    types: &Types<'_>,
+    member: &HeldMember,
+    place: &str,
+    [given, now]: [&str; 2],
+    scope: Scope,
+) -> Result<String, NativeError> {
+    let cells = format!("{place}.{}", member.cells);
+    let [given, now] = [given, now].map(|from| format!("{from}.{}", member.field));
+    if !member.shares {
+        return Ok(store(types, member.ty, &cells, &now, scope));
+    }
+    let blank = match scope {
+        Scope::Bindings => "__generated::blank",
+        Scope::Generated => "blank",
+    };
+    rust_shared::store_changed(
+        types,
+        member.ty,
+        &cells,
+        [&given, &now],
+        blank,
+        |cells, value| Ok(store(types, member.ty, cells, value, scope)),
+    )
+}
+
+/// The statements that write each of `members`, the fields of `now`, into the cells of the
+/// instance `me` (RU-39), as [`member_store`] writes one.
+fn member_stores(
+    types: &Types<'_>,
+    members: &[HeldMember],
+    [given, now]: [&str; 2],
+) -> Result<String, NativeError> {
     members
         .iter()
         .map(|member| {
-            let cells = format!("me.{}", member.cells);
-            let value = format!("{from}.{}", member.field);
-            let statement = store(types, member.ty, &cells, &value, Scope::Bindings);
-            format!("                    {statement}\n")
+            let statement = member_store(types, member, "me", [given, now], Scope::Bindings)?;
+            Ok(format!("                    {statement}\n"))
         })
         .collect()
 }
@@ -216,7 +307,7 @@ pub(super) fn block(
             .collect::<Vec<_>>()
             .join(", ")
     };
-    let stores = member_stores(&model.types, &inputs, "self.1");
+    let stores = member_stores(&model.types, &inputs, ["self.2", "self.1"])?;
     let loads = member_loads(&model.types, &outputs);
     let input_loads = member_loads(&model.types, &inputs);
     // A class has no body, so its binding has no `call` (IEC §6.6.5).
@@ -225,6 +316,17 @@ pub(super) fn block(
     } else {
         "function block"
     };
+    // The inputs as the block last had them, where its binding remembers them.
+    let when_remembered = |text: String| {
+        if remembers(&inputs) {
+            text
+        } else {
+            String::new()
+        }
+    };
+    let given_input = when_remembered(format!(", {name}_Input"));
+    let given_value = when_remembered(", self.__given".into());
+    let given_now = when_remembered("        self.__given = self.input;\n".into());
     let call = if owner.is_class() {
         String::new()
     } else {
@@ -239,7 +341,7 @@ pub(super) fn block(
     ///\n\
     /// The fault of its Structured Text, which ends the scan.\n\
     pub fn call(&mut self, cx: &mut trust_plc::Cx) -> Result<(), trust_plc::Fault> {{\n\
-        struct Call(trust_plc_abi::RefValue, {name}_Input);\n\
+        struct Call(trust_plc_abi::RefValue, {name}_Input{given_input});\n\
         impl trust_plc_abi::StructuredTextCall for Call {{\n\
             type Output = {name}_Output;\n\
             fn call(self, cx: &mut trust_plc_abi::Cx) -> Result<{name}_Output, trust_plc_abi::Fault> {{\n\
@@ -251,8 +353,8 @@ pub(super) fn block(
                 }})\n\
             }}\n\
         }}\n\
-        self.output = cx.__call_structured_text(Call(self.place, self.input))?;\n\
-        Ok(())\n\
+        self.output = cx.__call_structured_text(Call(self.place, self.input{given_value}))?;\n\
+{given_now}        Ok(())\n\
     }}\n\
 "
         )
@@ -266,7 +368,7 @@ pub struct {name} {{
     pub input: {name}_Input,
     /// Its outputs, as its last call left them.
     pub output: {name}_Output,
-    place: trust_plc_abi::RefValue,
+{given_field}    place: trust_plc_abi::RefValue,
 }}
 
 /// The inputs of [`{name}`].
@@ -283,7 +385,7 @@ impl trust_plc::Declared for {name} {{
     const DEFAULT: Self = Self {{
         input: {name}_Input {{ {input_zeros} }},
         output: {name}_Output {{ {output_zeros} }},
-        place: trust_plc_abi::RefValue::NULL_REF,
+{given_default}        place: trust_plc_abi::RefValue::NULL_REF,
     }};
 }}
 
@@ -291,7 +393,7 @@ impl {name} {{
     #[doc(hidden)]
     #[must_use]
     pub const fn __held(place: trust_plc_abi::RefValue, input: {name}_Input, output: {name}_Output) -> Self {{
-        Self {{ input, output, place }}
+        Self {{ input, output, {given_held}place }}
     }}
 
     /// The reference to the instance the binding names, which an interface the {what}
@@ -313,11 +415,11 @@ impl {name} {{
     pub fn __at(cx: &mut trust_plc_abi::Cx, place: &trust_plc_abi::RefValue, _: trust_plc_abi::Reach) -> Result<Self, trust_plc_abi::Fault> {{
         trust_plc_abi::module::with_areas(cx, |cx, areas| {{
             let me: &__generated::{cells} = areas.deref(cx, place)?;
-            Ok(Self {{
-                input: {name}_Input {{ {input_loads} }},
-                output: {name}_Output {{ {loads} }},
-                place: *place,
-            }})
+            Ok(Self::__held(
+                *place,
+                {name}_Input {{ {input_loads} }},
+                {name}_Output {{ {loads} }},
+            ))
         }})
     }}
 
@@ -328,6 +430,14 @@ impl {name} {{
         output_fields = fields(&outputs),
         input_zeros = zeros(&inputs),
         output_zeros = zeros(&outputs),
+        given_field = when_remembered(format!(
+            "    #[doc(hidden)]\n    pub __given: {name}_Input,\n"
+        )),
+        given_default = when_remembered(format!(
+            "        __given: {name}_Input {{ {} }},\n",
+            zeros(&inputs)
+        )),
+        given_held = when_remembered("__given: input, ".into()),
     ))
 }
 
@@ -395,7 +505,12 @@ fn method(
     let place = params.values.len();
     let input = place + 1;
     let (inputs, outputs) = members;
-    let stores = member_stores(&model.types, inputs, &format!("self.{input}"));
+    let given = input + 1;
+    let stores = member_stores(
+        &model.types,
+        inputs,
+        [&format!("self.{given}"), &format!("self.{input}")],
+    )?;
     let loads = member_loads(&model.types, outputs);
     let Parameters {
         signature,
@@ -416,6 +531,12 @@ fn method(
         format!("{block}_Input"),
     ]);
     values.extend(["self.place".to_string(), "self.input".to_string()]);
+    let mut given_now = "";
+    if remembers(inputs) {
+        fields.push(format!("{block}_Input"));
+        values.push("self.__given".to_string());
+        given_now = "        self.__given = self.input;\n";
+    }
     Ok(format!(
         "
     /// The method `{method}` of the block (IEC §6.6.5.4), called as Structured Text calls it on
@@ -439,7 +560,7 @@ fn method(
         }}
         let (output, result) = cx.__call_structured_text(Call({values}))?;
         self.output = output;
-        Ok({taken})
+{given_now}        Ok({taken})
     }}
 ",
         method = def.name,

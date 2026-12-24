@@ -220,10 +220,15 @@ def audit_vsix() -> dict[str, Any]:
             'scripts/wait_for_run_artifact.py \\\n            --run "${{ github.run_id }}" \\\n            --artifact "toolchain-${{ matrix.platform }}"',
             "name: toolchain-${{ matrix.platform }}\n          path: editors/vscode/bin",
             'wanted = f"extension/bin/trust-toolchain-{platform}.tar.gz"',
+            # Specification 34 TARGET-04: every package carries the firmware of each chip that truST installs.
+            '--artifact "chip-firmware-esp32c6"',
+            "name: chip-firmware-esp32c6\n          path: chip-firmware",
+            'cp -R chip-firmware/. "${programs}/firmware/"',
+            'f"extension/bin/firmware/esp32c6/{name}.bin"',
         ],
         "VSIX target contract",
     )
-    return {"targets": list(PLATFORMS), "embedded_binaries": 3, "carried_toolchain": True}
+    return {"targets": list(PLATFORMS), "embedded_binaries": 3, "carried_toolchain": True, "carried_firmware": ["esp32c6"]}
 
 
 def audit_artifact_provenance() -> dict[str, Any]:

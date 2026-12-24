@@ -28,17 +28,17 @@ use esp_hal::ledc::timer::{self, config::Duty, LSClockSource, TimerHW, TimerIFac
 use esp_hal::ledc::{LSGlobalClkSource, Ledc, LowSpeed};
 use esp_hal::peripherals::LEDC;
 use esp_hal::time::Rate;
-use smol_str::SmolStr;
 use trust_runtime_core::deployment::Configuration;
 use trust_runtime_core::error::RuntimeError;
 use trust_runtime_services::chip::process_io::ChipDriver;
+use trust_runtime_services::io_drivers::output_word;
 use trust_runtime_services::io_drivers::pwm::{duty_ticks, PwmOutput, PwmParams};
 use trust_runtime_services::status::IoDriverHealth;
 
 use super::DriverPeripherals;
 use crate::driver_plans::{
-    self, driver_error, health_of, pwm_plan, read_image, refusal, Lease, PwmChannelPlan, TimerPlan,
-    LEDC_CLOCK_HZ, LEDC_MAX_BITS, LEDC_TIMERS,
+    self, pwm_plan, refusal, Lease, PwmChannelPlan, TimerPlan, LEDC_CLOCK_HZ, LEDC_MAX_BITS,
+    LEDC_TIMERS,
 };
 #[cfg(feature = "bench-loopback")]
 use crate::driver_plans::{LoopbackPad, LoopbackPads};
@@ -63,8 +63,6 @@ pub(super) fn controller(ledc: LEDC<'static>) -> Ledc<'static> {
 struct PwmLine {
     /// The first byte of the `%QW` word.
     byte: usize,
-    /// The word's address, `%QW<byte>`, for an error.
-    address: SmolStr,
     /// The duty resolution of the output's timer, in bits.
     bits: u8,
     /// The compare value the channel runs at.
@@ -109,7 +107,6 @@ impl PwmLine {
 /// The `pwm` driver: its outputs on the LEDC.
 struct PwmDriver {
     outputs: Vec<PwmLine>,
-    health: IoDriverHealth,
     /// Declared last: the outputs leave their channels before the LEDC is free again.
     _ledc: Lease<Ledc<'static>>,
 }
@@ -164,7 +161,6 @@ pub(super) fn claim(
     }
     Ok(Box::new(PwmDriver {
         outputs,
-        health: IoDriverHealth::Ok,
         _ledc: ledc,
     }))
 }
@@ -229,10 +225,8 @@ fn start(
     // The terminal fault path routes the pin back to its latch and drives it to the safe level
     // (specification 34 TARGET-08).
     emergency::register_output(gpio, safe_high);
-    let byte = output.address.byte as usize;
     Ok(PwmLine {
-        byte,
-        address: format!("%QW{byte}").into(),
+        byte: output.address.byte as usize,
         bits: plan.bits,
         ticks: plan.initial_ticks,
         number,
@@ -377,31 +371,26 @@ impl ChipDriver for PwmDriver {
 
     /// Sets each channel to the duty cycle of its `%QW` word, `duty_ticks` at its timer's
     /// resolution, when that differs from the one it runs at; the LEDC takes it at the channel's next
-    /// period. Every output is written even when one word lies outside the image, and the first
-    /// failure is the error.
+    /// period.
     fn write_outputs(&mut self, image: &[u8]) -> Result<(), RuntimeError> {
-        let mut result = Ok(());
         for line in &mut self.outputs {
-            match read_image::<2>(image, line.byte, &line.address) {
-                Ok(word) => {
-                    let ticks = duty_ticks(u16::from_le_bytes(word), line.bits);
-                    if ticks != line.ticks {
-                        line.output.set_duty_hw(ticks);
-                        line.ticks = ticks;
-                    }
-                }
-                Err(error) => {
-                    if result.is_ok() {
-                        result = Err(error);
-                    }
-                }
+            let word = u16::from_le_bytes(output_word(image, line.byte));
+            let ticks = duty_ticks(word, line.bits);
+            if ticks != line.ticks {
+                line.output.set_duty_hw(ticks);
+                line.ticks = ticks;
             }
         }
-        self.health = health_of(&result);
-        result.map_err(|error| driver_error(NAME, error))
+        Ok(())
     }
 
+    /// Without a channel there is nothing to read or write.
+    fn is_idle(&self) -> bool {
+        self.outputs.is_empty()
+    }
+
+    /// A duty cycle is written to the chip's own registers, which nothing fails.
     fn health(&self) -> IoDriverHealth {
-        self.health.clone()
+        IoDriverHealth::Ok
     }
 }

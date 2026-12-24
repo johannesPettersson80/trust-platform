@@ -31,7 +31,8 @@ access = "write"
 ```
 
 The program declares `line1_speed` and `line1_setpoint` as global variables of
-the type of the tags, here `DINT`.
+the type of the tags, here `DINT`. A point with a `type` needs no declaration:
+Devices & Connections writes it in `src/generated/ethernet_ip.st`.
 
 ## Connection Entries
 
@@ -56,6 +57,7 @@ Use nested `[[connections.points]]` entries under the owning connection.
 | --- | --- | --- | --- | --- |
 | `var` | string | yes | none | The program's global variable that the tag binds. Each variable is bound once in the file. |
 | `tag` | string | yes | none | The tag as the controller names it, such as `Line_Speed`, `Recipe[3].Temp` or `Program:MainProgram.Count`. |
+| `type` | string | no | none | The tag's type, such as `REAL` or `DINT`. With it, truST declares the variable; without it, your program does. |
 | `access` | string | no | `read` | `read` copies the tag into the variable, `write` copies the variable into the tag, `read_write` does both. |
 
 A global `<var>_quality` of type `Comm.PointQuality`, when the program declares

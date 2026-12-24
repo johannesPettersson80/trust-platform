@@ -1,13 +1,14 @@
-//! A panel's session (design §1.5): what it gathered, the newest request it has seen, and when it
+//! A panel's session: what it gathered, the newest request it has seen, and when it
 //! was last used. A session that stays idle for longer than ten minutes is closed. It also keeps
 //! what the last view showed of each runtime, which the actions of the panel resolve their target
-//! from (design §4.3 B7).
+//! from.
 //!
 //! - `runtimes`: what the last view showed of each runtime, and the catalog it serves.
 
 mod runtimes;
 
-pub use runtimes::{KnownConnection, KnownRuntime};
+pub(crate) use runtimes::fingerprint;
+pub use runtimes::{KnownChip, KnownConnection, KnownRuntime};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -15,6 +16,9 @@ use std::time::{Duration, Instant};
 
 use crate::browse::BrowseCache;
 use crate::gather::{Cache, Gathered};
+use crate::request::{HostFacts, Token};
+use crate::texts::settings as texts;
+use crate::undo::UndoStep;
 use crate::view::types::{DevicesView, OperationDone};
 
 /// How long a session may stay idle before it is closed.
@@ -29,10 +33,19 @@ pub struct Session {
     operations: Operations,
     /// What the last view showed of each runtime, in the order the view showed them.
     runtimes: Vec<KnownRuntime>,
-    /// The open project's folder, which the offline browse reads (design §4.3 B8).
+    /// The chips of the last view that keep settings of their own.
+    chips: Vec<KnownChip>,
+    /// The tokens of the projects' own files, with which the panel reaches their runtimes, by
+    /// control endpoint.
+    tokens: Vec<(String, Token)>,
+    /// The open project's folder, which the offline browse reads.
     project: Option<PathBuf>,
-    /// The browse answers, filled by the background runs (design §4.3 B8).
+    /// The browse answers, filled by the background runs.
     browse: BrowseCache,
+    /// What the last saved change replaced, which `Undo` puts back (specification 25 §5.9).
+    undo: Option<UndoStep>,
+    /// The change that an action on this copy of the session took back.
+    undone: Option<u64>,
 }
 
 /// The slow actions a session started, and the results that a later request delivers.
@@ -43,7 +56,7 @@ struct Operations {
     /// The finished results not yet delivered, in the order they finished.
     done: Vec<OperationDone>,
     /// The identity that the next operation takes, when the engine reserved it for an action that
-    /// runs on a copy of this session (design §1.5).
+    /// runs on a copy of this session.
     reserved: Option<String>,
 }
 
@@ -55,8 +68,12 @@ impl Session {
             last_used: now,
             operations: Operations::default(),
             runtimes: Vec::new(),
+            chips: Vec::new(),
+            tokens: Vec::new(),
             project: None,
             browse: BrowseCache::default(),
+            undo: None,
+            undone: None,
         }
     }
 
@@ -72,16 +89,39 @@ impl Session {
             .flat_map(|computer| &computer.runtimes)
             .map(|runtime| KnownRuntime::of(gathered, runtime))
             .collect();
+        self.chips = view.computers.iter().filter_map(KnownChip::of).collect();
+        self.tokens = gathered
+            .targets
+            .iter()
+            .filter_map(|report| {
+                let token = report
+                    .live
+                    .token
+                    .as_ref()
+                    .or(report.target.token.as_ref())?;
+                Some((report.target.endpoint.trim().to_owned(), token.clone()))
+            })
+            .collect();
     }
 
-    /// The open project's folder, as the last view gathered it (design §4.3 B8): the offline
+    /// What VS Code knows, with the tokens that the panel found in the projects' own files, so that
+    /// each request reaches a runtime with the token with which the panel reads it.
+    pub(crate) fn facts(&self, host: &HostFacts) -> HostFacts {
+        let mut facts = host.clone();
+        for (endpoint, token) in &self.tokens {
+            facts.learn(endpoint, token);
+        }
+        facts
+    }
+
+    /// The open project's folder, as the last view gathered it: the offline
     /// browse reads a stopped project's files through it.
     #[must_use]
     pub(crate) fn project_folder(&self) -> Option<&Path> {
         self.project.as_deref()
     }
 
-    /// The browse answers of this session, filled by the background runs (design §4.3 B8).
+    /// The browse answers of this session, filled by the background runs.
     #[must_use]
     pub(crate) fn browse(&self) -> &BrowseCache {
         &self.browse
@@ -100,6 +140,20 @@ impl Session {
         self.runtimes
             .iter()
             .find(|runtime| runtime.id.as_str() == id)
+    }
+
+    /// The chip whose frame the last view showed under the item ID `id`, once its runtime answers.
+    #[must_use]
+    pub fn chip(&self, id: &str) -> Option<&KnownChip> {
+        self.chips.iter().find(|chip| chip.id.as_str() == id)
+    }
+
+    /// The chip that the last view showed as the runtime with the item ID `runtime`.
+    #[must_use]
+    pub fn chip_of(&self, runtime: &str) -> Option<&KnownChip> {
+        self.chips
+            .iter()
+            .find(|chip| chip.runtime.as_str() == runtime)
     }
 
     /// Every runtime that the last view showed, in the order it showed them.
@@ -124,7 +178,7 @@ impl Session {
     }
 
     /// Starts a slow action and returns its identity, such as `op-7`. The identity the engine
-    /// reserved for this action's copy of the session is the one returned (design §1.5).
+    /// reserved for this action's copy of the session is the one returned.
     #[must_use]
     pub fn begin_operation(&mut self) -> String {
         if let Some(reserved) = self.operations.reserved.take() {
@@ -134,7 +188,7 @@ impl Session {
         format!("op-{}", self.operations.started)
     }
 
-    /// A copy of this session for an action that runs on a thread of its own (design §1.5): the
+    /// A copy of this session for an action that runs on a thread of its own: the
     /// runtimes, the project and the browse answers that the last view showed, with `operation` as
     /// the identity of the action's result. The copy holds no lock of the panel, so the panel's
     /// views answer while the action runs. What the copy queues comes back with `absorb_action`.
@@ -150,14 +204,45 @@ impl Session {
                 reserved: Some(operation),
             },
             runtimes: self.runtimes.clone(),
+            chips: self.chips.clone(),
+            tokens: self.tokens.clone(),
             project: self.project.clone(),
             browse: self.browse.clone(),
+            undo: self.undo.clone(),
+            undone: None,
         }
     }
 
-    /// Keeps what an action queued on its copy of this session (design §1.5).
+    /// Keeps what an action queued on its copy of this session.
     pub(crate) fn absorb_action(&mut self, action: &mut Self) {
         self.operations.done.append(&mut action.operations.done);
+        let number = |undo: &Option<UndoStep>| undo.as_ref().map(UndoStep::number);
+        if number(&self.undo) == action.undone {
+            self.undo = None;
+        }
+        // A slow action can end after a later change was saved: that one stays the last.
+        if number(&action.undo) > number(&self.undo) {
+            self.undo = action.undo.take();
+        }
+    }
+
+    /// Keeps what a saved change replaced; the change before it can no longer be undone.
+    pub(crate) fn keep_undo(&mut self, step: UndoStep) {
+        self.undo = Some(step);
+    }
+
+    /// What the saved change with the number `change` replaced, handed out once.
+    ///
+    /// # Errors
+    ///
+    /// Nothing is left to undo, or another change was saved after it.
+    pub(crate) fn take_undo(&mut self, change: Option<u64>) -> Result<UndoStep, &'static str> {
+        let last = self.undo.as_ref().ok_or(texts::NOTHING_TO_UNDO)?.number();
+        if change != Some(last) {
+            return Err(texts::NOT_THE_LAST);
+        }
+        self.undone = change;
+        self.undo.take().ok_or(texts::NOTHING_TO_UNDO)
     }
 
     /// Keeps the result of a finished operation until the next request delivers it.
@@ -166,7 +251,7 @@ impl Session {
     }
 
     /// The finished operations, delivered exactly once: the caller shows each and it is
-    /// forgotten (design §1.5).
+    /// forgotten.
     #[must_use]
     pub fn take_operations_done(&mut self) -> Vec<OperationDone> {
         std::mem::take(&mut self.operations.done)

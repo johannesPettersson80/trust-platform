@@ -311,7 +311,6 @@ fn resolved_to_entry(info: &ResolvedService) -> DiscoveryEntry {
     let mesh_port = info
         .get_property_val_str("mesh_port")
         .and_then(|value| value.parse::<u16>().ok());
-    let control = info.get_property_val_str("control").map(str::to_string);
     let host_group = info
         .get_property_val_str("host_group")
         .map(str::trim)
@@ -323,6 +322,7 @@ fn resolved_to_entry(info: &ResolvedService) -> DiscoveryEntry {
         .iter()
         .map(|value| value.to_ip_addr())
         .collect::<Vec<_>>();
+    let control = announced_control(|key| info.get_property_val_str(key), &addresses);
     DiscoveryEntry {
         id: SmolStr::new(id),
         name: SmolStr::new(name),
@@ -330,7 +330,7 @@ fn resolved_to_entry(info: &ResolvedService) -> DiscoveryEntry {
         web_port,
         web_tls,
         mesh_port,
-        control: control.map(SmolStr::new),
+        control,
         host_group: host_group.map(SmolStr::new),
         site,
         last_seen_ns: now_ns(),
@@ -374,15 +374,13 @@ fn info_to_entry(info: &ServiceInfo) -> DiscoveryEntry {
     let mesh_port = props
         .get("mesh_port")
         .and_then(|value| value.val_str().parse::<u16>().ok());
-    let control = props
-        .get("control")
-        .map(|value| value.val_str().to_string());
     let host_group = props
         .get("host_group")
         .map(|value| value.val_str().trim().to_string())
         .filter(|value| !value.is_empty());
     let site = announced_site(props.get("site").map(|value| value.val_str()));
     let addresses = info.get_addresses().iter().copied().collect::<Vec<_>>();
+    let control = announced_control(|key| info.get_property_val_str(key), &addresses);
     DiscoveryEntry {
         id: SmolStr::new(id),
         name: SmolStr::new(name),
@@ -390,7 +388,7 @@ fn info_to_entry(info: &ServiceInfo) -> DiscoveryEntry {
         web_port,
         web_tls,
         mesh_port,
-        control: control.map(SmolStr::new),
+        control,
         host_group: host_group.map(SmolStr::new),
         site,
         last_seen_ns: now_ns(),
@@ -519,6 +517,11 @@ fn announcement_properties(announcement: &Announcement<'_>) -> HashMap<String, S
     }
     if let Some(control) = announcement.control_endpoint.and_then(control_property) {
         props.insert("control".to_string(), control);
+    } else if let Some(port) = announcement
+        .control_endpoint
+        .and_then(port_on_every_address)
+    {
+        props.insert("control_port".to_string(), port.to_string());
     }
     if let Some(host_group) = announcement.host_group {
         let host_group = host_group.trim();
@@ -556,6 +559,30 @@ fn control_property(endpoint: &ControlEndpoint) -> Option<String> {
         ControlEndpoint::Tls(address) if reachable(address) => Some(format!("tls://{address}")),
         _ => None,
     }
+}
+
+/// The port of a control endpoint that listens on every address, which only an encrypted one does.
+fn port_on_every_address(endpoint: &ControlEndpoint) -> Option<u16> {
+    match endpoint {
+        ControlEndpoint::Tls(address) if address.ip().is_unspecified() => Some(address.port()),
+        _ => None,
+    }
+}
+
+/// The control endpoint of a runtime that announces the TXT properties `property` and `addresses`: the
+/// one that it names, else the port that it announces at its preferred address (specification 11,
+/// runtime discovery).
+pub(crate) fn announced_control<'a>(
+    property: impl Fn(&str) -> Option<&'a str>,
+    addresses: &[IpAddr],
+) -> Option<SmolStr> {
+    if let Some(control) = property("control") {
+        return Some(SmolStr::new(control));
+    }
+    let port = property("control_port")?.parse().ok()?;
+    let address = crate::runtime_cloud::projection::select_preferred_peer_address(addresses)?;
+    let place = std::net::SocketAddr::new(address, port);
+    Some(SmolStr::new(format!("tls://{place}")))
 }
 
 /// The `auth` field: `token` while the control endpoint needs a token (a TCP or TLS endpoint does), and

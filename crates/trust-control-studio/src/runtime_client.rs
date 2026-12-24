@@ -485,7 +485,9 @@ impl RuntimeClient {
         );
         match reply {
             Ok(answer) => StatusRead::Answer(answer),
-            Err(ControlError::Refused { error, code }) => StatusRead::Refused { code, text: error },
+            Err(ControlError::Refused { error, code, .. }) => {
+                StatusRead::Refused { code, text: error }
+            }
             Err(error) => StatusRead::Unreadable(error.to_string()),
         }
     }
@@ -503,7 +505,7 @@ impl RuntimeClient {
                 ControlError::Transport {
                     message: reason, ..
                 } => CallFailure::without_code(Failure::unreachable(&reason)),
-                ControlError::Refused { error, code } => {
+                ControlError::Refused { error, code, .. } => {
                     let failure =
                         Failure::from_runtime(code.as_deref().unwrap_or_default(), &error);
                     CallFailure {

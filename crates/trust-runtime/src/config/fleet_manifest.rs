@@ -15,11 +15,15 @@ use toml_edit::{DocumentMut, Item};
 
 use crate::control::ControlEndpoint;
 
+mod start;
 mod status;
 
+pub use start::{
+    free_port, port_clash, use_free_ports, FleetStartFailure, PortClash, PortMove, SourcePlace,
+};
 pub use status::{
     interrupted_stop_probe, managed_status, request_control, request_control_with_params,
-    FleetRuntimeLifecycleResponse,
+    AnotherProgram, FleetRuntimeLifecycleResponse,
 };
 
 /// The fleet manifest's file name in a fleet root.

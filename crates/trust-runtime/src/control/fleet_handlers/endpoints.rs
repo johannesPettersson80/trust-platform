@@ -96,7 +96,7 @@ pub(super) fn service_endpoints(
         let peer_count = inputs
             .discovery_entries
             .iter()
-            .filter(|entry| entry.name.as_str() != runtime_id)
+            .filter(|entry| entry.name != inputs.state.resource_name)
             .count();
         endpoints.push(FleetEndpoint {
             id: endpoint_id(runtime_id, "discovery"),
@@ -145,7 +145,8 @@ pub(super) fn service_endpoints(
             .as_ref()
             .map_or(0, |snapshot| snapshot.peers.len());
         let health = match inputs.mesh_evidence {
-            Some(evidence) if evidence.is_ready() => "connected",
+            Some(evidence) if evidence.is_ready() && peer_count > 0 => "connected",
+            Some(evidence) if evidence.is_ready() => "connecting",
             Some(_) => "degraded",
             None => "configured_policy",
         };

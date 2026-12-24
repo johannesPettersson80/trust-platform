@@ -125,7 +125,7 @@ fn ads_runtime_unchanged_file_is_not_written() {
 
 #[test]
 fn ads_runtime_missing_runtime_toml_is_refused() {
-    // spec 25 §5.8 and `NC/offlineComm.ts:134`: refuse with the ported text.
+    // Specification 25 §5.8: the import says why ADS stays off.
     let root = project("missing-file");
 
     let error = ensure_ads_runtime_enabled(root.as_path(), "ads.toml")

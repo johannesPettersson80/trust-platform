@@ -56,6 +56,32 @@ fn pin_names_are_checked_against_the_chip_file() {
         CHIP_GPIO_RESERVED.map(GpioPin::from_number).as_slice(),
         reserved.as_slice()
     );
+    // The number alone names the pin too, so that `line = 18` is GPIO18 as it is on a Raspberry Pi.
+    // Catches a project that a computer runs and the chip refuses, a number that passes the
+    // checks of a name, and the pin of another chip family that is taken for a number.
+    assert_eq!(
+        check_pin("18", pins, &reserved).map(GpioPin::number),
+        Ok(18)
+    );
+    for (line, refused) in [
+        ("12", "GPIO12 is reserved by the firmware"),
+        ("31", "GPIO31 is not a pin of this chip"),
+        (
+            "018",
+            "the GPIO number must be decimal, without leading zeros",
+        ),
+        (
+            "PD12",
+            "a GPIO pin name is GPIO and a decimal number, for example GPIO18",
+        ),
+        (
+            "",
+            "a GPIO pin name is GPIO and a decimal number, for example GPIO18",
+        ),
+    ] {
+        let error = check_pin(line, pins, &reserved).expect_err(line);
+        assert_eq!(error.to_string(), refused, "{line:?}");
+    }
     // A pin two lines name is refused with its name.
     assert_eq!(
         PinError::Claimed(GpioPin::from_number(18)).to_string(),

@@ -6,6 +6,580 @@ The format is based on Keep a Changelog and this project adheres to Semantic Ver
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-24
+
+### Added
+
+- A library may bring Rust code that does the work of its function blocks. The library's `trust-lsp.toml` names the
+  crate's folder, `[native] crate = "native"`. A project that selects the library gets the code of the blocks that it
+  uses compiled into its program, for every target. (Specification 48 RU-90 and RU-93; specification 44 §8.11.)
+- `trust-runtime build` says whose the bytes of a program are: the project's, each library's by its name, truST's own
+  functions, other Rust crates, constants, starting values, and the tables of names, types and statements. The build
+  report `build/build.json` has them as `sizes` (specification 52 RC-61).
+- A runtime that refuses a program says so to a tool too: `component_missing` with the component that the
+  program needs, and `links_unfit` with every point of the links that a changed program does not fit. Until
+  now both were a sentence only, and the sentence named the first point alone (specification 11 §6.7.1).
+- `trust-runtime ctl capabilities` lists the components of the runtime with their versions (`components`): the board
+  I/O that it drives, the control connection, Live Values, debugging, program loading, traces and, on a computer, the
+  web pages, the OPC UA and ADS servers, the historian and the others. A chip lists what its firmware holds, which its
+  chip file names too.
+- The runtime checks after every call of a program, and of its library code, that the call kept clear of the
+  end of its stack. A call that did not faults the program, "the program used more stack than the device
+  gives it" (`runtime_stack_overflow`), and the fault policy decides what follows. The build still works out
+  each program's stack and the device still refuses one that needs too much; this is the second line of
+  defence that specification 44 §8.5 asks for. A chip had none.
+- An OPC UA client point reads and writes a node of one byte, OPC UA's types SByte and Byte: `type = "sint"`
+  for a `SINT` variable, `type = "usint"` for a `USINT` or a `BYTE`. `sbyte`, `int8`, `byte` and `uint8` are
+  other names of the two, and browsing a server offers such a node with them. (Specification 11, "OPC UA client
+  configuration, trust, and one-shot operation integrity".)
+- **Devices & Connections is new.** One canvas shows the computers and chips of a machine, each as a frame with its runtimes
+  in it, and the devices, servers and other systems that they talk to, each with its state in plain words. A runtime has one
+  line for each protocol to a device, or to the group that holds its devices of that protocol. A device that several runtimes
+  use is one card, and the pins and the other I/O of a board stand inside the card of their runtime. A panel says what a
+  problem means, what to check, and has the button that helps. The canvas and the list show the same things (specification 25
+  §5).
+- **Add runtime** stands on every computer. This computer and a computer with Linux get as many runtimes as you add, and truST
+  installs itself there over SSH. A runtime keeps the name that you give it, also after a **Download**. One of this computer has
+  a small program of its own, and **Open program** opens it. `trust-runtime fleet runtime add` gives the new project a
+  `trust-lsp.toml`, so that the editor checks it apart from the project around it.
+- **A device goes to the runtime where you add it**, whatever the run target is. The project remembers the runtimes elsewhere
+  that got its program, or a device, from here, and which devices came with the program (`[[runtimes]]` in
+  `.trust-runtime/devices.toml`).
+- **One window adds everything**: a runtime on this computer or on another device, a device, a server for other systems, or a
+  simulated plant. **Add device** stands in the card of every runtime. A form asks only what truST cannot know, and says at its
+  buttons when the runtime uses the device. What cannot work with the chosen runtime says why, and what to do instead.
+- The canvas opens where you left it, with your zoom, the places of what you moved and the groups that you opened, for each
+  project. **Show everything** fits it to the window again.
+- **Search for devices** looks for everything at once, on the network and on USB, with one click. What it finds waits under the
+  canvas until you choose **Add**. Runtimes that announce themselves and chips that you plug in appear by themselves. A found
+  EtherCAT bus brings its terminals.
+- **Values have names.** You name the registers of a Modbus device, and tick the channels of an EtherCAT bus. truST declares
+  each one as a variable of your program. A channel that your program has a variable for keeps that one.
+- The forms of EtherCAT and CAN offer the network ports of the runtime's computer. Modbus devices behind one gateway are told
+  apart by their unit ID.
+- Every setting of the project's files can be changed on the canvas, found by its name or its key, with one sentence that says
+  what it does. A save writes only what you changed, keeps comments and order, and says what puts the change to use, with
+  **Undo** for the last one. When somebody else changes the file while you are editing, your change never reaches another device.
+- A device can be turned off and on again without losing its settings.
+- A mistake in a project file stands on the canvas with the setting or the line that is wrong and a button that leads to it, and
+  in the settings at the setting itself. Everything that can still be read stays in place.
+- Install truST on an ESP32-C6 from the canvas, with a name and a Wi-Fi network. The VS Code extension and the runtime packages
+  carry the chip's firmware. `trust-runtime firmware install` needs no folder any more, and takes `--name`, `--wifi` and
+  `--json`.
+- A chip whose access token is lost has **Install truST** beside **Enter token**, which makes the chip forget what it has stored.
+- Change a chip's settings on the canvas. It asks before it restarts the chip. A new Wi-Fi password or access token goes to the
+  chip over the USB cable only.
+- Update an older truST on a chip or on another Linux computer from its panel.
+- Add Siemens S7, EtherNet/IP, CAN, analog, PWM and counter devices from the canvas, and choose the variables of an OPC UA
+  server or a TwinCAT controller from the list that it gives. A TwinCAT controller tells its AMS Net ID by itself, and for one
+  that does not know your computer yet, truST creates the route.
+- Several runtimes of one computer can each have an OPC UA server or take part in the mesh. A new server starts with a port that
+  none of the others uses.
+- See what a TCP or UDP block sent and received, save it for Wireshark, and test its connection step by step.
+- The runtime of the open project appears on the canvas by itself, also when you started it in a terminal.
+- The Simulator runs the project's OPC UA, TwinCAT, S7 and EtherNet/IP connections.
+- A runtime that is reached from every address of its computer, as each one is that truST installed there, announces the port of
+  its control connection in the network (`control_port`). **Search for devices** finds every runtime of a computer with several.
+
+### Changed
+
+- The build refuses an address that could have no effect: in `VAR_EXTERNAL`, `VAR_IN_OUT` and the inputs
+  and outputs of functions and methods, and on an instance that lasts no longer than a call. It also names
+  each instance whose incomplete address no `VAR_CONFIG` entry completes. All of these were built, and the
+  variable reached no input or output.
+- A function block of which the program has no instance, one of a library for example, needs no
+  `VAR_CONFIG` entry for its incomplete addresses.
+- The interface between a compiled program and the runtime is version 12. Build the project again with
+  this release.
+- The ESP32-C6's firmware hashes a program for its signature check with the compact form of SHA-256 and
+  SHA-512, which takes 52 KB less of its flash. Uploads, online changes and starts take the same time.
+- A build refuses two dependencies of one name that lie at different places, such as two libraries that each bring
+  a `motion` from a folder of their own, and names both places. It took the one that it found first for all of
+  them.
+- Each global can have only one point in `ads.toml` and only one in `opcua_client.toml`. The
+  runtime now rejects a second point anywhere in the file, ignoring case and a leading
+  `global.` in `var`. If two points bind `Speed` and `global.speed`, remove one of them.
+- The VS Code extension carries only the node packages that it loads itself, and no source maps: about 185 MB and
+  10,800 files less once installed, and 39 MB less to download. The libraries of its pages were in it twice, in the
+  pages' bundles and as packages.
+- `trust-runtime build` refuses a program that fits the program slot of no chip of its target, with both sizes and what
+  takes the room. Until now the chip refused it after the download.
+- A program whose configuration uses board I/O, debugging or a flight recorder that the runtime does not hold is
+  refused before it is installed or started, with the name of the component: "the program needs pwm, which the device
+  does not implement". On macOS and Windows a project with an `analog`, `counter` or `pwm` driver gets this message
+  in place of the driver's own.
+- The same refusal comes earlier. `trust-runtime build` refuses a project that no runtime of its target could run and
+  names the chips whose firmware has the component. `trust-runtime ctl install` and the download from VS Code ask the
+  device what it holds before they send a program.
+- The deployment record that `trust-runtime build` writes has version 5, which lists the parts of a runtime that the
+  program needs. This release reads the records of earlier ones; an earlier release refuses one of version 5.
+- The build of a project with Rust code takes the downloaded crates that the project's `Cargo.lock` pins from the
+  folders that `cargo vendor` wrote, and gives cargo no others. It compares each file with the checksum that stands
+  beside the crate: a crate that was changed in `vendor/` is refused with the name of the file, since the program
+  names it as the registry's. A crate that you change belongs into a folder of its own, which `[patch]` names. Packed
+  crates, as cargo's `local-registry` holds them, are no longer read. (Specification 48 RU-10 and RU-91.)
+- The released programs for Linux and macOS are smaller. `trust-runtime` for 64-bit ARM Linux takes about 65 MB in
+  place of 82 MB, and the language server, the debug adapter, `trust-dev` and Control Studio's service for it lose a
+  fifth of their size. They no longer carry the names of their functions, which only a backtrace shows; a panic's
+  message still names its file and line. Windows programs never carried them (specification 52 RC-64).
+- The web IDE, the ADS setup page and the HMI load faster over a slow network: the runtime sends their scripts and style
+  sheets compressed to a browser that takes them so, as all do. The web IDE's editor is 1.1 MB in place of 4.4 MB.
+- A runtime checks a program image's type table whole before it runs the program: every type's name, members, elements and
+  base. A damaged table was found only when a tool read the damaged type.
+- **Download** brings the project's OPC UA, TwinCAT, S7 and EtherNet/IP connections and the list of allowed addresses with the
+  program, and asks before a password goes over the network without encryption. Its questions, and those of Online Change, say in
+  plain words what happens to the running program.
+- `status` and `fleet.topology` of a runtime on a computer name the resource of the program that its last start loaded, as those of
+  a chip do. They kept the name that the runtime's process had started with, also after a **Download** of another project.
+- A lost device reads the same for every protocol: whether it refuses the connection, does not answer, cannot be reached or
+  hung up, and what to check. When a device stops the program, truST names the device. An EtherCAT bus names the terminal that
+  dropped out, and both lists when its terminals are not the ones of the project.
+- A device that the program switched off, with `Enable` of its `Comm.Link` or of its socket block, says `Switched off` on its card.
+  A runtime reports it as the health `switched_off`.
+- A **Download** or an **Online Change** that a runtime cannot take says in plain words what it lacks, or which devices the changed
+  program does not fit any more, and what to do.
+- A runtime that cannot start says why: the port that is taken, with a free one to use, or the line of the program that has the
+  error.
+- **truST: Install truST on a Computer over SSH…** opens the canvas, where each step shows on the computer. The commands to
+  update and to remove truST ask for the computer's address. A computer that lacks something says what, and how to add it.
+- **Restart** of a runtime that this computer runs keeps the `RETAIN` values. Every **Restart** asks first and says what becomes of
+  the values. `trust-runtime fleet runtime start` takes `--restart warm`.
+- The Simulator asks before it leaves another project that it runs.
+- **Start** of the Simulator is done as soon as the program runs. It waited 2.5 seconds longer before.
+- The extension prepares the compiler that it carries when you open a project, so that the first **Start** need not wait for it.
+  A **Start** before that says `Preparing compiler`.
+- `trust-runtime toolchain install` takes `--carried`, which installs only the bundle beside the tools, and reports how much is
+  unpacked. It removes what a stopped installation left.
+- A simulated plant is added in the same window as every other device. Dragging it from a list is gone.
+- Adding, changing or removing a device keeps the list of allowed addresses in `[runtime.sockets]` in step.
+- A new OPC UA server asks for a login unless you turn that off, and asks before it lets everybody read every variable.
+- A Modbus device with an empty list of values exchanges nothing in that direction. One without the list still exchanges all
+  inputs or outputs of the program.
+- The settings store a password for the operator display as its hash.
+
+### Fixed
+
+- Variables that lie at one address, or a word and one of its bits, share what the program writes at once
+  (specification 44 §7.7). Each kept a value of its own until the scan ended, and then the one declared
+  last gave the address its value: what the program had written through the others was lost.
+- A write at an address, from a tool or a screen, changes only its own bits in the variables there. A
+  write of one bit gave a variable of the whole byte or word the bits that the image held before.
+- A variable that a function block or a class declares at an address lies there in every instance
+  (specification 03 §5). Until now it did only where the instance was a variable of a program, or of a
+  block there: in a global, an array, a structure, a block's array and a derived block the build left the
+  address out without a word, and the output stayed off. The same holds for a structure's component at an
+  address and for a variable of a function, a method, `VAR_TEMP` or `VAR_STAT`.
+- A `VAR_CONFIG` entry completes the address (`AT %Q*`) of a function block or a program that stands in
+  another file than the configuration. Such a project was refused with "direct address '%Q*' requires
+  VAR_CONFIG mapping".
+- A `VAR_CONFIG` entry may begin with a global that a program declares in `VAR_EXTERNAL`. It was refused
+  with "VAR_CONFIG target '…' cannot be resolved".
+- The list of the inputs and outputs names an address by the variable that is declared there, such as
+  `P1.Lamps[2].Lit`, and shows it as that variable's type. It named the program's variable that holds the
+  block, and showed a number as raw bits.
+- An HMI marks only the values at a silent device's inputs as old, not every value of the function block
+  that holds such an input.
+- A crate whose Rust function block holds a Structured Text block builds also when no program has an
+  instance of the Rust block.
+- Control Studio's search runs a project whose Rust crate has a module in a folder named `build`, `vendor` or
+  `target`. The copy that a run builds left the folder out, so that no run of such a project built.
+- **Linked Rust modules.** A controller search now copies each module even when two names
+  point to the same folder.
+- **Shared Rust dependencies.** A controller search reports before starting when a
+  dependency inherited from a workspace lies outside the folder it copies. Unused workspace
+  dependencies no longer prevent a run.
+- **Absolute paths.** A controller search or isolated simulation builds Rust dependencies
+  inside the project's crate from the copy it took when you requested the run. An absolute
+  path could make it build a later edit instead.
+- **First EtherCAT exchange.** A failed first read or write now follows `on_error` just like
+  later exchanges, while a layout that differs from the configuration still faults the driver.
+- **EtherNet/IP and S7 after a controller restart.** A connection that only writes now notices
+  when the controller goes away, reconnects and sends the program's values again even if they
+  have stayed the same, without waiting for another scan. Both drivers also reconnect if
+  bytes arrive while no request is outstanding.
+- **EtherNet/IP commands.** A value such as `NaN` now cancels a waiting write, so the controller
+  no longer gets a command the program took back. The point keeps `BadInput` until the
+  controller accepts a finite value.
+- **EtherNet/IP strings.** Reading a tag into a shorter `STRING` no longer writes the shortened
+  text back to the controller.
+- **EtherNet/IP readings.** Only a `Good` reading updates a global. Changing a global's type
+  or limits, including those of an array's elements, drops the old reading and cancels any
+  waiting write. An old reading outside the new limits could stop the PLC.
+- **EtherNet/IP at program start.** A value written by a tool or the HMI before the first scan
+  now reaches the controller even when the point also reads the tag.
+- A program's time begins with its first cycle. It began when the runtime loaded the program, so a runtime
+  that took longer than a cycle to open its services, and a program that was started paused, reported missed
+  cycles with the first one. After a restart on a device, the time that the device waited before it counted as a
+  missed cycle too.
+- A program that is stopped and started again in VS Code's simulator begins its time at zero, and so do its simulated
+  plants and scheduled events. They went on with the time at the stop.
+- `resume` runs a program that was started paused, with `--paused` or `start_paused = true`, in the control mode
+  `debug` too. It answered `running`, but the program stayed paused. The same holds for a `pause` that came just
+  before the control mode changed to `debug`.
+- A force that is set, changed or released while a cycle runs counts from the next cycle on, so that one set
+  of forces holds from a cycle's inputs to its outputs. It counted from the middle of the running cycle, and
+  the replay of a recording then gave other outputs than the recording (specification 10 §4.7).
+- If the program refuses a new value for a forced variable or address, the earlier force stays in effect.
+  The refusal used to remove it.
+- A replay applies overlapping forces in the order they held, including a force that was released and set
+  again. The flight recorder keeps each force's own value even while another force overrides it.
+- A stop or a fault gives a device whose `Comm.Link` has `Enable` FALSE the outputs that it took last, with
+  the values of `[[io.safe_state]]` over them. It got the outputs that the program had set while the link was
+  off, so that a stop could start a pump behind it.
+- A link that a `Comm.Link` switched off is on again once an online change has removed the last such block.
+  It stayed off until the next start.
+- `Enable` of a `Comm.Link` counts before the drivers read their inputs. The first cycle after a link was
+  switched on again wrote outputs worked out from the old inputs, and the first cycle after it was switched
+  off still read the device.
+- The debug adapter and the language server no longer crash over a log line that nobody reads. When VS
+  Code ended a debug session it closed the adapter's log, and a line that an OPC UA link wrote after
+  that ended the whole adapter with a crash report. Such a line is dropped now.
+- The runtime's supervision of a program that does not return no longer ends when standard error is
+  closed, as after the program that started the runtime has ended. With `hang_action = "abort"` the
+  process would then not have ended.
+- `PT` and `ET` of a `TON_LTIME`, `TOF_LTIME` or `TP_LTIME` are `LTIME`s in Live Values, the debugger and the HMI,
+  and take one when they are written. They were shown as `TIME`s, and an `LTIME` was refused. The values that an
+  earlier release saved for a retained long timer are restored.
+- Starting the simulator in VS Code waits for a build of the project that runs in a terminal. Both wrote the same
+  files, so that one of them could fail or start a mixed program.
+- **Conflicting libraries.** The build and the editor name both folders when a library selects a
+  second copy of itself under a name that differs only in capital letters or surrounding spaces.
+- **Download and Online Change.** Both check the SHA-256 of the file against the build's JSON
+  report and ask you to try again if another build replaced it before the transfer.
+- **Simultaneous builds.** Building, testing, measuring and generating Rust declarations now
+  take turns so one command cannot replace the Structured Text bindings while another compiles them.
+- An OPC UA or ADS point that is read and written (`read_write`) no longer puts the device's old value
+  back over a change or sends the same command in every scan. The runtime sends the newest value once
+  and skips any value replaced before it could be sent, so hold a command that must reach the device
+  until the device answers it.
+- A tool or the HMI can change a shared OPC UA, ADS or EtherNet/IP point between scans or before the
+  first scan without losing the change to the device's old value.
+- After an online change an OPC UA or ADS point drops any waiting command if its variable changed type.
+- A restart with `cycle.step` drops commands still waiting on shared points from the previous run.
+- The start of a program no longer writes the declared or retained values of such points over the device's. The
+  device's value counts until the program, a tool or the HMI changes the point.
+- OPC UA and ADS connections go on when the computer's clock is set back. The values of an OPC UA server were
+  dropped until the clock had caught up, while the point showed `Good`, and a lost connection waited as long for
+  its next attempt.
+- One value that an OPC UA server refuses faults its own point only, with the server's reason. Every point that
+  was written with it got the fault. Each point the server refuses to monitor shows the reason until the
+  server agrees to monitor it, even if it accepts a write.
+- A bad report from an OPC UA node no longer hides a later good value from another node.
+- The OPC UA client keeps the latest report for every point, even when more than 256 points
+  change between turns of the worker. Two points that read the same node now both get its value.
+- When an OPC UA server limits a command (`GoodClamped`), the point shows the value the server reports
+  and says that the server took another value.
+- Cycle traces keep the sign of zero when ADS or OPC UA changes a `REAL` or `LREAL`, including in an array.
+- A device that connects while the program is stopped or faulted no longer gets the commands that the program
+  gave before. It gets the program's values with the next scan. This holds for ADS, OPC UA, EtherNet/IP and S7.
+- An ADS point that is only written (`write`) gives the device the program's value again after each new
+  connection, as an EtherNet/IP and an S7 point do. A TwinCAT that was started again kept its own value until the
+  program's next change, and the point stayed `Stale`.
+- A program calls its own `PRIVATE` and `PROTECTED` methods, from its body, its actions and its other methods.
+  Every such call was refused with "cannot access PRIVATE member", and so was the method's assignment to its
+  own result (specification 04 §4). Another program, which a CODESYS `vendor_profile` lets call `Main.Method()`,
+  is refused a `PRIVATE` or a `PROTECTED` one; it was let through.
+- A Structured Text function that calls itself builds in a project with Rust POUs too. The build took its recursion
+  for one of Rust code and refused the project with "call each other" (specification 48 RU-18).
+- An online change that removes the program's last input or output no longer faults the program. GPIO,
+  EtherCAT and a board's lines failed at the next scan, since their addresses lay past the shorter process
+  image. An output that the changed program no longer has keeps its level; a stop or a fault no longer
+  switches it off unless `[[io.safe_state]]` names it.
+- An online change keeps the value of a method's `VAR_STAT` whose type it changes, converted as every other
+  variable's. It started anew.
+- An online change is refused if a `TIME` carried to a `%M` address falls outside the range of unsigned
+  whole milliseconds. The first scan could replace the value with zero. The running program then goes on as it
+  was before the change, without what its `FB_exit` calls wrote.
+- **TCP telegrams on short connections.** Once `Comm.TcpServer` sees a client close, the next
+  client waits until the program has the last bytes of the previous telegram.
+  The runtime keeps up to 64 KiB of unread data, so if more bytes are waiting it cannot see
+  the end yet and may turn the next client away. A `Comm.TcpClient` also waits for the program
+  to take the last bytes before reconnecting.
+- **Full TCP receive buffer.** The block now detects a disconnect at exactly 64 KiB and drops
+  a full queue if it reports `NoBuffer`, so the next connection can go ahead.
+- **Changes to `listen`.** Removing a port stops new connections but keeps a client already
+  accepted and waiting for a free block.
+- The TCP link shows how many bytes are waiting for the program, for example
+  `120 B of the last connection wait for the program`.
+- A value that a tool writes at a `%M` address is the value of the variable at that address at once. The variable
+  took it only with the next cycle: a restart or an online change before that lost it, and it could replace a
+  value that a protocol had just written.
+- A tool's write at a hierarchical output address, such as `%QX1.2.4`, keeps its effect. The next cycle replaced it
+  with the variable's value.
+- A tool's write at a hierarchical address, such as `%MW1.2.3`, reaches every variable at that address. It reached
+  the first one only.
+- `io.list`, `io.read` and Live Values show a hierarchical address with its own value and its own force mark. They
+  showed the value at the address `%QX1.4` for `%QX1.2.4`.
+- A write or a force at an address while the program stands at a breakpoint reaches the statements that follow. They
+  read the value from before, and a write at an input was lost.
+- At a breakpoint, writing or forcing a variable by name also updates its input or marker address, including
+  the bytes of an overlay member. The input image could disagree with the value the program read.
+- At a breakpoint, an address write that the input or marker sample would refuse is reported and leaves the
+  value unchanged. The scan can resume.
+- The reads after a stop or a fault show the inputs and the memory of the last scan that completed. After a failed
+  cycle they showed those of that cycle under the number of the scan before it.
+- A force that is released while a cycle runs is marked in that cycle's values to the end.
+- A communication block that a method of a function block keeps in `VAR_STAT` (or `VAR_INST` under a CODESYS
+  profile) now communicates. A `TcpClient`, `TcpServer`, `UdpSocket`, `EnipMessage`, S7 or `Link` block there
+  exchanged nothing and reported no error, and an alarm there never reached the alarm list. A block in a
+  function's or a program's own method was served already.
+- A recording keeps the bytes that a block receives into a buffer in a method's `VAR_STAT`, and a replay
+  writes them back.
+- A warm restart keeps a method's retained `VAR_STAT` values, including those converted by an online
+  change. A static marked `noinit` keeps its value at both cold and warm restarts.
+- Under a CODESYS profile, blocks in a method's or function's `VAR_STAT` now start, leave and
+  reinitialize with their instances. Their `FB_init` arguments, initial values and `no-exit` marks
+  take effect as they do for other blocks.
+- A call of `TIME()` or `CURRENT_DT()` may be followed by a space or a comment within an expression, as in
+  `IF TIME() > T#5s THEN` or `TIME() - started`. It was refused with "TIME expected 0 arguments, found 1"
+  unless the next operator stood directly behind the parentheses (specification 07).
+- A Rust POU that uses a table of texts or of functions, a `&dyn` value or `write!` is refused with its
+  name and place and with what to write instead. The refusal said "the module has writable data in .data"
+  or that a `static` with a name of the compiler's own changes, and named nobody (specification 48 RU-13).
+- A Rust POU with a `match` that chooses between texts builds for every device. The compiler could make a
+  table of the texts' addresses of it, which the build refused, on an ESP32-C6 for one.
+- **Rust POU names.** A build error about a possible panic in `read_table` no longer blames
+  another function called `read`.
+- The EtherCAT driver notices a terminal that has no power, was taken out or left the state Operational: the
+  exchange fails with the terminal's name and position, and `on_error` decides what follows. The inputs kept
+  their last values and the outputs were reported as written.
+- A measured time of a Rust POU (`trust-dev rust bench`) becomes out of date with every file that the
+  image's Rust code comes from: also with a crate in a folder, a crate that a cargo configuration takes, a
+  library's crate and a file outside `src/` that the code includes. Such a change went unnoticed, and a
+  `production` build took the time of the older code (specification 48 RU-48). Measurements recorded by an
+  earlier release count as out of date once: run `trust-dev rust bench` again.
+- **Code changed during measurement.** If the program changes during `trust-dev rust bench`, the
+  command keeps the previous times and asks you to measure again. A production build checks the
+  crate's code again after linking and asks you to rebuild if it changed.
+- **Rust modules and tables.** A change to a module in a linked folder or to an included file
+  without a file extension now makes the old measured times expire.
+- **Selected Structured Text.** A production build with `--sources` checks the measured times
+  against the program you selected. Give `trust-dev rust bench` the same `--sources` arguments
+  to measure it.
+- **First measurement.** A production project with only Rust programs can run its first bench
+  without being asked for the measurements it is about to take.
+- **Concurrent commands.** Benches for different targets keep each other's measurements in
+  `trust.toml`. The declarations command waits for a build before updating generated files.
+- **MQTT messages in the same scan.** A bad temperature could make the driver lose a stop
+  command that arrived in the same scan. Each message now counts separately. A value that
+  does not convert leaves its input unchanged and appears in the driver's health. With
+  `on_error = "warn"` or `"ignore"`, the program gets the good values in the same scan.
+  With `on_error = "fault"`, it gets them on the next successful read.
+- **MQTT commands before a disconnect.** The driver keeps whole messages such as a stop command
+  even when the broker closes the connection before the next scan.
+- With `[runtime.fault] policy = "restart"`, or the watchdog's action `restart`, the outputs kept their last values for
+  good once truST gave up restarting the program, although `[[io.safe_state]]` gave them safe values. They now take their
+  safe values as soon as no restart follows: after the third attempt, and after a restart that fails itself. The policy
+  `halt` keeps the outputs, as before. A device does the same, also after its watchdog reset it.
+- A restart that fails, for example because `FB_init` divides by zero, now leaves the program's variables as they were.
+  Before, they had their starting values, and a stop then saved those over the retained ones. A chip with too little free
+  memory for a copy of all variables keeps the retained ones.
+- With the watchdog's action `restart` and `[runtime.fault] policy = "safe_halt"`, a scan that took too long no longer
+  gives the outputs their safe values before the restart, and an output that refuses its safe value no longer prevents
+  the restart. The watchdog's action alone decides what follows an expired deadline.
+- A fault of a simulated plant or joint follows `[runtime.fault] policy` as every other fault does, and reaches the log.
+  It only stopped the program: `safe_halt` made no output safe.
+- The log names a fault once. One in a method that a screen called, and one of a restart that took too long, came twice.
+- A scan that took longer than the watchdog allows, and that its action `restart` answers, is in the log and in the
+  fault counter. The program started again with nothing that said why.
+- A scan whose time runs out after its program ran, for example while it saves the retained values or while a slow
+  device takes its outputs, gives them to no further device. They all went out, and the watchdog faulted the program
+  after it.
+- A `restart` that someone asks for and that fails is a fault as any other: it is in the log and in the fault counter,
+  and `[runtime.fault] policy` decides about the outputs, or the watchdog's action when the restart took too long. The
+  program only stopped: the log had nothing, and `safe_halt` made no output safe.
+- An error in truST itself that ends the program on a computer follows `[runtime.fault] policy`, as on a device: `halt`,
+  the default, keeps the outputs, and `safe_halt` and `restart` make them safe. They always became safe.
+- A screen's call of a method on a chip with too little free memory for a copy of the program's variables is refused.
+  It ended the program.
+- A restart that restores the saved values no longer copies the program's variables meanwhile, for which a chip with a
+  large program had no memory.
+- A chip that cannot reserve room for a restart now refuses it before any `FB_exit` runs. A rejected
+  checkpoint could leave changes made by those calls behind.
+- A scan that ends because the retained values could not be saved, for example on a full disk, sends nothing
+  to the S7, EtherNet/IP, ADS and OPC UA devices. Its outputs went to them although the scan failed and the
+  drivers never got them (specification 10 §4.7).
+- A chip and a computer check the safe state when they start the program, no longer only at an online change: a safe value that its output cannot take, or an output so far away that the device has no memory for it, refuses the start with the reason. Until now they found out at the fault, when the outputs should have become safe. The memory for the safe state is set aside at the start too.
+- The STM32U5A9 claims its GPIO lines only once it has checked and loaded its program. Before, a program that the chip
+  refused, such as one of an earlier release after a firmware update, left its outputs at their `initial` levels with
+  no program behind them.
+- `TIME()` in `FB_init` and in the rest of a restart's initialization is the time that the program goes on
+  with. It was zero at every restart, so that a block which kept the time of its start found, at the first
+  scan after a restart, that all the time since the runtime started had passed (specification 10 §4.8).
+- A cold or warm restart keeps a block's `noinit` members in every array element, including blocks
+  inside structures and nested arrays.
+- `trust-runtime bench init` and `bench project` use the project's `vendor_profile` as `build` does.
+  They used IEC rules even for CODESYS projects, skipping `FB_init` or refusing valid code.
+- A project whose Rust POUs hold two or more constant tables builds for the WebAssembly target too.
+  Before, the build refused it with "the `static` .data changes", although nothing in it changes. A
+  `static` that does change is now refused with its own name there also beside such tables.
+- A crate that `cargo vendor` put into a project's `rust/vendor/` is found when its lines stand in
+  `rust/.cargo/config.toml`, where cargo says to write them. The build read only the configuration in the
+  project's folder. When a crate is missing, the message says to run `cargo vendor`, in place of cargo's
+  advice to leave out an option that no truST command has. The new section "Use other crates" of the guide
+  on Rust POUs shows each step. (Specification 48 RU-10.)
+- A cargo configuration outside the project, such as the one in your home folder, no longer reaches the
+  build of a project with Rust code. It could change the compiled program, with a profile for example, or
+  stop the build, with a compiler wrapper that the build does not find. Of the project's own configuration
+  the build takes where crates come from, and nothing else: a registry of your own that the project uses
+  must stand in the project's configuration. A copy of a crate that truST's SDK is built from, which the
+  project's configuration puts in its place with `paths`, is refused. (Specification 48 RU-12 and RU-75.)
+- The build finds `unsafe` code wherever a crate takes it from: also in a file outside the folder of the
+  crate's library, which `#[path = "..."]` or `include!` takes in, and also without the word: machine code
+  written with `global_asm!`, and an item with a name or a place of its own in the program (`no_mangle`,
+  `export_name`, `link_section`). Such a crate was built in, and could replace a function of the program on
+  a chip or in the browser. (Specification 48 RU-20 and RU-43.)
+- A controller search or an isolated simulation of a project with a Rust crate builds with the cargo
+  configuration that the project's own builds take, also with one in `rust/.cargo/`. (Control Studio runtime
+  protocol E8.2.)
+- **Rust workspaces.** Builds, measurements and controller searches use the versions in the
+  workspace's `Cargo.lock` even if an old lock file remains beside the project's crate. A crate
+  can inherit its `trust-plc` version with `trust-plc.workspace = true`.
+- The build follows the calls that Rust code makes through function pointers (`fn(i32) -> i32`). A
+  recursion through one is refused with the names of its functions, like every other recursion through
+  Rust: it was built, and ended the whole runtime when it used up the stack, without a fault and without
+  the safe state. The stack in a program's memory figure now includes what a function called through a
+  pointer takes. (Specification 48 RU-18, specification 44 §8.5.)
+- A Rust function that hands on another function's address does not call it. A build for x86-64 took
+  it for a call and refused such a crate with "call each other" when the other function calls the first
+  one, while every other target built it. (Specification 44 §8.5.)
+- The build refuses `unsafe` code in a crate that a project's Rust code depends on, also when the crate's
+  manifest sets the type of its library (`crate-type = ["rlib"]`), whose sources it did not read.
+  (Specification 48 RU-20.)
+- A Rust POU may keep its in-outs (`InOut`) and references (`Ref`) in structures and lists. Such a crate
+  was refused with "the module has writable data in .data" whenever the compiler could not tell at build
+  time which variable each of them names. (Specification 48 RU-29.)
+- An OPC UA client point fills a variable of each type that the server publishes under the point's type:
+  `SINT`, `USINT`, `BYTE`, `WORD`, `DWORD`, `LWORD`, `WSTRING`, `CHAR`, `WCHAR` and an enumeration, by its
+  value's name. Such a point started, but the program never got a value. A value that the variable cannot
+  hold, such as 300 for a `BYTE`, reports a fault with the reason. (Specification 11, "OPC UA client
+  configuration, trust, and one-shot operation integrity".)
+- A `read_write` point of the OPC UA client no longer writes a text back to the server that it had cut to
+  the variable's `STRING`.
+- A text that is null at the OPC UA server is an empty text in the program, which got the six characters
+  `[null]`.
+- An ADS client point on an enumeration, or on an array of one, exchanges the number of the enumeration's
+  value. Such a point started, but no value came or went. (Specification 11, "ADS client configuration
+  and activation".)
+- A value of an ADS point that its variable cannot hold, such as 25 for an `INT (0..20)`, shows the
+  program the quality `Error` in `<point>_quality` in the same scan. It showed `Good` there, beside the
+  variable's old value, after every reading.
+- `identify` on a stopped or paused PLC blinks its output over the outputs that the devices hold. After
+  a stepped scan of a stopped PLC, which drives no device, the next blink handed that scan's outputs to
+  the real ones (specification 11 §6.8.1).
+- An online change whose program no longer has a variable that a link of the runtime uses, or gives it a
+  type that the link does not take, is refused with the reason, and the running program goes on. This
+  holds for MQTT mappings and for the points of `s7.toml`, `enip.toml`, `ads.toml` and
+  `opcua_client.toml`. The change was accepted before: with MQTT and with written EtherNet/IP points the
+  PLC stopped at the next scan, and with every link the runtime did not start again with the changed
+  program after a restart or a power cut (specification 11 §6.7.1).
+- An online change may give the process image another size beside MQTT mappings, and a mapping goes on
+  with its variable's new type, both without a restart (specification 32 §5).
+- A constant that an MQTT mapping or a point of `s7.toml`, `enip.toml`, `ads.toml` or
+  `opcua_client.toml` would fill is refused at the start and at an online change, with its name. The
+  first value stopped the PLC or was lost without a word.
+- The quality of an EtherNet/IP point is right again after a cold restart; it stayed `Stale` until the
+  quality changed (specification 50 §5 item 4).
+- A variable that an MQTT mapping fills keeps its own value, such as its initial value, until the first
+  message of its topic. It was set to 0 at the first scan, which stopped the PLC when the variable's
+  range or enumeration has no 0 (specification 32 §5).
+- An MQTT message with a number that its variable cannot hold, outside a subrange or undeclared in an
+  enumeration, is a message that does not convert, so that `on_error` decides what follows. It stopped
+  the PLC, also under `on_error = "warn"` (specification 32 §6 and §8).
+- Two `mqtt` drivers with mappings in one project exchange each its own variables. They took and
+  published each other's values (specification 32 §5).
+- MQTT mappings stay out of a project's other drivers. Beside a Modbus/TCP driver without `input_points`
+  or `output_points`, a mapped output was written into the device's registers behind the program's own,
+  and a mapped input was filled from them instead of from its topic. The `loopback` driver and raw MQTT
+  topics exchanged the mapped values too. A driver that needs more inputs or outputs than the program
+  declares, such as a GPIO line at an address without a variable, ran over the mapped values: it now
+  stops the PLC at its first scan, as it does without mappings (specification 32 §5).
+- A safe state that names an output that the program does not declare, such as the `%QX0.0` of the
+  project template, no longer changes what MQTT mappings publish. At a stop or a fault a mapped `INT` of
+  100 went out as 25600 (specification 32 §5).
+- The safe state publishes for a mapped variable that it does not name the value of the last completed
+  cycle, also when an online change has given the variable another type since. After a cycle that failed once
+  its programs had run, such as by a failed save of the retained values, it published what that cycle had set
+  (specification 11 §6.6, 32 §5).
+- An MQTT mapping of a variable at a hierarchical address, such as `%IX1.2.3`, fills that variable. It
+  filled the input at `%IX1.3` (specification 32 §5).
+- A cycle trace holds the values that MQTT mappings, ADS points and OPC UA client points give the
+  program, so that a replay computes what the PLC computed (specification 48 RU-59).
+- A replay gives the program the values of its links as they were recorded, also one that the program could not
+  have written itself, such as a `REAL` that is no number. A recorded value of an enumeration is the value of that
+  name in the replayed build, also in an array or a structure and when the build gives the name another number
+  (specification 48 RU-60).
+- The flight recorder's trace holds every force that was set or released. One that changed between two of the recorder's
+  parts was missing, and a replay ran without it.
+- A replay gives a write or a force at a hierarchical address, such as `%QX1.2.4`, to that address. It went to
+  `%QX1.4`. A replay reports a missing address once and skips its writes, forces and releases.
+- A replay in a changed build starts with the recorded enumeration values by name and the converted
+  marker values. It takes an integer that fits a real exactly and reports a write or force that would
+  round a number or cut a text, leaving the variable unchanged.
+- A scan held by the debugger ends a recording `paused` even if it then faults. The flight recorder
+  starts again without keeping the held scan as a fault trace.
+- A chip starts a fresh flight recording when it starts the same installed program again after shutdown.
+- A recording that starts after a restart, and every new part of the flight recorder, keeps the input at a
+  hierarchical address such as `%IX1.2.3`. Replay could start with the variable's initial value, or with what
+  the program had written into the variable, and give a different first output.
+- A cycle trace holds the programs without a task too, and a replay runs them. A replay ran the programs
+  that a task calls only.
+- A variable of a subrange at a process-image address, such as `Drive AT %QW0 : INT (-5..20)`, shows its
+  number and its type in the I/O view; -3 was shown as `Word(65533)`. A variable of a subrange that an
+  MQTT mapping names is exchanged as its number; it stopped the PLC at its first scan (specification 44
+  §5.8).
+- A function block that extends more than 32 others in a row is found as each of them, by the debugger and by
+  `Comm.Link`: the search ended after 32.
+- EtherCAT: a program that uses only some channels of a bus no longer stops at its first scan, and a bus with two terminals of
+  four channels has the size that the terminals give.
+- A deployment keeps the files of the project's S7 and EtherNet/IP connections. One into a folder without versions changes all
+  files or none, and a rollback right after an install is no longer refused.
+- A new project's `trust-lsp.toml` names the program folder where the editor looks for it.
+- The HMI Builder offers the global variables of a `CONFIGURATION` and a `RESOURCE`.
+- Simulated Counter and Random inputs use PLC time. Loopback Hold last keeps the sampled outputs between updates. Bit limits
+  preserve adjacent inputs.
+- A saved change of a connection keeps register mappings, service settings and comments. **Turn on** keeps them too.
+- A login inside a broker's address is not shown any more.
+- A file of your own that has the name of a file that truST generates is not overwritten.
+- `trust-runtime fleet` no longer stops or shows a runtime of another project that has taken the address of one of its own.
+- A controller that refuses a login shows **Login required** and asks for its token there.
+- An MQTT connection finds the certificate files that it names by a relative path in the project folder, whatever folder the
+  runtime was started in. A connection of a runtime on another computer can name files that only that computer has.
+- An OPC UA server is saved with the address that answered. A server that listens in every network, as truST's own does, was
+  saved as `0.0.0.0`, which leads another computer to itself.
+- An OPC UA client that has no connection says why: the server refuses it, closed it or does not answer, or no computer has
+  its name. It said `BadNotConnected` whatever the reason was. A server that refuses the login, lacks the security or shows a
+  certificate that nobody trusted says that too, and **Choose variables** shows the certificate.
+- An OPC UA server or an EtherNet/IP controller that is switched off stays **No connection** until it answers. Its state went
+  back to connecting at every new try.
+- After Start or Stop the canvas and the controller bar show the same confirmed state.
+- A runtime whose picture is too large to read stays on the canvas with its state.
+- The devices of a stopped runtime are not shown as connected any more. A runtime on another computer kept them green after
+  **Stop**.
+- Devices & Connections takes the pins of a chip by their names, such as `GPIO18`, and saves the other settings of
+  such a project. It wanted a number, as a Linux computer has it, and called the names a mistake. An ESP32-C6 takes
+  the number alone too.
+- A pin, an analog channel, a PWM output or a counter that the program does not use yet does not stop the program any more, on
+  a computer and on an ESP32-C6. A new project, whose program is empty, ended with a fault as soon as it had a pin.
+- A new project starts on an ESP32-C6 as it is. Its simulated inputs and outputs, which need no pins, stopped the program with
+  a fault at its first **Start**.
+- A chip whose program stopped on a fault says why, in the panel and in the toolbar.
+- A chip stays connected while the debugger is attached to it: Devices & Connections, the toolbar and `trust-runtime ctl` on
+  the same computer go on, and the card says **Paused** at a breakpoint. A chip serves one program at a time, and it was
+  **Not reachable** as soon as **Debug** was pressed. While a **Download** keeps the chip busy, the debugger's buttons say so.
+- Two programs that ask a chip on its USB port at the same moment wait for each other. The second one failed at once.
+- Several runtimes behind forwarded ports stay with their own computer.
+- A runtime that was installed over the network keeps the name that you gave it. After its first program it could be called like
+  the resource of that program.
+- **Remove truST** leaves no failed service of a runtime that ended with a fault in the computer's list.
+- A runtime refuses a program built for another CPU, another kernel interface or another program
+  library for that reason, with the message that says to rebuild the project, also when the program
+  holds a section that this runtime does not know, as a later release's program can. It answered
+  "image has unknown section" instead (specification 44 §10.2).
+- The start of a project, a deployment through the web interface and an install over the control
+  connection give that reason too. An install compares the retained values only when the device can
+  run the program: before, a program that did not fit was refused for a retained value.
+
 ## [0.48.0] - 2026-12-23
 
 ### Added

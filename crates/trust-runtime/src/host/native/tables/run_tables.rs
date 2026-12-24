@@ -2,6 +2,7 @@
 //! statements with their files. They live beside the other tables of `tables.rs`, which writes the
 //! image in order.
 
+use super::super::addresses::Part;
 use super::super::front::{first_token_start, last_token_end};
 use super::super::model::Model;
 use super::super::NativeError;
@@ -10,7 +11,7 @@ use trust_runtime_core::io_address::IoSize;
 use trust_runtime_core::memory::IoArea;
 use trust_runtime_core::native::image::{
     EntryKind, EntryRecord, FileRecord, ImageWriter, IoBindRecord, SectionId, StmtRecord,
-    StringPool, TaskRecord, NONE,
+    StringPool, TaskRecord, BIND_INITIAL, BIND_OFFSET_SHIFT, NONE,
 };
 
 /// The entry table, in the order of the generated entries: the program bodies by instance first;
@@ -77,7 +78,23 @@ pub(super) fn entries(
     Ok(())
 }
 
-/// The I/O bindings, each to its variable's symbol.
+/// The symbol of the variable `part`, which lies at an address, and where it begins in the variable of
+/// an area that holds it: its own, or that variable's when another one has its name, as in a function
+/// block whose base has a `PRIVATE` variable of that name.
+fn bound_symbol(sorted: &Sorted, part: &Part) -> Option<(u32, u32)> {
+    let place = |index: u32| {
+        let symbol = &sorted.0[index as usize];
+        (symbol.area, symbol.offset, symbol.type_index)
+    };
+    let holder = sorted.index(&part.symbol.join(".").to_ascii_uppercase())?;
+    let (area, offset, _) = place(holder);
+    let own = sorted
+        .index(&part.name.to_ascii_uppercase())
+        .filter(|&own| place(own) == (area, offset + part.offset, part.ty.0));
+    Some(own.map_or((holder, 0), |own| (own, part.offset)))
+}
+
+/// The I/O bindings, each to the symbol of the variable that is declared at the address.
 pub(super) fn bindings(
     writer: &mut ImageWriter,
     pool: &mut StringPool,
@@ -86,20 +103,16 @@ pub(super) fn bindings(
 ) -> Result<(), NativeError> {
     let mut records = Vec::with_capacity(model.bindings.len());
     for binding in &model.bindings {
-        let canonical = binding
-            .path
-            .iter()
-            .map(|part| part.to_ascii_uppercase())
-            .collect::<Vec<_>>()
-            .join(".");
-        let Some(symbol) = sorted.index(&canonical) else {
+        let Some((symbol, start)) = bound_symbol(sorted, &binding.part) else {
             return Err(NativeError::Compile(format!(
                 "the binding of {} names no variable",
-                binding.path.join(".")
+                binding.part.name
             )));
         };
+        let leaf = binding.leaf - start;
         let address = &binding.address;
         let hierarchical = address.path.len() > 1;
+        let initial = if binding.initial { BIND_INITIAL } else { 0 };
         records.push(IoBindRecord {
             symbol,
             area: match address.area {
@@ -129,8 +142,7 @@ pub(super) fn bindings(
             } else {
                 trust_runtime_core::native::image::BIND_FLAT
             },
-            flags: binding.codec
-                | (binding.leaf << trust_runtime_core::native::image::BIND_OFFSET_SHIFT),
+            flags: binding.codec | initial | (leaf << BIND_OFFSET_SHIFT),
         });
     }
     writer.table(&records, &[]);

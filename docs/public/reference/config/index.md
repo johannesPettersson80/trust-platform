@@ -7,14 +7,25 @@
 | `ads.toml` | Beckhoff ADS client import of TwinCAT symbols into generated ST globals | [ads.toml](ads-toml.md) |
 | `opcua_client.toml` | OPC UA client: nodes of OPC UA servers read into, and written from, ST globals | [opcua_client.toml](opcua-client-toml.md) |
 | `enip.toml` | EtherNet/IP client: tags of Logix controllers read into, and written from, ST globals | [enip.toml](enip-toml.md) |
+| `s7.toml` | Siemens S7 connections and the points the PLC reads or writes | [S7](../../connect/external-systems/s7.md) |
+| `device.toml` | Settings kept on the controller, including the network and control port | [Device settings](../../hardware/device-toml.md) |
+| `security/deploy-keys.toml` | Deployment keys, stored at the configured keyring path | [Runtime settings](runtime-toml.md) |
 | `simulation.toml` | disturbances, couplings, injected faults, timing experiments | [simulation.toml](simulation-toml.md) |
+| `plant.toml` | equipment instances, settings, dependencies and signals | [Change a setting](../../connect/communication-panel.md#change-a-setting) |
 | `trust-lsp.toml` | project settings, include paths, dependencies, vendor profile | [trust-lsp.toml](trust-lsp-toml.md) |
 | `fleet.toml` | the runtimes that this computer manages under a fleet root | [fleet.toml](fleet-toml.md) |
 | `trust.toml` | a project's Rust crate, time budgets, services, and a Rust-first project's configuration | [trust.toml](trust-toml.md) |
+| `hmi/screen.toml` | Display, languages, colours and navigation | [HMI Builder](../../develop/hmi-builder.md) |
+| `.trust-runtime/devices.toml` | what the search looks for, what it ignores, the computers on the canvas, and the runtimes elsewhere that the project is for | [Find what is there](../../connect/communication-panel.md#find-what-is-there) |
+| `registry.toml` | Visibility and access for an existing registry | [Package registry](../../develop/package-registry.md) |
 | runtime-cloud profile files | runtime-cloud fleet or site configuration | [Runtime Cloud Profiles](runtime-cloud.md) |
 | vendor profile reference | exact accepted vendor profile values | [Vendor Profiles](vendor-profiles.md) |
 
 ## Editing them in VS Code
+
+Open [Devices & Connections](../../connect/communication-panel.md#change-a-setting), click the
+runtime, the device or the project's name, and open **Settings**. Type a word to find a setting by
+its name or its key. A chip keeps its settings on the chip; the other files belong to the project.
 
 The truST extension colours every `.toml` file, so a file reads at a glance: section headings such as
 `[runtime.mesh]` stand out in bold, and setting names, text, numbers, `true` and `false`, and comments each

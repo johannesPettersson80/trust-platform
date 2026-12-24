@@ -193,6 +193,7 @@ fn opcua_client_probe(
     params: &serde_json::Value,
     project_root: Option<&Path>,
 ) -> CommTestResponse {
+    let params = &super::apply::with_stored_login(project_root, params);
     let target = match opcua_client_target(params) {
         Ok(target) => target,
         Err(error) => {

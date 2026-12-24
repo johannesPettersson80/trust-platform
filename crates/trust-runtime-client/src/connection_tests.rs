@@ -298,6 +298,30 @@ fn a_reload_that_a_busy_device_takes_on_a_new_connection_keeps_the_reloads_wait(
 }
 
 #[test]
+fn another_programs_install_is_awaited_as_long_as_a_reload() {
+    // Specification 34, PORT-05, "The client: a link that another program holds": the holder awaits
+    // the replies to `bytecode.reload`, `program.install` and `firmware.install` of another program
+    // for 190 seconds. Here each comes a second after its request, later than the 750 milliseconds of
+    // the other replies. Wrong behaviour: an install given up while the chip writes it, and the
+    // holder's connection closed.
+    let (endpoint, server) = answering(3, Duration::from_secs(1), ok_with_id);
+    let mut holder = ControlClient::open_to_lend(&endpoint, None, None).expect("connect");
+    for (id, kind) in [
+        (5, "program.install"),
+        (6, "firmware.install"),
+        (7, "bytecode.reload"),
+    ] {
+        assert_eq!(
+            holder.relay(&json!({"id": id, "type": kind})),
+            Ok(json!({"id": id, "ok": true, "result": {}})),
+            "{kind}"
+        );
+    }
+    drop(holder);
+    server.join().expect("the runtime");
+}
+
+#[test]
 fn a_reload_over_tls_is_awaited_longer_than_the_remote_wait() {
     // Specification 11, 6.8.1: a `tls://` endpoint waits five seconds for a reply, and the reply to
     // `bytecode.reload` 190 seconds, 70 for the change and 120 for its install (6.7.1). A runtime

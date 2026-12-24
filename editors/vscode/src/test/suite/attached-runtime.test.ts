@@ -34,6 +34,16 @@ suite("Attach session forwarded to the language server (specification 25 §6.8)"
     assert.ok(!JSON.stringify(sent).includes("a-secret-token"));
   });
 
+  test("an attach session belongs to the project that its runtime runs", () => {
+    // Specification 25 §5.2: a runtime of this computer has a project of its own in a folder of the open one. Catches
+    // inline values that are read as those of the open project's program.
+    const sent: AttachedRuntimeNote[] = [];
+    const root = vscode.Uri.file("/work/line/Packing").fsPath;
+    const own = { ...attach, configuration: { ...attach.configuration, runtimeRoot: root } };
+    attachedSessionStarted(own, (note) => sent.push(note));
+    assert.strictEqual(sent[0]?.folder, root);
+  });
+
   test("a launch, another debugger's session and an attach without an endpoint send nothing", () => {
     // Catches a launch's simulator named as an attached runtime (the simulator record serves it), and a session of
     // another debugger forwarded.

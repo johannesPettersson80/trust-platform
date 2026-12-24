@@ -181,6 +181,7 @@ fn a_request_longer_than_the_frame_is_refused_before_it_is_sent() {
         Err(ControlError::Refused {
             error: "invalid request: request longer than 8192 bytes".into(),
             code: None,
+            result: None,
         })
     );
     assert_eq!(watch.written_bytes(), 0, "nothing is written");
@@ -251,6 +252,36 @@ fn the_whole_held_reply_is_handed_on_as_if_it_had_come_in_one_line() {
             "audit_id": "audit-1",
         })
     );
+}
+
+#[test]
+fn another_programs_request_gets_a_held_reply_whole_and_a_refusal_in_the_chips_words() {
+    // Specification 34, PORT-05, "The client: a link that another program holds": the holder of a
+    // chip's link reads a reply longer than the frame itself and hands it on whole, under the id of
+    // the request that it was given. A request longer than the frame is not written; it is answered
+    // with the text that the chip gives for it. Wrong behaviour: the head of the held reply handed on,
+    // which a program on a network connection does not read, or the connection closed over a request
+    // that the chip would only refuse.
+    let (stream, watch) =
+        fake_chip::chip(Some(FRAME), Holding::of(held_text(), HELD_SHA256).script());
+    let mut holder = ControlClient::from_stream(stream, Some("own"));
+    let reply = holder
+        .relay(&json!({"id": 41, "type": "status", "auth": "theirs"}))
+        .expect("the reply");
+    let whole =
+        json!({"id": 41, "ok": true, "result": {"samples": samples()}, "audit_id": "audit-1"});
+    assert_eq!(reply, whole);
+    let written = watch.written_bytes();
+    let params = json!({"text": "x".repeat(FRAME)});
+    assert_eq!(
+        holder.relay(&json!({"id": 42, "type": "status", "params": params})),
+        Ok(json!({
+            "id": 42,
+            "ok": false,
+            "error": "invalid request: request longer than 8192 bytes"
+        }))
+    );
+    assert_eq!(watch.written_bytes(), written, "nothing of it is written");
 }
 
 #[test]
@@ -525,6 +556,7 @@ fn exchange_returns_the_whole_response_and_request_turns_a_refusal_into_an_error
         Err(ControlError::Refused {
             error: "insufficient role for shutdown".into(),
             code: Some("insufficient_role".into()),
+            result: None,
         })
     );
 }

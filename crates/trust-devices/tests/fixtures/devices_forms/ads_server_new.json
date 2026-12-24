@@ -1,10 +1,8 @@
 {
   "id": "ads_server@runtime:local",
   "protocol": "ads_server",
-  "title": "Add ADS server",
-  "breadcrumb": "Devices & Connections / Add device or connection",
-  "owner_line": "on Simulator",
-  "purpose": "Expose selected truST globals to TwinCAT or ADS clients.",
+  "title": "TwinCAT PLC",
+  "purpose": "Let a TwinCAT PLC or another ADS client read variables of this runtime.",
   "runtime": {
     "id": "runtime:local",
     "name": "Simulator"
@@ -30,136 +28,36 @@
       }
     }
   ],
+  "warning": "The Simulator leaves it out. A truST runtime on a device or on this computer runs it.",
   "sections": [
     {
+      "collapsed": false,
       "fields": [
         {
-          "id": "enabled",
-          "label": "Enable ADS server",
-          "required": false,
-          "kind": "boolean",
-          "value": true,
-          "options": [],
-          "help": "Expose selected truST globals over ADS.",
-          "forget_after_post": false
-        },
-        {
           "id": "listen",
-          "label": "Listen IP",
+          "label": "Listens at",
           "required": true,
           "required_mark": " *",
-          "kind": "text",
-          "value": "127.0.0.1",
-          "options": [],
-          "help": "Local IP address where TwinCAT/ADS clients connect. Wildcard binds are rejected.",
-          "forget_after_post": false
-        },
-        {
-          "id": "ams_net_id",
-          "label": "AMS Net ID",
-          "required": false,
           "kind": "text",
           "value": "",
           "options": [],
-          "help": "Runtime AMS Net ID. Empty derives it from an IPv4 listen address.",
-          "forget_after_post": false
-        },
-        {
-          "id": "ads_port",
-          "label": "ADS port",
-          "required": true,
-          "required_mark": " *",
-          "kind": "number",
-          "value": 851,
-          "options": [],
-          "help": "Logical ADS port.",
-          "forget_after_post": false
-        },
-        {
-          "id": "insecure_transport",
-          "label": "Plain ADS transport",
-          "required": false,
-          "kind": "boolean",
-          "value": true,
-          "options": [],
-          "help": "Required acknowledgement for plain ADS server transport.",
-          "forget_after_post": false
-        },
-        {
-          "id": "writes_enabled",
-          "label": "Enable writes",
-          "required": false,
-          "kind": "boolean",
-          "value": false,
-          "options": [],
-          "help": "Allow writes only for symbols also listed in writable.",
-          "forget_after_post": false
-        },
-        {
-          "id": "expose",
-          "label": "Exposed globals",
-          "required": false,
-          "kind": "list",
-          "value": [
-            "global.*"
-          ],
-          "options": [],
-          "help": "Choose project globals to expose, or add a pattern such as global.*.",
-          "list": {
-            "item_noun": "global",
-            "item_title": "Global",
-            "add_label": "Add global",
-            "empty_text": "No globals selected yet. Use Choose globals to pick project variables, or add a pattern manually.",
-            "can_add": true,
-            "item_kind": "text",
-            "item_template": "global.*",
-            "properties": []
-          },
-          "forget_after_post": false
-        },
-        {
-          "id": "writable",
-          "label": "Writable globals",
-          "required": false,
-          "kind": "list",
-          "value": [],
-          "options": [],
-          "help": "Subset of exposed globals that ADS clients may write.",
-          "list": {
-            "item_noun": "writable global",
-            "item_title": "Writable global",
-            "add_label": "Add writable global",
-            "empty_text": "No writable globals yet. Add an item below.",
-            "can_add": true,
-            "item_kind": "text",
-            "item_template": "",
-            "properties": []
-          },
-          "forget_after_post": false
-        },
-        {
-          "id": "allow_unpinned_clients",
-          "label": "Allow unpinned clients",
-          "required": false,
-          "kind": "boolean",
-          "value": false,
-          "options": [],
-          "help": "Lab override for clients without source IP/CIDR pins. Keep disabled in production.",
+          "help": "The IP address that the runtime's computer has in the network of the TwinCAT PLC.",
+          "placeholder": "192.168.0.5",
           "forget_after_post": false
         },
         {
           "id": "clients",
-          "label": "Allowed clients",
+          "label": "Who may connect",
           "required": false,
           "kind": "list",
           "value": [],
           "options": [],
-          "help": "Allowed ADS clients as objects with ams_net_id plus source_ip or source_cidr.",
+          "help": "Each TwinCAT PLC with its AMS Net ID and its IP address. Nobody else gets an answer.",
           "list": {
-            "item_noun": "allowed client",
             "item_title": "Allowed client",
-            "add_label": "Add allowed client",
-            "empty_text": "No allowed clients yet. Add an item below.",
+            "first_number": 1,
+            "add_label": "Add",
+            "empty_text": "No allowed client yet.",
             "can_add": true,
             "item_kind": "object",
             "item_template": {
@@ -170,27 +68,33 @@
               {
                 "key": "ams_net_id",
                 "label": "AMS Net ID",
+                "help": "Six numbers that TwinCAT shows for the PLC, such as 192.168.0.20.1.1.",
                 "kind": "text",
                 "required": true,
                 "options": [],
+                "placeholder": "192.168.0.20.1.1",
                 "alternatives": []
               },
               {
                 "key": "source_ip",
-                "label": "Source IP",
+                "label": "IP address",
+                "help": "The address that this PLC must come from.",
                 "kind": "text",
                 "required": false,
                 "options": [],
+                "placeholder": "192.168.0.20",
                 "alternatives": [
                   "source_cidr"
                 ]
               },
               {
                 "key": "source_cidr",
-                "label": "Source CIDR",
+                "label": "Network",
+                "help": "The network that this PLC must come from, such as 192.168.0.0/24.",
                 "kind": "text",
                 "required": false,
                 "options": [],
+                "placeholder": "192.168.0.0/24",
                 "alternatives": [
                   "source_ip"
                 ]
@@ -198,87 +102,183 @@
             ]
           },
           "forget_after_post": false
+        },
+        {
+          "id": "expose",
+          "label": "Variables",
+          "required": false,
+          "kind": "list",
+          "value": [
+            "global.*"
+          ],
+          "options": [],
+          "help": "The global variables that a client can read, or a pattern such as global.*.",
+          "list": {
+            "item_title": "Variable",
+            "first_number": 1,
+            "add_label": "Add",
+            "empty_text": "Nobody can read a variable yet. Name those of your program, or a pattern such as global.*.",
+            "can_add": true,
+            "item_kind": "text",
+            "item_template": "global.*",
+            "properties": []
+          },
+          "forget_after_post": false
+        },
+        {
+          "id": "writes_enabled",
+          "label": "Allow writes",
+          "required": false,
+          "kind": "boolean",
+          "value": false,
+          "options": [],
+          "help": "Clients may then change the variables that you name next.",
+          "forget_after_post": false
+        },
+        {
+          "id": "writable",
+          "label": "Variables that may be written",
+          "required": false,
+          "kind": "list",
+          "value": [],
+          "options": [],
+          "help": "Those of the variables above that a client may change.",
+          "list": {
+            "item_title": "Variable",
+            "first_number": 1,
+            "add_label": "Add",
+            "empty_text": "No variable yet.",
+            "can_add": true,
+            "item_kind": "text",
+            "item_template": "",
+            "properties": []
+          },
+          "forget_after_post": false
         }
       ]
     },
     {
-      "heading": "Advanced",
+      "heading": "More settings",
+      "collapsed": true,
       "fields": [
         {
-          "id": "max_symbols",
-          "label": "Max symbols",
+          "id": "enabled",
+          "label": "On",
+          "required": false,
+          "kind": "boolean",
+          "value": true,
+          "options": [],
+          "help": "Whether the runtime starts the server.",
+          "forget_after_post": false
+        },
+        {
+          "id": "ams_net_id",
+          "label": "AMS Net ID",
+          "required": false,
+          "kind": "text",
+          "value": "",
+          "options": [],
+          "help": "The runtime's own ADS address. Left empty, it is this computer's address with .1.1.",
+          "forget_after_post": false
+        },
+        {
+          "id": "ads_port",
+          "label": "ADS port",
           "required": true,
-          "required_mark": " *",
+          "kind": "number",
+          "value": 851,
+          "options": [],
+          "help": "The port that a client asks for.",
+          "forget_after_post": false
+        },
+        {
+          "id": "insecure_transport",
+          "label": "Allow it without encryption",
+          "required": false,
+          "kind": "boolean",
+          "value": true,
+          "options": [],
+          "help": "ADS cannot be encrypted, so everybody in the network can read along. The server starts only when this is on.",
+          "forget_after_post": false
+        },
+        {
+          "id": "allow_unpinned_clients",
+          "label": "Allow clients from any address",
+          "required": false,
+          "kind": "boolean",
+          "value": false,
+          "options": [],
+          "help": "For a laboratory only: a client then needs no IP address in the list.",
+          "forget_after_post": false
+        },
+        {
+          "id": "max_symbols",
+          "label": "Most variables",
+          "required": true,
           "kind": "number",
           "value": 4096,
           "options": [],
-          "help": "Maximum exposed symbol count.",
+          "help": "The server publishes at most this many.",
           "forget_after_post": false
         },
         {
           "id": "max_clients",
-          "label": "Max clients",
+          "label": "Most clients",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 32,
           "options": [],
-          "help": "Maximum simultaneous ADS clients.",
+          "help": "How many clients may be connected at the same time.",
           "forget_after_post": false
         },
         {
           "id": "max_subscriptions_per_client",
-          "label": "Max subscriptions per client",
+          "label": "Most subscriptions of a client",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 1024,
           "options": [],
-          "help": "Per-client notification subscription cap.",
+          "help": "How many variables one client may follow.",
           "forget_after_post": false
         },
         {
           "id": "max_total_subscriptions",
-          "label": "Max total subscriptions",
+          "label": "Most subscriptions",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 8192,
           "options": [],
-          "help": "Global notification subscription cap.",
+          "help": "How many variables all clients together may follow.",
           "forget_after_post": false
         },
         {
           "id": "max_frame_bytes",
-          "label": "Max frame bytes",
+          "label": "Largest message (bytes)",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 1048576,
           "options": [],
-          "help": "Maximum ADS frame payload bytes.",
+          "help": "A longer message is refused.",
           "forget_after_post": false
         },
         {
           "id": "max_sumup_items",
-          "label": "Max sum-up items",
+          "label": "Most values in one request",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 256,
           "options": [],
-          "help": "Maximum items in ADS sum-up requests.",
+          "help": "A request for more values at once is refused.",
           "forget_after_post": false
         },
         {
           "id": "max_write_bytes",
-          "label": "Max write bytes",
+          "label": "Largest write (bytes)",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 262144,
           "options": [],
-          "help": "Maximum write payload bytes.",
+          "help": "A longer write is refused.",
           "forget_after_post": false
         }
       ]
@@ -287,7 +287,7 @@
   "buttons": [
     {
       "id": "save",
-      "label": "Save",
+      "label": "Add",
       "enabled": true,
       "emphasis": "primary",
       "op": {
@@ -313,23 +313,17 @@
       }
     },
     {
-      "id": "apply_live",
-      "label": "Apply to running runtime",
+      "id": "add_runtime",
+      "label": "Add runtime",
       "enabled": true,
       "emphasis": "secondary",
       "op": {
         "kind": "rust",
-        "action": "connection.apply_live",
+        "action": "form.open",
         "payload": {
-          "form": "ads_server@runtime:local",
-          "protocol": "ads_server",
-          "runtime": "runtime:local"
+          "setup": "runtime"
         }
       }
     }
-  ],
-  "ghost": {
-    "name": "New device",
-    "detail": "Draft: configure and Apply"
-  }
+  ]
 }

@@ -327,6 +327,72 @@ fn gpio_contract_rejects_duplicate_process_image_bits_per_direction() {
     }
 }
 
+/// A check of the project's file takes a number and the name of a chip's pin for a line, because the
+/// project's runtime may be a chip, and the driver of a computer a number alone. Both refuse a line
+/// and a bit that two entries name (specification 11 §6.5; specification 34, TARGET-01). Catches a
+/// chip's project whose every save is refused and whose pins the canvas calls a mistake, two
+/// outputs on one pin that only the chip refuses at its start, and a chip's inputs that count as
+/// filled by nobody.
+#[test]
+fn gpio_contract_a_projects_file_may_name_a_chips_pins() {
+    let registry = crate::io::IoDriverRegistry::default_registry();
+    let named = gpio_params(
+        r#"
+        inputs = [{ address = "%IX0.0", line = "GPIO9" }]
+        outputs = [{ address = "%QX0.0", line = "GPIO18" }, { address = "%QX0.1", line = 4 }]
+        "#,
+    );
+    assert_eq!(registry.check_text("gpio", &named), Ok(()));
+    assert_eq!(registry.filled_inputs("gpio", &named), vec![0..1]);
+    assert_error_contains(
+        registry.validate("gpio", &named),
+        "on this computer a line is a number, and 'GPIO9' names a chip's pin",
+    );
+    for (text, expected) in [
+        (
+            r#"outputs = [
+              { address = "%QX0.0", line = "GPIO18" },
+              { address = "%QX0.1", line = "GPIO18" }
+            ]"#,
+            "gpio physical line GPIO18 is mapped more than once",
+        ),
+        (
+            r#"
+            inputs = [{ address = "%IX0.0", line = "GPIO4" }]
+            outputs = [{ address = "%QX0.0", line = "GPIO4" }]
+            "#,
+            "gpio physical line GPIO4 is mapped more than once",
+        ),
+        (
+            r#"
+            inputs = [{ address = "%IX0.0", line = 18 }]
+            outputs = [{ address = "%QX0.0", line = "GPIO18" }]
+            "#,
+            "gpio physical line GPIO18 is mapped more than once",
+        ),
+        (
+            r#"inputs = [
+              { address = "%IX0.0", line = "GPIO4" },
+              { address = "%IX0.0", line = "GPIO5" }
+            ]"#,
+            "gpio input process-image bit %IX0.0 is mapped more than once",
+        ),
+        (
+            r#"outputs = [
+              { address = "%QX0.3", line = 4 },
+              { address = "%QX0.3", line = 5 }
+            ]"#,
+            "gpio output process-image bit %QX0.3 is mapped more than once",
+        ),
+        (
+            r#"outputs = [{ address = "%QX0.0", line = "" }]"#,
+            "gpio entry requires 'line' (BCM)",
+        ),
+    ] {
+        assert_error_contains(registry.check_text("gpio", &gpio_params(text)), expected);
+    }
+}
+
 #[test]
 fn gpio_contract_validate_params_has_no_backend_side_effects() {
     let root = TempTree::new("trust-gpio-validate");
@@ -372,12 +438,10 @@ fn gpio_contract_simple_map_and_bit_helpers_preserve_unselected_bits() {
 }
 
 #[test]
-fn gpio_contract_bit_helpers_reject_byte_and_bit_bounds_without_panicking() {
-    assert_error_contains(read_bit(&[], 0, 0), "outside output buffer");
+fn gpio_contract_bit_helpers_reject_bit_bounds_without_panicking() {
     assert_error_contains(read_bit(&[0], 0, 8), "bit");
+    assert_error_contains(read_bit(&[], 0, 8), "bit");
 
-    let mut empty = [];
-    assert_error_contains(write_bit(&mut empty, 0, 0, true), "outside input buffer");
     let mut byte = [0b1010_1010];
     assert_error_contains(write_bit(&mut byte, 0, 8, true), "bit");
     assert_eq!(byte, [0b1010_1010]);
@@ -620,30 +684,66 @@ fn gpio_contract_read_failure_short_circuits_and_later_success_recovers_health()
     assert!(matches!(driver.health(), IoDriverHealth::Ok));
 }
 
+/// Specification 11 §6.5, "An address that the program does not use": the input at `%IX1.0` goes
+/// nowhere and changes no other byte, and the outputs at `%QX1.0` are off, which an inverted line is
+/// at the high level. Catches a program that a pin without a variable stops, an input that lands in
+/// another byte, and an inverted relay that such a pin switches on.
 #[test]
-fn gpio_contract_process_image_bounds_failures_fault_health_without_mutation() {
-    let backend = ScriptedBackend::with_reads([Ok(true)]);
+fn gpio_contract_a_pin_that_the_program_does_not_use_is_off_and_no_fault() {
+    let backend = ScriptedBackend::with_reads([Ok(true), Ok(true)]);
     let mut input_driver = driver(backend, vec![input(17, 1, 0, false, 0)], Vec::new());
     let mut image = [0b1010_1010];
-    assert_error_contains(input_driver.read_inputs(&mut image), "outside input buffer");
+    input_driver.read_inputs(&mut image).unwrap();
     assert_eq!(image, [0b1010_1010]);
-    assert!(matches!(
-        input_driver.health(),
-        IoDriverHealth::Faulted { .. }
-    ));
+    input_driver.read_inputs(&mut []).unwrap();
+    assert!(matches!(input_driver.health(), IoDriverHealth::Ok));
 
     let backend = ScriptedBackend::with_reads([]);
     let writes = Arc::clone(&backend.writes);
-    let mut output_driver = driver(backend, Vec::new(), vec![output(27, 1, 0, false)]);
-    assert_error_contains(
-        output_driver.write_outputs(&[0b1010_1010]),
-        "outside output buffer",
+    let mut output_driver = driver(
+        backend,
+        Vec::new(),
+        vec![output(27, 1, 0, false), output(28, 1, 0, true)],
     );
-    assert!(writes.lock().unwrap().is_empty());
-    assert!(matches!(
-        output_driver.health(),
-        IoDriverHealth::Faulted { .. }
+    output_driver.write_outputs(&[0b1111_1111]).unwrap();
+    assert_eq!(
+        writes.lock().unwrap().as_slice(),
+        &[(27, false), (28, true)]
+    );
+    assert!(matches!(output_driver.health(), IoDriverHealth::Ok));
+}
+
+/// Specification 11 §6.5, "An address that the program does not use": the program of a new project is
+/// empty, and it runs with the pins that Devices & Connections added. The output is on before the
+/// program runs, as its `initial` says, and off while it does. Catches a new project that its first
+/// pin stops at the first cycle.
+#[test]
+fn gpio_contract_a_new_projects_empty_program_runs_with_a_pin() {
+    let root = TempTree::new("trust-gpio-empty-program");
+    make_sysfs_line(root.path(), 17);
+    make_sysfs_line(root.path(), 27);
+    fs::write(root.path().join("gpio17/value"), "1").unwrap();
+    let sysfs = toml::Value::String(root.path().display().to_string());
+    let params = gpio_params(&format!(
+        r#"
+        backend = "sysfs"
+        sysfs_base = {sysfs}
+        inputs = [{{ address = "%IX0.0", line = 17 }}]
+        outputs = [{{ address = "%QX0.0", line = 27, initial = true }}]
+        "#
     ));
+    let mut harness =
+        crate::harness::TestHarness::from_source("PROGRAM Main\nEND_PROGRAM\n").unwrap();
+    let runtime = harness.runtime_mut();
+    runtime.add_io_driver("gpio", Box::new(GpioDriver::from_params(&params).unwrap()));
+
+    runtime.execute_cycle().unwrap();
+    runtime.execute_cycle().unwrap();
+
+    assert_eq!(
+        fs::read_to_string(root.path().join("gpio27/value")).unwrap(),
+        "0"
+    );
 }
 
 struct ScriptedBackend {

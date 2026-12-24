@@ -210,7 +210,7 @@ def concluded(results: dict[str, str]) -> bool:
     return all(result in ("success", "skipped") for job_id, result in results.items() if job_id != "conclusion")
 
 
-BUILDS = {"toolchain-bundle", "build", "runtime-vm-validation", "openot-real-databases", "acceptance"}
+BUILDS = {"toolchain-bundle", "chip-firmware", "build", "runtime-vm-validation", "openot-real-databases", "acceptance"}
 PROMOTED = {"mode": "release", "sha": "new", "tag": "v0.31.0", "rehearsal_run": "41707764199",
             "rehearsal_artifact": "13281794816"}
 
@@ -339,7 +339,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("--package-paths .github/paths/package.txt", plan)
         package = simulate(self.jobs, event="pull_request", outputs={"mode": "package", "rehearsal_run": ""})
         self.assertEqual({job for job, result in package.items() if result == "success"},
-                         {"plan", "release-preflight", "toolchain-bundle", "build", "acceptance", "conclusion"})
+                         {"plan", "release-preflight", "toolchain-bundle", "chip-firmware", "build", "acceptance",
+                          "conclusion"})
 
     def test_every_file_the_build_copies_into_a_package_is_in_the_package_list(self) -> None:
         # Specification 24: a pull request that changes what a package holds builds it. Catches a repository file copied into
@@ -350,7 +351,10 @@ class ReleaseWorkflowTests(unittest.TestCase):
         patterns = ci_changes.read_patterns((ROOT / ".github" / "paths" / "package.txt").read_text())
         copied = sorted(set(re.findall(r"(?m)^\s*(?:cp|Copy-Item) ([A-Za-z][^\s$]*) dist/", self.jobs["build"])))
         self.assertGreaterEqual(len(copied), 2, copied)
-        for path in copied:
+        # The packages also carry the chips' firmware (specification 34 TARGET-04), which its own job builds.
+        firmware = ["chips/esp32c6.toml", "firmware/trust-esp32c6/src/main.rs", "xtask/src/main.rs"]
+        for path in [*copied, *firmware]:
+            self.assertTrue((ROOT / path).exists(), path)
             self.assertTrue(any(ci_changes.pattern_regex(pattern).match(path) for pattern in patterns), path)
 
     def test_the_linux_arm_binaries_link_one_at_a_time_with_the_features_of_one_command(self) -> None:

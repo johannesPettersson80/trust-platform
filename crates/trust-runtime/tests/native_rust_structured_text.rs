@@ -479,6 +479,58 @@ END_CONFIGURATION
 }
 
 /// A crate whose functions call SCALE and ADDRESS_BYTES.
+#[test]
+fn a_rust_block_that_no_program_uses_may_hold_a_structured_text_block() {
+    // RU-38: the crate is compiled as a whole, so what TANK_GUARD holds is there although no program
+    // has a TANK_GUARD: the project builds, and its program counts one scan. Catches a build that
+    // refuses the crate because "no field holds" the block, as it did until 24 December 2026.
+    let root = custom_project(
+        "rust-pous-structured-text-held-unused",
+        &[
+            (
+                "Cargo.toml",
+                &manifest("trust_st = { path = \"../build/trust_st\" }\n"),
+            ),
+            ("src/lib.rs", GUARD),
+        ],
+        "FUNCTION_BLOCK HYSTERESIS
+VAR_INPUT
+    IN : LREAL;
+    HIGH : LREAL;
+    LOW : LREAL;
+END_VAR
+VAR_OUTPUT
+    Q : BOOL;
+END_VAR
+Q := IN > HIGH;
+END_FUNCTION_BLOCK
+
+PROGRAM Line
+VAR
+    turn : INT;
+END_VAR
+turn := turn + 1;
+END_PROGRAM
+
+CONFIGURATION Probe
+RESOURCE Probe ON PLC
+    TASK Fast (INTERVAL := T#10ms, PRIORITY := 1);
+    PROGRAM Main WITH Fast : Line;
+END_RESOURCE
+END_CONFIGURATION
+",
+    );
+    let Some((built, device)) = built(&root) else {
+        return;
+    };
+    let mut program = load(&built.image, &device).expect("the image loads");
+    program.cold_start(Duration::ZERO).expect("the cold start");
+    program
+        .scan(Duration::ZERO, &mut NoHooks)
+        .expect("the scan runs");
+    assert_eq!(program.value("MAIN.TURN"), Some(Value::Int(1)));
+}
+
 const IMAGES: &str = "#![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 

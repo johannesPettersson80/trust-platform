@@ -93,7 +93,9 @@ fn status(args: &Args, ask: impl FnOnce(&str, bool, Option<&str>) -> TargetProbe
                 .unwrap_or_else(|| "Online runtime".to_owned());
             target(status, false, None, label)
         }
-        TargetProbe::Unreachable => target("online_unreachable", false, None, online_label()),
+        TargetProbe::Unreachable | TargetProbe::UnknownCertificate(_) => {
+            target("online_unreachable", false, None, online_label())
+        }
         TargetProbe::AuthFailed(auth) => {
             target("auth_failed", true, Some(auth_json(auth)), online_label())
         }

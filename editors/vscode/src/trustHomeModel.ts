@@ -58,6 +58,8 @@ export interface SelectedController {
   readonly failure?: string;
   /** Whether the target is the project's own runtime, whose bar names its resource (§6.1). */
   readonly projectRuntime?: boolean;
+  /** The folder of a managed runtime's own project, whatever project is open (§5.2). */
+  readonly folder?: string;
 }
 
 export interface RemoteRuntime {
@@ -128,7 +130,7 @@ export async function resolveRunTargets(input: RunTargetsInput): Promise<RunTarg
     action: "selection",
     snapshot: input.snapshot,
     fleetEndpoints: getTrustConfiguration().get<string[]>("runtime.fleetEndpoints", []) ?? [],
-    managed: input.managed.map(({ name, controlEndpoint, state }) => ({ name, controlEndpoint, state })),
+    managed: input.managed.map(({ name, controlEndpoint, state, projectPath }) => ({ name, controlEndpoint, state, projectPath })),
     selectedId: input.selectedId,
     endpointLabels: getRuntimeLabels(),
   });

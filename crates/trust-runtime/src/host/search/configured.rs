@@ -378,7 +378,8 @@ fn modbus(params: &Value) -> Result<ConfiguredModbus, String> {
 
 fn ethercat(params: &Value) -> Result<Vec<ConfiguredDevice>, String> {
     let adapter = text(params, "adapter").unwrap_or("mock").to_string();
-    let settings = to_toml(params).unwrap_or_else(|| toml::Value::Table(toml::map::Map::new()));
+    let settings =
+        crate::io::params_toml(params).unwrap_or_else(|| toml::Value::Table(toml::map::Map::new()));
     let modules = crate::io::configured_ethercat_modules(&settings)
         .map_err(|error| format!("ethercat: {error}"))?;
     Ok(modules
@@ -391,28 +392,6 @@ fn ethercat(params: &Value) -> Result<Vec<ConfiguredDevice>, String> {
             })
         })
         .collect())
-}
-
-/// The settings as the TOML value that the driver reads. Not through `serde`: a number of a JSON value
-/// serializes as a structure when `serde_json` keeps arbitrary precision, which TOML cannot hold. A `null`
-/// member has no TOML form and is left out, as a setting that is not stated.
-fn to_toml(value: &Value) -> Option<toml::Value> {
-    Some(match value {
-        Value::Null => return None,
-        Value::Bool(flag) => toml::Value::Boolean(*flag),
-        Value::Number(number) => number
-            .as_i64()
-            .map(toml::Value::Integer)
-            .or_else(|| number.as_f64().map(toml::Value::Float))?,
-        Value::String(text) => toml::Value::String(text.clone()),
-        Value::Array(items) => toml::Value::Array(items.iter().filter_map(to_toml).collect()),
-        Value::Object(members) => toml::Value::Table(
-            members
-                .iter()
-                .filter_map(|(key, item)| Some((key.clone(), to_toml(item)?)))
-                .collect(),
-        ),
-    })
 }
 
 fn mqtt(params: &Value) -> Result<ConfiguredMqtt, String> {

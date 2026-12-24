@@ -48,18 +48,14 @@ Devices & Connections is the only VS Code surface for adding and configuring
 simulated plants. The extension shall not add a separate plant editor command,
 simulation topology canvas, or second Start/Stop surface.
 
-A plant belongs to exactly one runtime and appears inside that runtime's graph
-boundary. A plant is not a communication protocol, fieldbus device, I/O
-driver, runtime, or external system. It shall use the existing runtime-child
-brick presentation with the explicit role `SIMULATED PLANT`; it shall not be
-presented as `Simulated I/O`.
+A plant belongs to exactly one runtime and stands at it, as its devices do. A
+plant is not a communication protocol, fieldbus device, I/O driver, runtime, or
+external system. Its card is the card of a device with the badge `PLANT` and the
+words `Simulated plant`; it shall not be presented as `Simulated I/O`.
 
-When loading project-scoped saved plants before explicit per-plant placement is
-available, the extension shall resolve their owning project runtime
-deterministically: the explicit local project runtime first, otherwise the
-selected run target, otherwise the sole runtime in the project graph. If more
-than one runtime remains eligible, it shall not guess; the plant topology shall
-remain unavailable until ownership is resolved.
+Specification 25 §5.9 determines the owner of saved plants and the source
+of live readings. Keep the saved design visible if the runtime is offline.
+If ownership is ambiguous, ask the user to select the project before editing.
 
 `Simulated I/O` remains the nonphysical I/O-driver endpoint defined by the
 communication contract. A plant may operate through the process image without
@@ -73,145 +69,69 @@ configured and the runtime advertises support for Specification 46 plant
 models. A stopped local simulator remains eligible because plant configuration
 is project configuration and does not require a running process.
 
-A visible runtime that cannot accept a plant shall remain selectable. The add
-action shall be disabled with a short reason, such as read-only project,
-unsupported runtime version, unavailable project configuration, or target not
-permitted to run simulation. The UI shall not hide an otherwise valid runtime
-merely because plant editing is unavailable.
+A runtime whose project is not on this computer has no plant to set up here. It
+says why: `A simulated plant belongs to a project, and this runtime's project is
+not on this computer.`
 
-## 3. Add picker
+## 3. Adding a plant
 
-The `+ Add` action shall open a picker titled
-`Add device, connection, or simulated plant` for the selected runtime. The
-picker shall contain a **Simulation** group with a **Simulated plant** item.
-Its purpose text shall explain that it models a process behind normal PLC I/O.
+The free place at a runtime, and `Add`, offer **Simulated plant** in the group
+**Simulation** (specification 25 §5.11 and §5.14), with the words `A tank, a
+heater or a drive that your program controls without any hardware.` Choosing it
+opens the plant window (Section 6) for the runtime of that place, or for the
+runtime that `Add` names. The run target stays unchanged, and no project file
+changes.
 
-The Simulated plant item shall support both:
+## 4. From the window to the canvas
 
-- activation by mouse, keyboard, or assistive technology; and
-- dragging onto an eligible runtime in the graph.
+Nothing stands on the canvas before a plant is saved. Saving closes the window,
+puts the plant at its runtime and selects it. Closing the window without saving
+leaves the project as it was; when something was changed, the window asks first.
 
-Choosing the item without dragging shall target the selected runtime. If no
-runtime is selected, it shall target the same deterministic default runtime as
-the existing `+ Add` action. If no eligible runtime exists, the item shall be
-disabled and shall state why.
+(22 December 2026: a plant could also be dragged from a list onto a runtime. That
+went with the earlier canvas; the place at the runtime does the same in one
+click, and from the keyboard.)
 
-Opening the plant flow shall clear stale save, validation, and fault messages
-from a previous add or edit flow. It shall not alter project files.
+## 5. The plant on the canvas
 
-## 4. Drag-and-drop behavior
-
-### 4.1 Drag feedback
-
-While a Simulated plant item is dragged:
-
-- every eligible runtime shall receive a visible drop-target treatment;
-- the runtime currently under the pointer shall receive a stronger focus
-  treatment and the label `Add simulated plant`;
-- ineligible runtimes shall remain neutral and expose their reason when
-  focused or hovered;
-- the rest of the graph shall remain readable; and
-- the pointer treatment shall communicate that the operation creates a new
-  plant rather than moving an existing node.
-
-Drop-target state shall be expressed by text or shape as well as colour. It
-shall remain visible in dark, light, high-contrast, and forced-colour themes.
-
-### 4.2 Drop result
-
-Dropping on an eligible runtime shall open a new plant draft in the right-side
-drawer and associate the draft with that runtime. The graph shall show one
-draft plant brick inside the runtime. The draft shall be exposed as `Draft` by
-the shared brick status semantics and
-shall not display running, connected, live, or healthy state.
-
-Dropping outside an eligible runtime shall create no draft, change no
-selection, and write no configuration. The UI shall provide a short
-`Drop the plant onto a runtime` explanation when the failed drop would
-otherwise be ambiguous.
-
-Closing or cancelling the drawer shall remove only the unsaved draft without
-changing the project. If the node selected before the add picker opened still
-exists, the canvas shall restore that node's selection and keyboard focus. If
-it no longer exists, the owning runtime shall receive selection and keyboard
-focus when it still exists; otherwise the canvas shall clear selection and
-return focus to its `+ Add` action. Saving successfully shall replace the draft
-with the configured plant and select and focus that plant.
-
-### 4.3 Drag payload contract
-
-The picker shall publish plant drags only as
-`application/vnd.trust.simulated-plant+json`. The JSON object shall be closed
-and contain exactly:
-
-- `schema_version`: integer `1`;
-- `kind`: string `simulated_plant`; and
-- `drag_session_id`: a non-empty identifier for the active in-memory drag.
-
-A drop shall be accepted only when the payload parses as that exact schema and
-its `drag_session_id` matches the currently active picker drag. Missing or
-malformed payloads, unknown fields, unsupported schema versions or kinds, and
-session identifiers from an earlier drag shall create no draft and shall write
-no configuration. A stale session shall explain that the drag is no longer
-active and that the user can start again from `Simulated plant`; malformed or
-unsupported data shall be described as an unsupported plant drag without
-showing raw payload content.
-
-## 5. Simulated-plant brick
-
-A simulated plant shall use the same runtime-child brick, layout, selection,
-focus, persistence refresh, and inspector routing as every other item contained
-by a runtime. It shall not introduce a second canvas-node system or a parallel
-communication lifecycle. The shared brick receives plant-specific identity,
-state, I/O mapping, and model parameters as data.
+A plant's card, its place, its panel, its settings and its removal follow the
+rules of every other item of a runtime (specification 25 §5). There is no second
+kind of canvas object and no life cycle of its own.
 
 ### 5.1 Identity and content
 
-A configured plant shall render as an ordinary child brick inside its owning
-runtime. The brick shall show only the same compact identity information as
-another runtime child:
+A plant's card shows its name, that it is simulated, and its state in words. The
+panel shows the rest: its state with what it means, the values of its command and
+its measurement while it runs, its model, where it takes its command from, and where
+it writes its measurement to. When the running plant is older than the saved one, the
+panel says so with the step that helps; it shows no revision numbers.
 
-- the plant ID in user-readable form;
-- a permanent `SIMULATED PLANT` role band; and
-- the current state through the shared brick status treatment.
+An ID containing hyphens or underscores may be humanised for the name on the
+card. The exact ID stands in the plant's settings. Humanisation shall not change
+identity or configuration.
 
-The selected model, complete I/O mapping, exact state, and model parameters
-belong in the shared inspector. They shall not make the canvas brick larger or
-create a plant-specific card layout.
-
-An ID containing hyphens or underscores may be humanised for the node title,
-but the exact persisted ID shall be available in the inspector and hover
-detail. Humanisation shall not change identity or configuration.
-
-The complete ordered mapping shall be shown in the inspector.
-
-Selecting a saved plant shows it in the inspector, never the setup editor at once. The
-inspector offers Configure plant, which opens the setup editor (§6.1), and, for a saved plant,
-the same `Open in Control Studio` action as the editor (§14.1).
+Selecting a saved plant shows its panel, never the plant window at once. The panel
+offers `Settings`, as every item does, which opens the window (§6.1), and `Open in
+Control Studio` (§14.1).
 
 ### 5.2 Plant states
 
-The visible plant state shall be derived from configuration and runtime
-evidence and shall use these product labels:
+`plant.topology` (Section 20.6) derives the state of a plant from its
+configuration and from runtime evidence. The canvas says it with the words and the
+colours that a runtime or a device has in that state (specification 25 §5.5):
 
-| State | Meaning |
-| --- | --- |
-| `Draft` | The add flow is open and nothing has been saved. |
-| `Configured` | The plant is saved but no active runtime evidence exists. |
-| `Disabled` | The saved plant has `enabled = false` and owns no active I/O. |
-| `Waiting for samples` | The active plant exists but no completed live sample is available yet. |
-| `Running` | Current runtime evidence reports completed plant execution. |
-| `Restart required` | Saved configuration differs from the active runtime revision. |
-| `Faulted` | Runtime evidence reports a plant or simulation fault. |
-| `Status unavailable` | The plant is configured but live status cannot be obtained. |
+| State | Meaning | On the canvas |
+| --- | --- | --- |
+| `Configured` | The plant is saved but no active runtime evidence exists. | `Stopped`, grey |
+| `Disabled` | The saved plant has `enabled = false` and owns no active I/O. | `Turned off`, grey |
+| `Waiting for samples` | The active plant exists but no completed live sample is available yet. | `Starting`, grey |
+| `Running` | Current runtime evidence reports completed plant execution. | `Running`, green |
+| `Restart required` | Saved configuration differs from the active runtime revision. | `Running`, green, while the plant runs as it was before; else `Not active yet`, grey |
+| `Faulted` | Runtime evidence reports a plant or simulation fault. | `Fault`, red |
+| `Status unavailable` | The plant is configured but live status cannot be obtained. | `No answer`, grey |
 
-`Configured`, `Disabled`, `Waiting for samples`, and `Status unavailable`
-shall be neutral states. `Running` may use the shared success treatment only
-when current runtime evidence exists. `Restart required` shall use the shared
-warning treatment. `Faulted` shall use the shared error treatment.
-
-When several conditions are simultaneously true, the node shall choose one
-primary state in this order: `Draft`, `Faulted`, `Restart required`, `Disabled`,
+When several conditions are simultaneously true, the card shows one state, the
+first of this order: `Faulted`, `Restart required`, `Disabled`,
 `Status unavailable`, `Waiting for samples`, `Running`, then `Configured`.
 Every other true condition shall remain available as a secondary inspector
 detail. In particular, a current fault shall not be hidden by a saved/active
@@ -219,16 +139,16 @@ revision mismatch, and saving `enabled = false` while an older enabled revision
 is still active shall show `Restart required`, not `Disabled`.
 
 `plant.topology` (Section 20.6) answers the states of a saved plant that hold,
-in this order, and `Configured` when no other one does; the node shows the
-first. Only the add flow's unsaved plant is `Draft`.
+in this order, and `Configured` when no other one does; the card shows the
+first.
 
 Saving a change while an older revision remains active shall not make the new
-values appear live. The node shall show `Restart required`, while the inspector
-shall distinguish **Saved configuration** from **Running configuration**.
+values appear live. The panel says `Saved, not in use yet`, with the step that puts
+the change to use, as for every saved change (specification 25 §5.6).
 
 ### 5.3 Live presentation
 
-When current samples exist, the node may show the latest transformed command
+When current samples exist, the panel may show the latest transformed command
 and published feedback. A compact history or motion treatment may be shown
 only from real retained samples. When samples are absent, the UI shall say
 `No live samples` or `Waiting for samples`; it shall not draw invented values
@@ -238,17 +158,15 @@ or decorative activity.
 
 ### 6.1 Shared editor behavior
 
-Adding a plant or choosing Configure plant shall open a focused setup surface
-in the main canvas content area, not a narrow settings drawer. The graph shall
-not reserve a second inspector-width region for that full-area editor. Reuse
+Adding a plant or choosing its `Settings` opens a window over the canvas that is as
+large as the page allows, not a narrow settings panel. Reuse
 the shared section, field, input, button, message, and focus roles and VS Code
 theme tokens. Wide layouts may place model controls beside connection and
 starting-condition controls; narrow layouts shall stack them without page-level
 horizontal scrolling. This is direct model setup, not a mandatory wizard.
 
-The add breadcrumb shall be
-`Devices & Connections / Add simulated plant`. The edit breadcrumb shall be
-`Devices & Connections / Edit <plant ID>`.
+Its heading is `Add a simulated plant`, or `Configure plant` for a saved one, and says on which
+runtime it runs.
 
 The editor shall preserve unsaved field values across identical status,
 topology, and schema refreshes. Selecting another node, choosing another add
@@ -281,19 +199,28 @@ Labels, help, defaults and choices come from the editor tables of
 
 The initial setup shall expose these named tasks in reading order:
 
-1. **Model & behavior**: model dropdown, one explanation, model diagram and
+1. **Plant model**: name, model dropdown, one explanation, model diagram and
    only the selected model's response parameters;
 2. **Connections**: named PLC output/input selectors with direction explained;
-3. **Starting conditions**: initial model state and effective step summary;
-4. **Optional realism and advanced settings**: actuator, conversion,
-   imperfections and scenario controls behind progressive disclosure.
+3. **Starting conditions**: initial model state;
+4. **Optional settings**: actuator, conversion, imperfections and scenario
+   controls behind progressive disclosure.
+
+The lessons of the control course name these parts, the heading of the window and
+its fields, so they keep their names. Every other word is for whoever sets up a
+machine, not for whoever wrote the model: only the State space model, whose size
+the user chooses, shows its counts of states, inputs and outputs, and no sentence
+tells how the editor stores or calculates something.
 
 Optional settings shall not expand as one combined engineering form. They shall
 provide separate, plainly named task destinations for **Actuator & command**,
 **Signal conversions**, **Realism** (process and sensor imperfections), and
 **Scenarios**. Each destination shall keep a concise configured-state summary
 visible while its editor is closed, including inactive/default states rather
-than implying that hidden values do not exist. Opening one destination shall
+than implying that hidden values do not exist: `No limits: the plant gets the
+command as it is`, `The numbers of your program are used as they are`,
+`Ideal: no noise and no faults` and `Nothing happens by itself` while nothing is
+set. A wrong time of an event is named there too. Opening one destination shall
 not open the others. Switching or closing destinations shall preserve the same
 canonical draft, invalid raw text, validation state, and persisted ordering.
 When validation navigation targets one of these settings, it shall open the
@@ -554,9 +481,8 @@ silently reassigns or removes the conflicting owner.
 
 ## 9. Dynamics
 
-The Dynamics section shall show the selected model's product name, short
-purpose, state count, input count, and output count. It shall show only fields
-owned by that model.
+The first section (§6.2) shows the selected model's product name and its short
+purpose. It shall show only fields owned by that model.
 
 The model-specific fields are:
 
@@ -738,12 +664,12 @@ This does not add support for new runtime configuration fields. In particular,
 the current runtime accepts one scalar actuator configuration, not a serialized
 per-channel `actuators` array.
 
-When the runtime is stopped, a successful result shall read `Saved` and the
-configured node shall replace the draft. When a runtime is active, a
-successful configuration change shall read `Saved · restart required`.
-Neither result shall claim that the changed model is already running.
+A successful save reads `<name> is saved`. When the runtime does not run, it adds
+`It runs as soon as <runtime> runs the program.` When a runtime runs the program,
+the card reads `Restart required`, and the result offers the restart. Neither
+result shall claim that the changed model is already running.
 
-If the project changed after the drawer loaded, Save shall reject the stale
+If the project changed after the window opened, Save shall reject the stale
 draft, retain all entered values, and offer reload-and-review. It shall not
 overwrite the newer project state automatically.
 
@@ -788,7 +714,7 @@ editors or duplicate a running operation.
 
 ## 15. Safety and truthfulness
 
-Every plant node, draft, configuration view, Control Studio plant view, trace
+Every plant card, plant window, configuration view, Control Studio plant view, trace
 view, and exported visual summary shall identify the plant as simulated.
 
 Adding a plant shall never:
@@ -812,26 +738,14 @@ simulation time, and the user-facing failing operation when supplied by the
 runtime. The UI shall not replace a failed value with zero or continue to
 animate the plant as healthy.
 
-## 16. Search, filtering, and topology summaries
+## 16. Search and filter
 
-Search shall match plant ID, humanised title, model name, command address,
-feedback address, active effect ID, and fault text. A nonmatching plant may be
-dimmed for search presentation, but its health shall continue to contribute to
-runtime rollup.
+Search shall match plant ID, name, model name, command address, feedback address,
+active effect ID, and fault text. A plant that does not match may be dimmed, but
+its health shall continue to count.
 
-The Filter pane shall include a `Simulated plants` choice. Filtering shall
-report hidden plant and fault counts and shall not hide a faulted plant.
-
-Topology summaries shall count plants separately from communication endpoints,
-for example:
-
-```text
-1 host · 1 runtime · 2 devices · 1 simulated plant
-```
-
-A runtime with neither endpoints nor plants shall say
-`No devices or simulated plants yet`. Its guidance shall keep `+ Add` as the
-primary route and Discover as the network-hardware route.
+The filter includes simulated plants. It says how many it hides and how many of
+those need attention, and it shall not remove a faulted plant from the issues.
 
 Direct plant-to-plant wires shall not be drawn. Plant dependencies continue to
 pass through explicit PLC process-image signals as required by Specification
@@ -843,23 +757,20 @@ The plant surface shall use the shared truST webview theme. A simulation role
 may extend that shared theme, but it shall derive from VS Code theme variables
 and shall not introduce a private palette or hard-coded per-theme colours.
 
-The plant brick shall be distinguishable from communication endpoints through
-its `SIMULATED PLANT` role band and wording, not through colour alone.
-Status shall always pair colour with text. Focus, selection, draft, drop
-target, warning, and fault states shall remain distinct in dark, light,
+The plant's card shall be distinguishable from a device's through its badge and
+its words, not through colour alone. Status shall always pair colour with text.
+Focus, selection, warning, and fault states shall remain distinct in dark, light,
 high-contrast, and forced-colour themes.
 
-The drawer shall remain usable when the editor is narrow. The graph shall
-reframe after the drawer opens, closes, or changes width. Essential labels,
+The window shall remain usable when the page is narrow. Essential labels,
 errors, Save, and Cancel shall remain visible without horizontal page
 scrolling. Large matrices and ordered lists may scroll inside their owning
 section.
 
-All add, drag-equivalent, edit, list, matrix, Save, Cancel, remove, trace, and
-recovery operations shall be keyboard reachable. Drag-and-drop shall never be
-the only way to create a plant. Controls shall have accessible names, errors
-shall be associated with their fields, and focus shall move predictably when a
-drawer opens, validation fails, Save succeeds, or a confirmation closes.
+All add, edit, list, matrix, Save, Cancel, remove, trace, and recovery operations
+shall be keyboard reachable. Controls shall have accessible names, errors shall be
+associated with their fields, and focus shall move predictably when the window
+opens, validation fails, Save succeeds, or a confirmation closes.
 
 Animation shall respect reduced-motion preferences. A live pulse, transition,
 or compact history shall stop or become static under reduced motion without
@@ -879,7 +790,7 @@ disclosure. Collapsing or expanding details shall never change, reset, or
 silently default a stored value.
 
 Labels, values, units, validation state, and the current primary action shall
-remain visible. Explanatory teaching text shall not occupy the drawer by
+remain visible. Explanatory teaching text shall not occupy the window by
 default. Each model, section, and editable parameter that needs explanation
 shall provide a compact `?` help button beside its heading or label.
 
@@ -894,7 +805,7 @@ Hover and keyboard focus may show a short summary. Click, Enter, or Space shall
 open the complete explanation. Escape shall close it and return focus to the
 same `?` button. The button shall have an accessible name that identifies its
 subject, such as `Help for response speed`; the question-mark glyph alone is
-not an accessible name. Help shall not open merely because the drawer opens,
+not an accessible name. Help shall not open merely because the window opens,
 and opening one explanation shall not expand every other explanation.
 
 Validation errors, safety conflicts, unavailable state, unsaved changes, and a
@@ -1218,27 +1129,28 @@ simulation time, event state, random-generator state, other plants' traces, or
 saved configuration. The result shall report the cleared plant ID, prior row
 count, and prior dropped-row count.
 
-### 20.6 Extension decoding and recovery
+### 20.6 Decoding and recovery on the canvas
 
-The extension shall decode the contract before updating graph or drawer state.
-It shall reject unsupported schemas, unknown variants, wrong-project payloads,
+The canvas's engine, the Rust crate `trust-devices` (specification 25 §5.15), shall
+decode the contract before the canvas or the plant window changes. It shall reject unsupported schemas, unknown variants, wrong-project payloads,
 missing revisions, malformed values, and status responses whose claimed
 availability contradicts their fields. Rejection shall produce `Status
 unavailable`, clear stale live data, preserve unsaved edits, and leave the last
 confirmed saved configuration intact.
 
-The extension shall use the returned current revision and descriptor after a
-revision conflict to offer reload/reconcile behavior. It shall never retry a
+The engine shall use the returned current revision and descriptor after a
+revision conflict to offer to load the saved values. It shall never retry a
 save against a newer revision automatically and shall never convert simulation
 evidence into physical-plant evidence.
 
-The extension host shall own a typed plant service boundary. It asks the
-stopped-project session's `plant.topology`, which names the project and
+For a project on this computer the engine runs the plant operations of
+`trust-runtime` in its own process, with the rules of Section 20.7. It asks
+`plant.topology`, which names the project and
 projects the saved plants even when the project runtime is stopped. When the
 owning runtime is reachable, it may additionally request `plant.status` using
 that project identity, and then asks `plant.topology` again with that status
-answer as it came, a refusal's answer included: the extension does not decode
-it, because the projection decides whether it is current. An unavailable
+answer as it came, a refusal's answer included, because the projection decides
+whether it is current. An unavailable
 `plant.status` whose reason is `runtime_evidence_unavailable`, as a stopped
 project answers, says that no runtime runs the project's plants: each saved
 plant then holds no runtime evidence and shows `Configured` (§5.2), or its
@@ -1251,24 +1163,23 @@ for a cycle's plant steps, before and after the program runs: while the debugger
 holds the scan (specification 13, "Pause") the plants stand where that cycle's
 steps left them, and the answer gives them, as do the snapshot a finite search
 reads before it starts (specification 35 C5) and the clear of a plant's trace.
-The webview shall receive only the
-`plants` of the last answer, never a runtime socket, command process,
-filesystem path, or undecoded service payload.
+The page receives only the picture that the engine made of the last answer, never a
+runtime socket, a filesystem path, or an undecoded service payload.
 
 `plant.topology` projects the saved plants of `plant.read`. It takes
 `project_id` and the optional `status`, and answers `configuration_revision` and
-`plants`. Each plant carries the webview's fields: `id`, `projectId`,
+`plants`. Each plant carries these fields: `id`, `projectId`,
 `displayName`, `model`, `enabled`, `commandSources`, `feedbackTargets`,
 `statusAvailability`, `savedConfigurationRevision`, and, when they apply,
 `activeConfigurationRevision`, `activeOperatingState`, `hasCompletedSample`,
 `liveSample` (`command`, `feedback`), `configuration`, and `states`. The
 projection shall preserve the saved descriptor and configuration revision as
-the node's identity source:
+the card's identity source:
 
 - A saved plant is shown when its descriptor has a non-empty ID, display name
   and model, `enabled`, and lists of command sources and feedback targets. A
-  runtime status entry without a matching saved descriptor shall not create a
-  canvas plant node.
+  runtime status entry without a matching saved descriptor shall not put a plant
+  on the canvas.
 - A status is current when it is an available `plant.status` answer of this
   contract, schema version, and project. A current status answers for every
   saved plant: its live status is `available`. A plant that the status names
@@ -1279,7 +1190,7 @@ the node's identity source:
   runtime started) is not running and has no live values.
 - A missing, rejected, malformed, stale, or wrong-project status shall leave the
   saved plant visible, clear all prior live samples, and mark live status
-  `unavailable`; it shall not remove the saved node or invent a running state.
+  `unavailable`; it shall not remove the saved plant or invent a running state.
   The active configuration revision comes only from a current status.
 - `configuration` is the saved plant table as the plant editor opens it
   (Section 6). It holds the description, the model values, and the initial
@@ -1300,17 +1211,16 @@ the node's identity source:
 ### 20.7 Stopped-project command session
 
 The shipped runtime executable shall expose `trust-runtime plant serve
---project <root>`. It is a local, stopped-project JSON-lines session used by the
-extension host; it shall not start PLC execution or a listener. Each stdin line
+--project <root>`. It is a local, stopped-project JSON-lines session for tools
+and tests; it shall not start PLC execution or a listener. Each stdin line
 shall be one closed control request containing `id`, `type`, and `params`. Each
 stdout line shall be the corresponding standard control response. Diagnostics
 shall use stderr so they cannot corrupt the protocol stream.
 
 The process shall own one plant operation service for its lifetime. Therefore
 revision guards and `operation_id` replay/conflict semantics apply across all
-lines in that session. The extension shall maintain at most one command session
-per canonical project and shall not assume a replay cache survives process
-exit. File revisions remain authoritative after a new session starts.
+lines in that session. A client shall keep at most one command session per
+canonical project and shall not assume a replay cache survives process exit. File revisions remain authoritative after a new session starts.
 
 The local process owner's filesystem authority is the command session's access
 boundary; the session does not accept or mint runtime bearer tokens. It shall
@@ -1318,25 +1228,20 @@ apply the same closed request validation, project identity, saved-file,
 revision, atomic-write, error-envelope, and decoder-facing result semantics as
 the runtime control surface. `plant.status`, `plant.trace.read`, and
 `plant.trace.clear` shall return structured `status_unavailable` without live
-values or side effects. EOF shall terminate the session normally. The extension
-sends the plant editor's requests (`plant.capabilities`, `plant.edit` and
-`plant.signals`) and the canvas's `plant.topology` through this session, so the
-editor and the canvas work while the runtime is stopped.
+values or side effects. EOF shall terminate the session normally. The canvas and
+the plant window use the same operations (`plant.capabilities`, `plant.edit`,
+`plant.signals` and `plant.topology`) through the language server's
+`trust-lsp.devicesPlant` and `trust-lsp.devicesView` (specification 25 §5.15), so
+that both work while the runtime is stopped.
 
-## 21. Saved-brick removal interaction
+## 21. Removing a plant
 
-A persisted simulated-plant brick shall use the same Remove action,
-confirmation interaction, Cancel action, danger styling, keyboard behavior,
-and focus behavior as the other persisted hardware-canvas bricks. An unsaved
-plant draft shall not show Remove.
+A saved plant is removed as any device is, by `Remove from the project`
+(specification 25 §5.3). The question names it and says that its settings go with
+it. `Cancel` writes nothing. `Remove` invokes `plant.remove`; then the plant leaves
+the canvas and its runtime is selected. When it fails, the plant and its panel stay
+and the reason is shown. A plant has no `Enable`, `Start` or `Stop` of its own.
 
-The first Remove activation shall only reveal confirmation and shall not write
-configuration. Cancel shall close confirmation and restore focus to Remove.
-Confirm remove shall invoke `plant.remove`. On success, the drawer shall close,
-the plant brick shall disappear after the normal canvas refresh, and focus and
-selection shall return to its owning runtime brick. On failure, the plant brick
-and open drawer shall remain and the error shall be shown. This interaction
-shall not add enable, disable, start, stop, or other lifecycle controls.
 ### 21.1 Robot-joint runtime defaults
 
 For `robot_joint`, `gravity_torque_nm`, `viscous_friction_nm_s_per_rad`, and

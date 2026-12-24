@@ -334,9 +334,10 @@ fn a_removal_keeps_the_projects_unless_asked_and_removes_only_checked_paths() {
     // user chooses to delete them. Every path removed is a literal that Rust checked.
     let read = inventory(&["0.45.0", "0.46.0"], &[("plc", Some(9901))]);
     let keep = remove_script(&read, false);
-    assert!(keep
-        .lines()
-        .any(|line| line == "systemctl disable --now trust-runtime@plc.service || true"));
+    // One that ended with a fault does not stay behind in the list of failed units.
+    let stopped = "systemctl disable --now trust-runtime@plc.service || true\n\
+                   systemctl reset-failed trust-runtime@plc.service 2>/dev/null || true\n";
+    assert!(keep.contains(stopped), "{keep}");
     assert!(keep
         .lines()
         .any(|line| line == "rm -f -- /etc/systemd/system/trust-runtime@.service"));

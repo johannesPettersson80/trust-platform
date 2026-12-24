@@ -9,6 +9,7 @@ use trust_runtime_core::ports::MonotonicInstant;
 
 use super::super::ads_subsystem::AdsSubsystem;
 use super::super::bound_global::GlobalPort;
+use super::super::client_link::ClientLink;
 use super::super::enip_subsystem::EnipSubsystem;
 use super::super::opcua_client_subsystem::OpcUaClientSubsystem;
 use super::named::NamedVariable;
@@ -16,7 +17,7 @@ use super::{CompiledRuntime, StepOutcome, StepRefusal, StepRequest};
 use crate::config::OpenOtTelemetryConfig;
 use crate::debug::RuntimeEvent;
 use crate::error::RuntimeError;
-use crate::value::{Duration, Value};
+use crate::value::{format_user_value, Duration, Value};
 
 /// Begins the points of the clients' connections, which go on, anew with what their globals hold in
 /// `program`: it has started, its retained values restored, and no tool has written one yet
@@ -70,10 +71,15 @@ impl CompiledRuntime {
 
     /// Read the clients and message blocks directly, including when a program declares no
     /// `Comm.Link`. A status read never starts an exchange (specification 11 §6.8.1a).
-    pub(crate) fn industrial_links(&self) -> Vec<(Option<String>, crate::runtime::LinkReading)> {
+    pub(crate) fn industrial_links(&self) -> Vec<ClientLink> {
+        let value = |name: &str| {
+            self.read_global(name)
+                .ok()
+                .map(|value| format_user_value(&value))
+        };
         self.s7
-            .fleet_links()
-            .chain(self.enip.fleet_links())
+            .fleet_links(&value)
+            .chain(self.enip.fleet_links(&value))
             .chain(self.enip_messages.fleet_links())
             .collect()
     }

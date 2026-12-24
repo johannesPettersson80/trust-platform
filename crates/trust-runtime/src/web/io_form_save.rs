@@ -5,6 +5,7 @@
 use toml_edit::{DocumentMut, Item};
 
 use super::RuntimeError;
+use crate::bundle_builder::io_variables::with_any_place;
 use crate::config::IoDriverConfig;
 use crate::io::{is_empty_optional, strip_empty_optional_values, IoDriverRegistry};
 
@@ -99,9 +100,26 @@ pub(super) fn apply_text(text: &str, stored: &str) -> Result<String, RuntimeErro
 ///
 /// A text that is not an I/O configuration, refused without its source, which may hold
 /// credentials; and the first refusal of a driver's parameters.
-pub(super) fn check_text(text: &str) -> Result<(), RuntimeError> {
+pub fn check_text(text: &str) -> Result<(), RuntimeError> {
     let config = crate::config::io_config_from_text(text)
         .map_err(|_| super::io_secrets::invalid_io_config())?;
+    check_drivers(&config.drivers)
+}
+
+/// Checks `text` as `check_text` does, for a save in which each value of a Modbus device gets a place
+/// of its own (specification 11, "Values by name"), so that a missing one is no mistake.
+///
+/// # Errors
+///
+/// As `check_text`.
+pub fn check_text_to_place(text: &str) -> Result<(), RuntimeError> {
+    let mut config = crate::config::io_config_from_text(text)
+        .map_err(|_| super::io_secrets::invalid_io_config())?;
+    for driver in &mut config.drivers {
+        if driver.name.eq_ignore_ascii_case("modbus-tcp") {
+            driver.params = with_any_place(&driver.params);
+        }
+    }
     check_drivers(&config.drivers)
 }
 

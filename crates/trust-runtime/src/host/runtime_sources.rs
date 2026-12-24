@@ -4,7 +4,8 @@
 //! A session names its project folder (`root`), the include and exclude globs relative to it and
 //! the pragmas that keep a file out when one of its first lines (`PRAGMA_SCAN_LINES`) holds one.
 //! The project's local package dependencies (`[dependencies]` in its manifest) are added as
-//! `trust-runtime build` resolves them. This selection differs from the build's, which takes every
+//! `trust-runtime build` resolves them. A project inside the folder, such as the one of a runtime
+//! that `fleet.toml` names, has a program of its own and stays out. This selection differs from the build's, which takes every
 //! file below `src/`: the simulator honours the runtime source options, so that test sources marked
 //! `@trustlsp:runtime-ignore` stay out of the running program (specification 38 §3).
 //!
@@ -15,6 +16,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context};
+
+use crate::config::workspace_projects::{is_project, project_inside};
 #[cfg(windows)]
 use trust_hir::project::strip_windows_device_prefix;
 
@@ -50,9 +53,9 @@ pub fn read_from_disk(path: &Path) -> std::io::Result<String> {
 
 /// The sources of a launch or reload of `entry`: the files the include globs match below the root
 /// (the files in the entry's folder when the session names no globs), the entry itself, and the
-/// sources of the project's local package dependencies; less the excluded files and those that
-/// carry an ignore pragma, except the entry, which is always taken. The root is the session's, or
-/// else the entry's folder. The list is ordered by path; each path is canonical.
+/// sources of the project's local package dependencies; less the files of another project inside the
+/// root, the excluded files and those that carry an ignore pragma, except the entry, which is always
+/// taken. The root is the session's, or else the entry's folder. The list is ordered by path; each path is canonical.
 ///
 /// # Errors
 ///
@@ -77,7 +80,7 @@ pub fn launch_sources(
     let mut candidates = if include_globs.is_empty() {
         folder_files(&entry_path)?
     } else {
-        expand_globs(&root, &include_globs)?
+        program_files(&root, project_inside(&root, &entry_path), &include_globs)?
     };
     if !candidates.iter().any(|candidate| candidate == &entry_path) {
         candidates.push(entry_path.clone());
@@ -121,8 +124,8 @@ pub fn launch_sources(
 }
 
 /// The sources of the project in the session's root without an entry: the files the include globs
-/// match (every Structured Text file below the root without them), less the excluded ones and those
-/// carrying an ignore pragma, ordered by path.
+/// match (every Structured Text file below the root without them), less those of another project
+/// inside the root, the excluded ones and those carrying an ignore pragma, ordered by path.
 ///
 /// # Errors
 ///
@@ -145,7 +148,12 @@ pub fn project_sources(
     let ignore_pragmas = resolve_ignore_pragmas(options);
     let mut unique = HashSet::new();
     let mut sources = Vec::new();
-    for candidate in expand_globs(&root, &include_globs)? {
+    let candidates = if is_project(&root) {
+        program_files(&root, None, &include_globs)?
+    } else {
+        expand_globs(&root, &include_globs)?
+    };
+    for candidate in candidates {
         let candidate = canonicalize_lossy(&candidate);
         if !unique.insert(candidate.clone())
             || !candidate.is_file()
@@ -255,15 +263,54 @@ fn expand_globs(root: &Path, patterns: &[String]) -> anyhow::Result<Vec<PathBuf>
     let mut matches = Vec::new();
     for pattern in patterns {
         for expanded in expand_braces(pattern) {
-            let resolved = resolve_glob_pattern(root, &expanded);
-            let entries =
-                glob::glob(&resolved).with_context(|| format!("invalid glob '{expanded}'"))?;
-            for entry in entries {
-                matches.push(entry.with_context(|| format!("glob error '{expanded}'"))?);
-            }
+            matches.extend(expand_glob(&resolve_glob_pattern(root, &expanded))?);
         }
     }
     Ok(matches)
+}
+
+fn expand_glob(pattern: &str) -> anyhow::Result<Vec<PathBuf>> {
+    glob::glob(pattern)
+        .with_context(|| format!("invalid glob '{pattern}'"))?
+        .map(|entry| entry.with_context(|| format!("glob error '{pattern}'")))
+        .collect()
+}
+
+/// The files that `patterns` match for one program: that of the project `own` inside `root`, or of
+/// the project in `root` itself. The files of another project in there count only where a pattern
+/// names its folder.
+fn program_files(
+    root: &Path,
+    own: Option<&Path>,
+    patterns: &[String],
+) -> anyhow::Result<Vec<PathBuf>> {
+    let other_root = own.is_some() && is_project(root);
+    let mut files = Vec::new();
+    for pattern in patterns {
+        for expanded in expand_braces(pattern) {
+            let pattern = resolve_glob_pattern(root, &expanded);
+            let named = named_folder(&pattern);
+            let of_program = |file: &PathBuf| match project_inside(&named, file) {
+                Some(project) => own == Some(project),
+                None => !(other_root && named == root),
+            };
+            files.extend(expand_glob(&pattern)?.into_iter().filter(of_program));
+        }
+    }
+    Ok(files)
+}
+
+/// The folder that `pattern` names before its first wildcard.
+fn named_folder(pattern: &str) -> PathBuf {
+    let path = Path::new(pattern);
+    let folder: PathBuf = path
+        .components()
+        .take_while(|part| !part.as_os_str().to_string_lossy().contains(['*', '?', '[']))
+        .collect();
+    if folder == path {
+        return path.parent().unwrap_or(path).to_path_buf();
+    }
+    folder
 }
 
 fn find_brace_range(pattern: &str) -> Option<(usize, usize)> {

@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 use crate::harness::SourceFile;
 
+pub mod device_variables;
+pub mod io_variables;
 mod needs;
 mod sizes;
 

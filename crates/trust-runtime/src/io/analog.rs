@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use smol_str::SmolStr;
 use trust_runtime_services::io_drivers::analog::{self, AnalogInput, AnalogOutput, AnalogParams};
+use trust_runtime_services::io_drivers::{output_word, set_input_word};
 
 use crate::error::RuntimeError;
 use crate::io::{IoDriver, IoDriverHealth};
@@ -98,6 +99,11 @@ impl IoDriver for AnalogDriver {
         result
     }
 
+    /// Without a channel there is nothing to read or write.
+    fn is_idle(&self) -> bool {
+        self.inputs.is_empty() && self.outputs.is_empty()
+    }
+
     /// The input path's health when it is faulted, otherwise the output path's.
     fn health(&self) -> IoDriverHealth {
         match self.input {
@@ -162,12 +168,7 @@ impl InputChannel {
             .parse()
             .map_err(|_| malformed(&self.raw, &text, "a count"))?;
         let millivolts = analog::input_value(analog::iio_millivolts(raw, self.offset, self.scale));
-        let len = image.len();
-        let word = image
-            .get_mut(self.byte..)
-            .and_then(|rest| rest.first_chunk_mut::<2>())
-            .ok_or_else(|| outside("%IW", self.byte, "input", len))?;
-        *word = millivolts.to_le_bytes();
+        set_input_word(image, self.byte, &millivolts.to_le_bytes());
         Ok(())
     }
 }
@@ -208,11 +209,7 @@ impl OutputChannel {
 
     /// Drives the channel to the millivolts of its word of `image`.
     fn write_from(&mut self, image: &[u8]) -> Result<(), RuntimeError> {
-        let word = image
-            .get(self.byte..)
-            .and_then(|rest| rest.first_chunk::<2>())
-            .ok_or_else(|| outside("%QW", self.byte, "output", image.len()))?;
-        self.drive(i16::from_le_bytes(*word))
+        self.drive(i16::from_le_bytes(output_word(image, self.byte)))
     }
 
     /// Writes the code of `millivolts` unless it is the code last written. A failed write is not
@@ -438,13 +435,6 @@ fn malformed(path: &Path, text: &str, expected: &str) -> RuntimeError {
             text.trim()
         )
         .into(),
-    )
-}
-
-/// The failure of the word `area` at `byte`, past the end of an image of `len` bytes.
-fn outside(area: &str, byte: usize, image: &str, len: usize) -> RuntimeError {
-    RuntimeError::IoDriver(
-        format!("{NAME}: {area}{byte} is outside the {image} image of {len} bytes").into(),
     )
 }
 
@@ -750,6 +740,31 @@ mod tests {
         sysfs.set(&attribute("in_voltage1_raw"), "2048\n");
         driver.read_inputs(&mut image).expect("read again");
         assert_eq!(image, [0x72, 0x06]);
+        assert_eq!(driver.health(), IoDriverHealth::Ok);
+    }
+
+    /// Specification 11 §6.5, "An address that the program does not use": with the empty images of a new
+    /// project the input is read and goes nowhere, and the output leaves its `initial` 1,650 mV, code
+    /// 2,048, for 0 mV, code 0. Catches a program that a channel without a variable stops, and an output
+    /// that stays at `initial` while the program runs.
+    #[test]
+    fn a_channel_that_the_program_does_not_use_is_no_fault() {
+        let sysfs = FakeSysfs::new("analog-unused");
+        sysfs.set(&attribute("in_voltage1_raw"), "2048\n");
+        sysfs.set(&attribute("in_voltage_scale"), SCALE_12_BIT);
+        sysfs.set(&attribute("out_voltage0_raw"), "0\n");
+        sysfs.set(&attribute("out_voltage_scale"), SCALE_12_BIT);
+        let params = AnalogParams {
+            inputs: vec![input("iio:device0/in_voltage1", "%IW0")],
+            outputs: vec![output("iio:device0/out_voltage0", "%QW0", 1650)],
+        };
+        let mut driver = AnalogDriver::open(params, sysfs.root()).expect("open the channels");
+        assert_eq!(sysfs.get(&attribute("out_voltage0_raw")), "2048");
+
+        driver.read_inputs(&mut []).expect("no word to read into");
+        driver.write_outputs(&[]).expect("no word to drive from");
+
+        assert_eq!(sysfs.get(&attribute("out_voltage0_raw")), "0");
         assert_eq!(driver.health(), IoDriverHealth::Ok);
     }
 

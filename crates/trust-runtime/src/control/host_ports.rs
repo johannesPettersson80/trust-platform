@@ -35,6 +35,7 @@ use trust_runtime_services::ports::{
     ProgramControl, ProgramIdentities, ProgramIdentity, RecordsPort, ResourcePort, StatusPort,
     TransferSessionError, SCAN_THREAD,
 };
+use trust_runtime_services::project_clients::{ProjectClient, ProjectClients};
 use trust_runtime_services::resource::commands::CommandSendError;
 use trust_runtime_services::simulator_advance::{runs_cycles, Advance, AdvanceRefusal, Advanced};
 use trust_runtime_services::simulator_replay::{ReplayRefusal, ReplayReport};
@@ -43,6 +44,8 @@ use trust_runtime_services::transfer::TransferSession;
 use trust_runtime_services::variables::{ReadRefusal, ReadSet};
 
 use crate::config::ControlMode;
+use crate::deployment::program_store::{self, Payload, StoreError};
+use crate::deployment::{clients, configuration_apply};
 use crate::error::RuntimeError;
 use crate::io::IoAddress;
 use crate::scheduler::{Clock, ResourceCommand, ResourceState, TraceStart, TraceStop};
@@ -436,8 +439,8 @@ const STEP_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 const REPLAY_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
 
 impl StatusPort for ControlState {
-    fn resource_name(&self) -> &str {
-        self.resource_name.as_str()
+    fn resource_name(&self) -> SmolStr {
+        self.program_resource()
     }
 
     /// The operating system and CPU architecture this binary is built for, for example
@@ -658,9 +661,15 @@ impl RecordsPort for ControlState {
     }
 
     /// Commits the checked container as the project's program through the program store (specification
-    /// 34 §11.2), together with the project's configuration that its record carries ("A computer takes
-    /// the project's configuration"), and returns the identity the store gives it.
-    fn commit_program(&self, container: Vec<u8>) -> Result<ProgramIdentity, String> {
+    /// 34 §11.2), together with the project's configuration that its record carries and with
+    /// `project`, its clients and what its program may reach ("A computer takes the project's
+    /// configuration" and "… clients"). Returns the identity the store gives it and the clients that
+    /// the runtime took.
+    fn commit_program(
+        &self,
+        container: Vec<u8>,
+        project: &ProjectClients,
+    ) -> Result<(ProgramIdentity, Vec<ProjectClient>), String> {
         let root = self
             .project_root
             .as_deref()
@@ -670,21 +679,22 @@ impl RecordsPort for ControlState {
         let record =
             trust_runtime_core::deployment::DeploymentRecord::decode(sequenced.installed.record)
                 .map_err(|error| error.to_string())?;
-        let configuration =
-            crate::deployment::configuration_apply::files_for(root, &record.configuration)
-                .map_err(|error| error.to_string())?;
-        let identity = crate::deployment::program_store::install(
-            root,
-            configuration,
-            sequenced.installed.program,
-        )
-        .map_err(|error| error.to_string())?;
+        let program = sequenced.installed.program;
+        let install = || {
+            let mut changes = Payload {
+                files: configuration_apply::files_for(root, &record.configuration)?,
+                ..Payload::default()
+            };
+            let taken = clients::add_to(&mut changes, root, program, project)?;
+            Ok((program_store::install(root, changes, program)?, taken))
+        };
+        let installed = install().map_err(|error: StoreError| error.to_string())?;
         // The stopped scan thread notes it: its next stepped cold restart loads the program
         // (specification 11 section 6.8.1). A `restart` loads it after any stop.
         let _ = self
             .resource
             .send_command(ResourceCommand::ProgramInstalled);
-        Ok(identity)
+        Ok(installed)
     }
 }
 

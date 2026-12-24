@@ -136,5 +136,33 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(carry["with"].get("github-token"), "${{ github.token }}")
         self.assertEqual(carry["with"].get("run-id"), "${{ github.run_id }}")
 
+    def test_every_package_carries_the_chip_firmware_that_its_run_built(self) -> None:
+        # Specification 34 TARGET-04: a chip is installed from the files beside truST's programs. Catches an archive
+        # packed before the firmware lies in its folder, and a release published without a firmware that built.
+        workflow = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8"))
+        jobs = workflow["jobs"]
+        firmware = jobs["chip-firmware"]
+        chips = [entry["chip"] for entry in firmware["strategy"]["matrix"]["include"]]
+        steps = jobs["build"]["steps"]
+        names = [step.get("name", "") for step in steps]
+        wait, take, carry = (
+            names.index(name)
+            for name in (
+                "Wait for the chip firmware",
+                "Take the chip firmware",
+                "Carry the chip firmware beside the programs (specification 34 TARGET-04)",
+            )
+        )
+        self.assertEqual((take, carry), (wait + 1, wait + 2))
+        for chip in chips:
+            self.assertIn(f'--artifact "chip-firmware-{chip}"', steps[wait]["run"])
+            self.assertIn(f'--job "{firmware["name"].replace("${{ matrix.chip }}", chip)}"', steps[wait]["run"])
+            self.assertEqual(steps[take]["with"]["name"], f"chip-firmware-{chip}")
+        for archive in ("Package runtime (Unix)", "Package runtime (Windows)", "Package extension"):
+            self.assertLess(carry, names.index(archive), archive)
+        for name in ("rehearse", "publish", "conclusion"):
+            self.assertIn("chip-firmware", jobs[name]["needs"], name)
+
+
 if __name__ == "__main__":
     unittest.main()

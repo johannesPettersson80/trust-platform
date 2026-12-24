@@ -19,16 +19,16 @@ pub(super) struct Layout {
     /// otherwise the table at its own place that no entry took by name. Without keys, each entry
     /// takes the table at its place.
     pub(super) names: &'static [&'static str],
-    /// Whether a new key whose value is a list of tables is written as an array of tables, each
-    /// with a header of its own, as TOML writes a file, and not inline.
-    pub(super) list_headers: bool,
+    /// Whether a new key whose value is a table or a list of tables is written with headers, as TOML
+    /// writes a file, and not inline.
+    pub(super) headers: bool,
 }
 
 impl Layout {
     /// Entries by their place, and a new list inline: the Hardware tab's edit of a driver.
     pub(super) const BY_PLACE: Self = Self {
         names: &[],
-        list_headers: false,
+        headers: false,
     };
 }
 
@@ -78,11 +78,16 @@ pub(super) fn set_fields(
     Ok(reshaped)
 }
 
-/// The item of a new key whose value is `value`: an array of tables where `layout` writes lists
-/// with headers and `value` is a list of tables, and otherwise a value.
+/// The item of a new key whose value is `value`: a table or an array of tables where `layout` writes
+/// headers and `value` is one, and otherwise a value.
 fn new_item(value: &Json, layout: Layout) -> Result<Item, String> {
     match value {
-        Json::Array(entries) if layout.list_headers && is_list_of_tables(entries) => {
+        Json::Object(fields) if layout.headers => {
+            let mut table = Table::new();
+            set_fields(&mut table, fields, true, layout)?;
+            Ok(Item::Table(table))
+        }
+        Json::Array(entries) if layout.headers && is_list_of_tables(entries) => {
             let mut tables = ArrayOfTables::new();
             set_tables(&mut tables, entries, layout)?;
             Ok(Item::ArrayOfTables(tables))

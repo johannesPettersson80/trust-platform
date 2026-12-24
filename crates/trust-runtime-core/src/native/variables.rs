@@ -223,6 +223,7 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
                     && binding.covered_by(area, &bytes)
                 {
                     self.resample_millis(binding);
+                    self.take_back(index);
                 }
             }
             return Err(RuntimeError::Overflow);
@@ -482,8 +483,13 @@ impl<C: ModuleCode> ProgramMemory for NativeProgram<'_, C> {
         self.read(id, offset, out)
     }
 
+    /// What is written goes on to the variables at the same addresses (specification 44 §7.7, §13.3).
     fn write_area(&mut self, id: u8, offset: usize, data: &[u8]) -> bool {
-        self.write(id, offset, data)
+        let written = self.write(id, offset, data);
+        if written {
+            self.share(id, offset, data.len());
+        }
+        written
     }
 
     fn input_image(&self) -> &[u8] {

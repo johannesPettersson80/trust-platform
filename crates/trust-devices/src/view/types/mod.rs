@@ -1,4 +1,4 @@
-//! The view-model contract between the panel engine and the webview (design §2.1). Rust returns
+//! The view-model contract between the panel engine and the webview. Rust returns
 //! one `DevicesView` per request: every item with its product words, its states, the actions it
 //! allows with the reasons for the disabled ones, and its inspector. The webview draws it and
 //! sends back the `op` of the action the user chose.
@@ -7,20 +7,21 @@
 //! is omitted. `Op`, `UiOp`, `Pane` and `HostEffect` are tagged by `kind`. `SCHEMA_VERSION`
 //! starts at 1: a field may be added, while renaming or removing one raises the version. A fact
 //! that only the panel engine's session reads, such as a runtime's control endpoint or a
-//! connection's configuration, is `#[serde(skip)]`ped and never reaches the webview
-//! (design §4.3 B7).
+//! connection's configuration, is `#[serde(skip)]`ped and never reaches the webview.
 //!
 //! This module holds the vocabulary that every item uses: identities, tones, pills, rows,
-//! actions and what they do. `graph` holds the panel and the items of its graph, and `panes`
-//! the panes beside it.
+//! actions and what they do. `graph` holds the panel and the items of its graph, `shelf` what was
+//! found and is not on the canvas yet, and `panes` the panes beside it.
 
 mod graph;
 mod panes;
-
-use std::fmt;
+mod shelf;
+mod wiring;
 
 use serde::Serialize;
 use serde_json::Value;
+
+use crate::request::ChipInstall;
 
 /// The version of this contract.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -40,17 +41,6 @@ impl ItemId {
     }
 }
 
-/// A secret that a host effect hands to VS Code; its debug output never shows it.
-#[derive(Clone, PartialEq, Eq, Serialize)]
-#[serde(transparent)]
-pub struct Secret(pub String);
-
-impl fmt::Debug for Secret {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("<redacted>")
-    }
-}
-
 /// The colour role of a status. Every tone comes with a word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -67,18 +57,6 @@ pub enum Tone {
     Muted,
 }
 
-/// How an item is drawn: solid, dashed while not proven, or as a draft.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Look {
-    /// Solid.
-    Normal,
-    /// Dashed and never green: not proven yet (specification 25 §5.3 and §5.5).
-    Pending,
-    /// Marked `DRAFT`.
-    Draft,
-}
-
 /// A status word with its tone; `live` draws a pulsing dot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Pill {
@@ -90,7 +68,7 @@ pub struct Pill {
     pub live: bool,
 }
 
-/// One line of an inspector section or a hover card.
+/// One line of an inspector section.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Row {
     /// What the line is about.
@@ -105,6 +83,9 @@ pub struct Row {
     /// The text that a copy button copies, when the line has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub copy: Option<String>,
+    /// The item that a click on the value shows, such as the runtime that a device hangs on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<ItemId>,
 }
 
 /// A group of rows.
@@ -117,15 +98,6 @@ pub struct Section {
     pub rows: Vec<Row>,
 }
 
-/// What shows while the pointer rests on an item.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HoverCard {
-    /// The item's name.
-    pub title: String,
-    /// Its facts.
-    pub rows: Vec<Row>,
-}
-
 /// An action that an item offers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Action {
@@ -135,7 +107,7 @@ pub struct Action {
     pub label: String,
     /// Whether it can be chosen.
     pub enabled: bool,
-    /// Why it cannot; always present when `enabled` is false (specification 25 §5.1 and §5.4).
+    /// Why it cannot; always present when `enabled` is false (specification 25 §5, rule 8).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// How strongly it is drawn.
@@ -230,81 +202,148 @@ pub enum UiOp {
     },
     /// Closes the inspector.
     CloseInspector,
+    /// Reads every runtime again now.
+    Refresh,
+    /// Shows the item's settings, and the setting `find` in them.
+    Settings {
+        /// The item.
+        item: ItemId,
+        /// What to show first.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        find: Option<String>,
+    },
 }
 
 /// A right-hand pane. One pane is open at a time (specification 25 §5.11).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Pane {
-    /// `+ Add`, for a runtime or a computer, or for neither.
+    /// `+ Add`.
     Add {
-        /// The runtime that the new connection belongs to.
+        /// The runtime that gets a device; without one the pane offers everything.
         #[serde(skip_serializing_if = "Option::is_none")]
         runtime: Option<ItemId>,
-        /// The computer that a new runtime goes on.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        host: Option<ItemId>,
     },
     /// A form, which `form.open` returns.
     Form {
         /// The form's identity.
         form: String,
     },
-    /// The search.
-    Discover,
+    /// The options of the search.
+    SearchOptions,
     /// The protocol filter.
     Filter,
     /// The issues list.
     Issues,
+    /// The setup window of a simulated plant.
+    Plant {
+        /// The runtime whose program controls it.
+        runtime: ItemId,
+        /// The plant; without one the window sets up a new one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        plant: Option<ItemId>,
+    },
     /// A browse pane; `request` is the `trust-lsp.devicesBrowse` body.
     Browse {
         /// The request.
         request: Value,
     },
-    /// The installation of truST on a chip found on USB.
-    Install {
-        /// The USB item.
-        usb: String,
-    },
 }
 
-/// The closed list of VS Code calls; the extension runs each exactly as given.
+/// The closed list of VS Code calls; the extension runs each exactly as given, in order, and a
+/// failed one ends the list and says why (specification 25 §5.11).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum HostEffect {
-    /// Starts the simulator's debug session.
+    /// Makes the simulator the run target and starts it.
     StartSimulator,
-    /// Ends the debug or attach session.
-    StopSession,
-    /// Attaches to a runtime.
-    Attach {
+    /// Stops the simulator.
+    StopSimulator,
+    /// Stops the simulator and starts it again with the saved project.
+    RestartSimulator,
+    /// Starts, stops or restarts a runtime that this computer manages, or shows its log, by the
+    /// one way that the side panel has as well.
+    Managed {
+        /// The runtime's name in `fleet.toml`.
+        name: String,
+        /// What is done.
+        action: ManagedAction,
+    },
+    /// Connects the window to a runtime, which becomes the run target.
+    Connect {
         /// Its control endpoint.
         endpoint: String,
         /// Its friendly name.
         label: String,
     },
-    /// Starts debugging: the simulator without an endpoint, a runtime at its endpoint.
-    Debug {
-        /// The runtime's control endpoint.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        endpoint: Option<String>,
+    /// Ends the window's connection to a runtime, and only that one.
+    Disconnect {
+        /// Its control endpoint.
+        endpoint: String,
+    },
+    /// Makes a runtime the run target, connects to it where that is needed, and performs a control
+    /// of the controller bar with the question that the bar asks.
+    Control {
+        /// The runtime.
+        target: RunTarget,
+        /// The bar's control: `download`, `onlineChange` or `debug`.
+        control: String,
+    },
+    /// Installs truST on another computer over SSH.
+    InstallComputer {
+        /// The computer's address on the canvas.
+        computer: String,
+        /// Who signs in there, `<user>@<computer>[:<port>]`.
+        ssh: String,
+        /// The new runtime's name.
+        name: String,
+    },
+    /// Updates truST on another computer over SSH.
+    UpdateComputer {
+        /// The computer, as SSH takes it.
+        ssh: String,
+    },
+    /// Installs truST on a chip on USB, by the guided command that VS Code has.
+    InstallChip {
+        /// What the frame of the installation is known by.
+        computer: String,
+        /// What to install, and what the chip gets with it. The extension has the password that was
+        /// typed: no answer of the engine holds a secret.
+        chip: ChipInstall,
+    },
+    /// Takes the frame of an installation that failed off the canvas.
+    ForgetInstallation {
+        /// What the frame is known by.
+        computer: String,
+    },
+    /// Creates a project.
+    NewProject,
+    /// Asks for a folder and opens it.
+    OpenFolder,
+    /// Opens the gallery of example projects.
+    OpenExample,
+    /// Opens a page of the guide in the browser.
+    OpenGuide {
+        /// The page, such as `operate/install-on-target/`.
+        page: String,
     },
     /// Selects the run target.
     SetRunTarget {
-        /// The run target's identity: `simulator`, a managed runtime's name or an endpoint.
-        id: String,
+        /// The runtime.
+        target: RunTarget,
     },
     /// Asks for an endpoint's token and stores it in the secret store.
     PromptToken {
         /// The endpoint.
         endpoint: String,
     },
-    /// Stores a token in the secret store.
+    /// Stores the token that the user typed in the secret store. The effect names the field, as
+    /// the extension still has what was typed: no answer of the engine holds a secret.
     StoreSecret {
         /// The endpoint.
         endpoint: String,
-        /// The token.
-        token: Secret,
+        /// The field of the sent values that holds the token.
+        field: String,
     },
     /// Stores an endpoint's friendly name.
     StoreLabel {
@@ -322,8 +361,26 @@ pub enum HostEffect {
         /// Where it is written.
         target: SettingTarget,
     },
+    /// Opens a simulated plant in Control Studio.
+    OpenControlStudio {
+        /// The project's identity.
+        project_id: String,
+        /// The runtime on whose card the plant is.
+        runtime_id: ItemId,
+        /// The plant's identity in the project.
+        plant_id: String,
+        /// The state of the file that holds it.
+        saved_configuration_revision: String,
+        /// The state of the file that its runtime started with.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        active_configuration_digest: Option<String>,
+    },
     /// Opens Live Values.
-    OpenLiveValues,
+    OpenLiveValues {
+        /// The runtime to connect to first.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        connect: Option<SessionTarget>,
+    },
     /// Opens the runtime settings.
     OpenRuntimeSettings,
     /// Opens the simulator's debug log.
@@ -339,6 +396,18 @@ pub enum HostEffect {
     OpenDocument {
         /// The file.
         path: String,
+        /// The line to show, counted from 1.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        line: Option<usize>,
+    },
+    /// Asks where to save a file, and writes it there.
+    SaveFile {
+        /// The title of the dialog.
+        title: String,
+        /// The name that the dialog suggests.
+        name: String,
+        /// The bytes of the file.
+        base64: String,
     },
     /// Copies text.
     Copy {
@@ -362,6 +431,41 @@ pub enum HostEffect {
         /// The item.
         item: ItemId,
     },
+}
+
+/// What is done with a runtime that this computer manages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ManagedAction {
+    /// Starts its process.
+    Start,
+    /// Stops its process.
+    Stop,
+    /// Stops its process and starts it again.
+    Restart,
+    /// Shows its log.
+    Logs,
+}
+
+/// A run target, as the side panel's Target names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RunTarget {
+    /// `simulator`, a managed runtime's name, or a control endpoint.
+    pub id: String,
+    /// Its control endpoint, when it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+    /// Its friendly name.
+    pub label: String,
+}
+
+/// A session that an effect needs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SessionTarget {
+    /// The runtime's control endpoint.
+    pub endpoint: String,
+    /// Its friendly name.
+    pub label: String,
 }
 
 /// Where a setting is written.
@@ -398,10 +502,16 @@ pub struct Notice {
     /// More about it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// What was tried, step by step, for a result that comes of several.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Row>,
     /// The fields that were refused.
     pub field_errors: Vec<FieldError>,
     /// What can be done next.
     pub actions: Vec<Action>,
+    /// The runtime whose next start takes the result over, after which it says nothing new.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until_start: Option<ItemId>,
 }
 
 /// A refused field of a form.
@@ -413,7 +523,7 @@ pub struct FieldError {
     pub message: String,
 }
 
-/// The reply to one `trust-lsp.devicesAct` request (design §1.4.1): whether the action succeeded,
+/// The reply to one `trust-lsp.devicesAct` request: whether the action succeeded,
 /// the result it shows and what VS Code runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ActReply {
@@ -433,13 +543,16 @@ pub struct ActReply {
     pub pending: Option<PendingAction>,
     /// The form that `form.open` built for the payload, or the form of the connection that a form's
     /// `Apply to running runtime`, Enable or Disable wrote, opened again on what the runtime stored,
-    /// which the panel stores and draws (design §1.4.1; specification 25 §5.9); absent for every
+    /// which the panel stores and draws (specification 25 §5.9); absent for every
     /// other action.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub form: Option<Form>,
+    /// The pane that follows, such as the choice of a server's variables after its address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open: Option<Pane>,
 }
 
-/// When the panel gathers again after an action (design §1.4.1).
+/// When the panel gathers again after an action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Refresh {
@@ -451,7 +564,7 @@ pub enum Refresh {
     None,
 }
 
-/// What a slow action reports while it runs (design §1.4.1).
+/// What a slow action reports while it runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PendingAction {
     /// The operation's identity, such as `op-7`.
@@ -483,20 +596,26 @@ pub struct OperationDone {
     /// panel stores and draws (specification 25 §5.9); absent for every other action.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub form: Option<Form>,
+    /// The pane that follows, such as the choice of a server's variables after its address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open: Option<Pane>,
 }
 
 pub use graph::{
-    ArrowAt, Banner, Column, Computer, ComputerKind, Connection, Container, Device, DeviceKind,
-    DevicesView, EmptyHint, FilterLine, FilterProtocol, FilterReport, Inspector, Issue, IssueGroup,
-    Issues, IssuesButton, Link, ListCells, ListView, Mark, MeshBus, MeshDrop, Network, ProjectBar,
-    ProjectChoice, Runtime, RuntimeIcon, SearchEcho, Summary, Toolbar, ViewSwitch,
+    Banner, Column, Computer, ComputerKind, Connection, Device, DeviceKind, DevicesView,
+    FilterLine, FilterProtocol, FilterReport, Hit, Inspector, Issue, IssueGroup, Issues,
+    IssuesButton, ListCells, ListRow, ListView, Mark, Network, Problem, ProjectBar, ProjectChoice,
+    Runtime, RuntimeIcon, SearchEcho, Slot, Summary, Symbol, Tile, Toolbar, Vacancy, ViewSwitch,
+    Wrong,
 };
-pub use panes::ListProperty;
 pub use panes::{
-    AddButton, AddDialog, AddEntry, AddGroup, AdsPortCard, AdvancedToggle, BrowseKind, BrowseView,
-    CardProtocol, CompareList, CompareView, Details, DeviceCard, DiscoverView, ErrorBox, FieldKind,
-    FieldOption, FieldbusOffer, Form, FormField, FormSection, FoundEntry, GhostTile, InstallStep,
-    InstallView, ListEditor, OnlyChoice, OriginChoice, PortInput, Progress, QuickStart, RouteHelp,
-    RuntimeChoice, RuntimeRef, SearchBox, ShowIgnored, SourceRow, StepState, TargetsInput, Toggle,
-    TreeNode, UsbItem, UsbTray, VisibleWhen,
+    AddDialog, AddEntry, AddGroup, BrowseKind, BrowsePart, BrowseView, ErrorBox, FieldKind,
+    FieldOption, Form, FormField, FormSection, ListEditor, LoginField, PortInput, RouteHelp,
+    RuntimeChoice, RuntimeRef, SaveButton, SearchBox, Toggle, TreeNode, VisibleWhen,
 };
+pub use panes::{ItemRule, ListProperty};
+pub use shelf::{
+    CompareList, CompareView, FoundCard, KindChoice, KindGroup, Known, OriginChoice, SearchOptions,
+    Shelf, ShowIgnored, SourceRow, TargetsInput,
+};
+pub use wiring::{Branch, Card, PeerWire, Service, Shared, SharedWire};

@@ -114,6 +114,51 @@ fn settings_are_stored_while_stopped_and_reported_without_the_password() {
     assert_eq!(again["result"]["sequence"], json!(2));
 }
 
+/// What `device.get` answered is a `device.set` request that changes nothing: the chip keeps the
+/// password that it did not report. Catches a tool's change of the name that takes the chip off its
+/// network.
+#[test]
+fn the_answer_of_device_get_can_be_sent_back() {
+    let rig = Rig::new();
+    let mut runner = rig.stopped(true);
+    let mut set = |settings: &Value| {
+        rig.call(
+            &mut runner,
+            &json!({"id": 1, "type": "device.set", "params": {"settings": settings}}),
+        )
+    };
+    let nothing_to_keep =
+        set(&json!({"network": {"wifi": {"ssid": "Plant", "password_set": true}}}));
+    assert_eq!(
+        nothing_to_keep["error"],
+        json!("invalid params: network.wifi.password_set: the device has stored no Wi-Fi password")
+    );
+    set(&json!({"device": {"name": "line-3"},
+        "network": {"wifi": {"ssid": "Plant", "password": "secret-pass"}}}));
+    let read = rig.call(&mut runner, &json!({"id": 2, "type": "device.get"}));
+    let mut settings = read["result"]["settings"].clone();
+    settings["device"]["name"] = json!("line-4");
+    let stored = rig.call(
+        &mut runner,
+        &json!({"id": 3, "type": "device.set", "params": {"settings": settings}}),
+    );
+    assert_eq!(stored["result"]["sequence"], json!(2), "{stored}");
+    let kept = runner
+        .with_platform(|platform| {
+            platform
+                .device
+                .as_ref()
+                .and_then(|(_, kept)| kept.borrow().clone())
+        })
+        .flatten();
+    let (_, kept) = kept.expect("stored settings");
+    assert_eq!(
+        kept.network.wifi.expect("a network").password,
+        "secret-pass"
+    );
+    assert_eq!(kept.device.name.as_deref(), Some("line-4"));
+}
+
 /// Each refusal of `device.set`: settings that are no object, a setting the chip has no hardware
 /// for, with the reason, and a resource that is not Stopped. Catches settings stored that the chip
 /// cannot carry out, and a flash written while a program runs.

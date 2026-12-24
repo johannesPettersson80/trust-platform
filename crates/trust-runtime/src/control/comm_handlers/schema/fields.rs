@@ -3,10 +3,14 @@ use trust_runtime_services::io_drivers::modbus::ModbusTcpParams;
 
 use super::{CommFieldSchema, OPENOT_RING_MAX_BYTES};
 
+mod board_io;
 mod modbus_identity;
 mod mqtt;
+mod plc;
 
+pub(super) use board_io::{analog_fields, can_fields, counter_fields, pwm_fields};
 pub(super) use mqtt::mqtt_fields;
+pub(super) use plc::{enip_fields, s7_fields};
 
 fn field(
     id: &'static str,
@@ -22,11 +26,14 @@ fn field(
         field_type,
         required,
         advanced: false,
+        kept: false,
         secret: false,
         help,
         default,
+        example: None,
         validation: None,
         options: None,
+        suggestions: Vec::new(),
         option_labels: None,
         visible_when: None,
         list: None,
@@ -85,6 +92,17 @@ fn enum_field(
     field
 }
 
+/// What a driver's error does to the program.
+fn on_error_field(help: &'static str) -> CommFieldSchema {
+    enum_field(
+        "on_error",
+        "When it fails",
+        "fault",
+        vec!["fault", "warn", "ignore"],
+        help,
+    )
+}
+
 fn boolean_field(
     id: &'static str,
     label: &'static str,
@@ -94,9 +112,31 @@ fn boolean_field(
     field(id, label, "boolean", json!(default), false, help)
 }
 
+/// A field that only the user can fill, with an example of what it takes. A new list of this kind
+/// starts empty.
+fn asked(mut field: CommFieldSchema, example: &'static str) -> CommFieldSchema {
+    field.example = Some(example);
+    field
+}
+
+/// An address whose port is `port` when the user types none.
+fn with_port(mut field: CommFieldSchema, port: u16) -> CommFieldSchema {
+    if let Some(validation) = &mut field.validation {
+        validation["default_port"] = json!(port);
+    }
+    field
+}
+
 fn advanced(mut field: CommFieldSchema) -> CommFieldSchema {
     field.advanced = true;
     field
+}
+
+/// A setting that counts only for a connection as older projects have it, so that the form of a new one
+/// does not ask for it.
+fn kept(mut field: CommFieldSchema) -> CommFieldSchema {
+    field.kept = true;
+    advanced(field)
 }
 
 fn secret(mut field: CommFieldSchema) -> CommFieldSchema {
@@ -110,12 +150,13 @@ fn optional(mut field: CommFieldSchema) -> CommFieldSchema {
     field
 }
 
+/// A field that counts only while the field `field_id` has the value `value`.
 fn visible_when_eq(
     mut field: CommFieldSchema,
     field_id: &'static str,
-    value: &'static str,
+    value: impl Into<serde_json::Value>,
 ) -> CommFieldSchema {
-    field.visible_when = Some(json!({ "field": field_id, "equals": value }));
+    field.visible_when = Some(json!({ "field": field_id, "equals": value.into() }));
     field
 }
 
@@ -139,44 +180,69 @@ fn json_object_field(
 
 pub(super) fn modbus_fields() -> Vec<CommFieldSchema> {
     let mut fields = vec![
-        socket_addr_field(
-            "address",
-            "Device address",
-            "127.0.0.1:502",
-            "IP address and TCP port of the Modbus device.",
+        with_port(
+            asked(
+                socket_addr_field(
+                    "address",
+                    "Address",
+                    "127.0.0.1:502",
+                    "The device's IP address. Its port is 502 unless you add another.",
+                ),
+                "192.168.0.10",
+            ),
+            502,
         ),
-        number_field("unit_id", "Unit ID", 1, 0, 255, "Modbus unit/server id."),
         number_field(
+            "unit_id",
+            "Unit ID",
+            1,
+            0,
+            255,
+            "The device's own number, from its communication settings. Mostly 1.",
+        ),
+        field(
+            "input_points",
+            "The program reads",
+            "json_array",
+            json!([]),
+            false,
+            "The values that the program gets from the device.",
+        ),
+        field(
+            "output_points",
+            "The program writes",
+            "json_array",
+            json!([]),
+            false,
+            "The values that the program sets in the device.",
+        ),
+        kept(number_field(
             "input_start",
-            "Input start register",
+            "First input register",
             0,
             0,
             65535,
-            "First input register read by the runtime.",
-        ),
-        number_field(
+            "Where the registers start that the runtime reads into its inputs.",
+        )),
+        kept(number_field(
             "output_start",
-            "Output start register",
+            "First output register",
             0,
             0,
             65535,
-            "First output register written by the runtime.",
-        ),
-        number_field(
+            "Where the registers start that the runtime writes its outputs to.",
+        )),
+        advanced(number_field(
             "timeout_ms",
-            "Timeout",
+            "Timeout (ms)",
             500,
             i64::from(ModbusTcpParams::TIMEOUT_MS_RANGE.0),
             i64::from(ModbusTcpParams::TIMEOUT_MS_RANGE.1),
-            "Request timeout in milliseconds.",
-        ),
-        enum_field(
-            "on_error",
-            "On error",
-            "fault",
-            vec!["fault", "warn", "ignore"],
-            "Runtime behavior when the driver cannot read or write.",
-        ),
+            "How long the runtime waits for an answer.",
+        )),
+        advanced(on_error_field(
+            "What the program does when the device does not answer.",
+        )),
     ];
     fields.extend(modbus_identity::expected_identity_fields());
     fields
@@ -184,271 +250,185 @@ pub(super) fn modbus_fields() -> Vec<CommFieldSchema> {
 
 pub(super) fn ethercat_fields() -> Vec<CommFieldSchema> {
     vec![
-        field(
-            "adapter",
-            "Adapter",
-            "string",
-            json!("mock"),
-            true,
-            "Network adapter name, or mock for simulation.",
+        asked(
+            field(
+                "adapter",
+                "Network port",
+                "string",
+                json!("mock"),
+                true,
+                "The port that the EtherCAT cable goes into.",
+            ),
+            "eth0",
         ),
-        number_field(
+        field(
+            "modules",
+            "Terminals",
+            "json_array",
+            json!([
+                { "model": "EK1100" },
+                { "model": "EL1008", "channels": 8 },
+                { "model": "EL2008", "channels": 8 }
+            ]),
+            false,
+            "In their order on the cable, the coupler first.",
+        ),
+        advanced(number_field(
             "timeout_ms",
             "Timeout (ms)",
             250,
             1,
             60000,
-            "Maximum time to wait for an EtherCAT operation.",
-        ),
-        number_field(
+            "How long the runtime waits for an answer.",
+        )),
+        advanced(number_field(
             "cycle_warn_ms",
-            "Cycle warning (ms)",
+            "Warn above (ms)",
             5,
             1,
             60000,
-            "Warn when an EtherCAT cycle takes longer than this.",
-        ),
-        enum_field(
-            "on_error",
-            "On error",
-            "fault",
-            vec!["fault", "warn", "ignore"],
-            "Runtime behavior when EtherCAT reports an error.",
-        ),
-        advanced(field(
-            "modules",
-            "Modules",
-            "json_array",
-            json!([
-                { "model": "EK1100", "slot": 0 },
-                { "model": "EL1008", "slot": 1, "channels": 8 },
-                { "model": "EL2008", "slot": 2, "channels": 8 }
-            ]),
-            false,
-            "Expected EtherCAT module list.",
+            "Warns when an EtherCAT cycle takes longer than this.",
         )),
-        advanced(field(
-            "mock_inputs",
-            "Mock input frames",
-            "json_array",
-            json!([]),
-            false,
-            "Optional hex frames used by the mock adapter.",
+        advanced(on_error_field(
+            "What the program does when EtherCAT reports an error.",
         )),
-        advanced(string_array_field(
+        visible_when_eq(
+            advanced(field(
+                "mock_inputs",
+                "Practice inputs",
+                "json_array",
+                json!([]),
+                false,
+                "What the inputs read without hardware, cycle by cycle, such as 01 or 0A FF.",
+            )),
+            "adapter",
+            "mock",
+        ),
+        // A new bus has a variable for every channel.
+        kept(string_array_field(
             "selected_channels",
-            "Selected channels",
+            "Channels of the program",
             json!([]),
-            "PDO channel paths selected from Browse channels.",
+            "The channels that are variables of the program.",
         )),
     ]
 }
 
 pub(super) fn gpio_fields() -> Vec<CommFieldSchema> {
     vec![
-        enum_field(
+        advanced(enum_field(
             "backend",
-            "Backend",
+            "Linux interface",
             "libgpiod",
             vec!["libgpiod", "sysfs"],
-            "Linux GPIO access backend. libgpiod uses the kernel GPIO character device; sysfs is available for legacy hosts.",
-        ),
-        visible_when_eq(
+            "How truST reaches the pins. Only an old Linux needs sysfs.",
+        )),
+        advanced(visible_when_eq(
             field(
                 "chip",
                 "GPIO chip",
                 "path",
                 json!("/dev/gpiochip0"),
                 false,
-                "Linux GPIO character device used by libgpiod, usually /dev/gpiochip0 on Raspberry Pi.",
+                "The device file of the pins. It is /dev/gpiochip0 on a Raspberry Pi.",
             ),
             "backend",
             "libgpiod",
-        ),
-        visible_when_eq(
+        )),
+        advanced(visible_when_eq(
             field(
                 "sysfs_base",
-                "Sysfs base",
+                "Sysfs folder",
                 "path",
                 json!("/sys/class/gpio"),
                 false,
-                "Legacy sysfs root, usually /sys/class/gpio. Only used when Backend is sysfs.",
+                "Where an old Linux keeps its pins. It is /sys/class/gpio on nearly every one.",
             ),
             "backend",
             "sysfs",
+        )),
+        asked(
+            field(
+                "inputs",
+                "Inputs",
+                "json_array",
+                json!([{ "address": "%IX0.0", "line": 17 }]),
+                false,
+                "Which pin each input reads.",
+            ),
+            "17",
         ),
-        field(
-            "inputs",
-            "Inputs",
-            "json_array",
-            json!([{ "address": "%IX0.0", "line": 17 }]),
-            false,
-            "Input mappings from IEC address to kernel/BCM GPIO line number, e.g. line 17 = GPIO17.",
-        ),
-        field(
-            "outputs",
-            "Outputs",
-            "json_array",
-            json!([{ "address": "%QX0.0", "line": 27 }]),
-            false,
-            "Output mappings from IEC address to kernel/BCM GPIO line number, e.g. line 27 = GPIO27.",
+        asked(
+            field(
+                "outputs",
+                "Outputs",
+                "json_array",
+                json!([{ "address": "%QX0.0", "line": 27 }]),
+                false,
+                "Which pin each output switches.",
+            ),
+            "27",
         ),
     ]
 }
 
 pub(super) fn simulated_fields() -> Vec<CommFieldSchema> {
-    vec![
-        number_field(
-            "input_count",
-            "Input count",
-            8,
-            0,
-            4096,
-            "Number of simulated input points.",
-        ),
-        number_field(
-            "output_count",
-            "Output count",
-            8,
-            0,
-            4096,
-            "Number of simulated output points.",
-        ),
-        number_field(
-            "scan_period_ms",
-            "Scan period",
-            10,
-            1,
-            60000,
-            "Simulated driver update period in milliseconds.",
-        ),
-        enum_field(
-            "mode",
-            "Mode",
-            "static",
-            vec!["static", "counter", "random"],
-            "How simulated input values are produced.",
-        ),
-    ]
+    sampled_fields(false)
 }
 
 pub(super) fn loopback_fields() -> Vec<CommFieldSchema> {
+    sampled_fields(true)
+}
+
+fn sampled_fields(loopback: bool) -> Vec<CommFieldSchema> {
+    use crate::io::sampled::{modes, DEFAULT_PERIOD_MS, MAX_BITS, MAX_PERIOD_MS};
+
+    let options = modes(loopback);
+    let [inputs, outputs, period, mode] = if loopback {
+        [
+            "How many inputs get a copy, from %IX0.0 on.",
+            "How many outputs are copied, from %QX0.0 on.",
+            "How often the outputs are copied, when that is not done in every cycle.",
+            "When the outputs are copied to the inputs.",
+        ]
+    } else {
+        [
+            "How many inputs there are, from %IX0.0 on.",
+            "How many outputs there are, from %QX0.0 on.",
+            "How often the inputs change.",
+            "What the inputs do. You can set them by hand in Live Values.",
+        ]
+    };
     vec![
-        number_field(
-            "input_count",
-            "Input count",
-            8,
-            0,
-            4096,
-            "Number of loopback input points.",
-        ),
-        number_field(
-            "output_count",
-            "Output count",
-            8,
-            0,
-            4096,
-            "Number of loopback output points.",
-        ),
-        number_field(
+        number_field("input_count", "Inputs", 8, 0, MAX_BITS, inputs),
+        number_field("output_count", "Outputs", 8, 0, MAX_BITS, outputs),
+        advanced(number_field(
             "scan_period_ms",
-            "Scan period",
-            10,
+            "Every (ms)",
+            DEFAULT_PERIOD_MS,
             1,
-            60000,
-            "Loopback driver update period in milliseconds.",
-        ),
+            MAX_PERIOD_MS,
+            period,
+        )),
         enum_field(
             "mode",
-            "Mode",
-            "mirror",
-            vec!["mirror", "hold_last"],
-            "How outputs are reflected into inputs.",
+            if loopback { "Copies" } else { "The inputs" },
+            options[0],
+            options,
+            mode,
         ),
     ]
 }
 
 pub(super) fn opcua_fields() -> Vec<CommFieldSchema> {
     vec![
-        boolean_field(
-            "enabled",
-            "Enable OPC UA server",
-            true,
-            "Expose selected truST globals over OPC UA.",
-        ),
-        endpoint_field(
-            "listen",
-            "Listen address",
-            "0.0.0.0:4840",
-            "Host and port where OPC UA clients connect.",
-        ),
-        field(
-            "endpoint_path",
-            "Endpoint path",
-            "string",
-            json!("/"),
-            true,
-            "URL path advertised to OPC UA clients. It must start with '/'.",
-        ),
-        field(
-            "namespace_uri",
-            "Namespace URI",
-            "string",
-            json!("urn:trust:runtime"),
-            true,
-            "OPC UA namespace URI for exported truST variables.",
-        ),
-        number_field(
-            "publish_interval_ms",
-            "Publish interval",
-            250,
-            1,
-            60000,
-            "Default subscription publish interval in milliseconds.",
-        ),
-        number_field(
-            "max_nodes",
-            "Max nodes",
-            128,
-            1,
-            100000,
-            "Maximum exposed nodes.",
-        ),
-        string_array_field(
-            "expose",
-            "Published variables",
-            json!([]),
-            "Patterns over the names the server publishes: globals such as TankLevel and program \
-             variables such as Main.Speed. With none, every variable is published, at most Max nodes.",
-        ),
-        enum_field(
-            "security_policy",
-            "Security policy",
-            "basic256sha256",
-            vec!["basic256sha256", "aes128sha256rsaoaep", "none"],
-            "OPC UA security policy.",
-        ),
-        enum_field(
-            "security_mode",
-            "Security mode",
-            "sign_and_encrypt",
-            vec!["sign_and_encrypt", "sign", "none"],
-            "OPC UA message security mode.",
-        ),
-        boolean_field(
-            "allow_anonymous",
-            "Allow anonymous",
-            true,
-            "Allow clients without username/password. Disable this when adding username/password.",
-        ),
         optional(field(
             "username",
-            "Username",
+            "User name",
             "string",
             json!(""),
             false,
-            "Username for authenticated OPC UA clients. A saved user name is not shown here. Left \
-             empty, the saved one is kept.",
+            "What a client logs in with. Left empty, a saved one is kept.",
         )),
         optional(secret(field(
             "password",
@@ -456,42 +436,116 @@ pub(super) fn opcua_fields() -> Vec<CommFieldSchema> {
             "secret",
             serde_json::Value::Null,
             false,
-            "Password for authenticated OPC UA clients. Existing saved passwords are not shown here. \
-             Left empty, the saved one is kept.",
+            "Belongs to the user name. Left empty, a saved one is kept.",
         ))),
         boolean_field(
-            "remove_login",
-            "Remove saved login",
+            "allow_anonymous",
+            "Allow clients without a login",
             false,
-            "Save the server without the user name and password that the project saves for it.",
+            "Everybody who reaches this runtime can then read its variables.",
         ),
+        string_array_field(
+            "expose",
+            "Variables",
+            json!([]),
+            "Names such as TankLevel or Main.Speed, or a pattern such as Main.*. With none, every \
+             variable can be read.",
+        ),
+        advanced(boolean_field(
+            "enabled",
+            "On",
+            true,
+            "Whether the runtime starts the server.",
+        )),
+        advanced(with_port(
+            endpoint_field(
+                "listen",
+                "Listens at",
+                "0.0.0.0:4840",
+                "The address and port that clients connect to. 0.0.0.0 is every network of this \
+                 computer.",
+            ),
+            4840,
+        )),
+        advanced(field(
+            "endpoint_path",
+            "Path",
+            "string",
+            json!("/"),
+            true,
+            "The end of the server's address. It starts with '/'.",
+        )),
+        advanced(field(
+            "namespace_uri",
+            "Namespace",
+            "string",
+            json!("urn:trust:runtime"),
+            true,
+            "The name under which clients find the variables.",
+        )),
+        advanced(number_field(
+            "publish_interval_ms",
+            "Publishes every (ms)",
+            250,
+            1,
+            60000,
+            "How often a client that subscribes gets new values, unless it asks for another time.",
+        )),
+        advanced(number_field(
+            "max_nodes",
+            "Most variables",
+            128,
+            1,
+            100000,
+            "The server publishes at most this many.",
+        )),
+        advanced(enum_field(
+            "security_policy",
+            "Encryption",
+            "basic256sha256",
+            vec!["basic256sha256", "aes128sha256rsaoaep", "none"],
+            "What a client must use. None sends everything readable, the password included.",
+        )),
+        advanced(enum_field(
+            "security_mode",
+            "Messages are",
+            "sign_and_encrypt",
+            vec!["sign_and_encrypt", "sign", "none"],
+            "Signed messages cannot be changed on their way, encrypted ones cannot be read.",
+        )),
+        advanced(boolean_field(
+            "remove_login",
+            "Remove the saved login",
+            false,
+            "Saves the server without the user name and password that the project holds for it.",
+        )),
     ]
 }
 
 pub(super) fn opcua_client_fields() -> Vec<CommFieldSchema> {
     vec![
-        boolean_field(
+        advanced(boolean_field(
             "enabled",
-            "Enable OPC UA client",
+            "On",
             true,
-            "Read selected nodes from an external OPC UA server.",
-        ),
-        optional(field(
+            "Connects to all OPC UA servers that are set up here, or to none.",
+        )),
+        advanced(optional(field(
             "config_path",
-            "OPC UA client config path",
+            "Settings file",
             "path",
             json!("opcua_client.toml"),
             false,
-            "Project-relative OPC UA client connection file.",
-        )),
-        number_field(
+            "The file of the project that holds the connections.",
+        ))),
+        advanced(number_field(
             "poll_interval_ms",
-            "OPC UA poll interval (ms)",
+            "Reads every (ms)",
             250,
             10,
             60000,
-            "How often truST reads selected OPC UA nodes. Lower values reduce latency but use more CPU and network traffic.",
-        ),
+            "How often the tags are read. A shorter time costs more network traffic.",
+        )),
         field(
             "connections",
             "Connections",
@@ -505,15 +559,15 @@ pub(super) fn opcua_client_fields() -> Vec<CommFieldSchema> {
 
 pub(super) fn openot_fields() -> Vec<CommFieldSchema> {
     vec![
-        boolean_field(
+        advanced(boolean_field(
             "enabled",
-            "Enable OpenOT",
+            "On",
             true,
-            "Enable OpenOT telemetry output.",
-        ),
+            "Whether the runtime publishes telemetry.",
+        )),
         field(
             "path",
-            "Evidence file",
+            "File for the collector",
             "path",
             json!("openot.shm"),
             true,
@@ -521,7 +575,7 @@ pub(super) fn openot_fields() -> Vec<CommFieldSchema> {
         ),
         number_field(
             "capacity",
-            "Ring size (bytes)",
+            "Size of the file (bytes)",
             4096,
             1,
             OPENOT_RING_MAX_BYTES,
@@ -530,27 +584,27 @@ pub(super) fn openot_fields() -> Vec<CommFieldSchema> {
         ),
         enum_field(
             "fence_mode",
-            "Safety mode",
+            "Safety",
             "fenced",
             vec!["fenced", "unfenced"],
             "Keep fenced unless an OpenOT test explicitly requires unfenced mode.",
         ),
         boolean_field(
             "allow_unfenced_for_proof",
-            "Allow unfenced mode",
+            "Allow the test",
             false,
             "Only enable when an OpenOT test requires unfenced mode.",
         ),
         enum_field(
             "source",
-            "Telemetry source",
+            "Records",
             "heartbeat",
             vec!["heartbeat", "st-fb"],
             "Heartbeat publishes runtime status; ST producer publishes values from selected ST blocks.",
         ),
         string_array_field(
             "producer_instances",
-            "ST producer blocks",
+            "Blocks",
             json!([]),
             "ST block paths such as Main.Producer when the telemetry source is ST producer.",
         ),
@@ -559,30 +613,35 @@ pub(super) fn openot_fields() -> Vec<CommFieldSchema> {
 
 pub(super) fn discovery_fields() -> Vec<CommFieldSchema> {
     vec![
-        boolean_field(
+        advanced(boolean_field(
             "enabled",
-            "Enable discovery",
+            "On",
             true,
-            "Enable mDNS runtime discovery.",
-        ),
+            "Whether the runtime takes part in the search.",
+        )),
         field(
             "service_name",
-            "Service name",
+            "Name in the search",
             "string",
             json!("truST"),
             true,
-            "Human-readable service name advertised on the network.",
+            "What the search on other computers calls this runtime.",
         ),
-        boolean_field("advertise", "Advertise", true, "Advertise this runtime."),
+        boolean_field(
+            "advertise",
+            "Can be found",
+            true,
+            "Whether this runtime answers a search.",
+        ),
         string_array_field(
             "interfaces",
-            "Interfaces",
+            "Network ports",
             json!([]),
             "Optional network interface names. Empty lets the runtime choose.",
         ),
         optional(field(
             "host_group",
-            "Host group",
+            "Group",
             "string",
             json!(""),
             false,
@@ -593,70 +652,80 @@ pub(super) fn discovery_fields() -> Vec<CommFieldSchema> {
 
 pub(super) fn mesh_fields() -> Vec<CommFieldSchema> {
     vec![
-        boolean_field(
-            "enabled",
-            "Enable mesh",
-            true,
-            "Enable Mesh / Zenoh transport.",
-        ),
-        enum_field(
-            "role",
-            "Role",
-            "peer",
-            vec!["peer", "client", "router"],
-            "Mesh role for this runtime.",
-        ),
-        endpoint_field(
-            "listen",
-            "Listen address",
-            "0.0.0.0:5200",
-            "Mesh listen address.",
-        ),
         string_array_field(
             "connect",
-            "Peer addresses",
+            "Connects to",
             json!([]),
-            "Runtime or router addresses this runtime should connect to.",
+            "The addresses of the other runtimes, such as 192.168.0.21:5200.",
         ),
-        boolean_field("tls", "TLS", false, "Use TLS for mesh transport."),
         optional(secret(field(
             "auth_token",
-            "Mesh token",
+            "Shared secret",
             "secret",
             serde_json::Value::Null,
             false,
-            "Optional shared token for peers that require mesh authentication.",
+            "Give every runtime the same one. Without it, everybody who reaches this computer can \
+             join.",
         ))),
         // What the names name, as `runtime.toml`'s settings describe them (specification 25 §12.6):
         // variables of the program, not topics.
         string_array_field(
             "publish",
-            "Published variables",
+            "Gives to the others",
             json!([]),
-            "The values this runtime publishes to its peers, as program variable paths such as \
-             P1.LampOut, or a member or array element such as Main.Tank.Level or Main.Levels[2].",
+            "Variables of this program that the other runtimes can use, such as P1.LampOut.",
         ),
         json_object_field(
             "subscribe",
-            "Subscriptions",
+            "Takes from the others",
             json!({}),
-            "The values this runtime takes from peers: each entry maps \"<peer>:<path>\" to a local \
-             variable path, such as \"PlcB:P1.LampOut\" = \"P1.RemoteLamp\". A peer is its resource \
-             name, or <site>/<resource> in another site.",
+            "Their variable, such as PlcB:P1.LampOut, and the variable of this program that gets \
+             its value.",
         ),
+        advanced(boolean_field(
+            "enabled",
+            "On",
+            true,
+            "Whether the runtime takes part in the mesh.",
+        )),
+        advanced(enum_field(
+            "role",
+            "Role",
+            "peer",
+            vec!["peer", "client", "router"],
+            "A peer takes connections and makes its own, a client only makes its own, and a router \
+             also passes on what others send.",
+        )),
+        advanced(with_port(
+            endpoint_field(
+                "listen",
+                "Listens at",
+                "0.0.0.0:5200",
+                "The address and port that the others connect to. 0.0.0.0 is every network of this \
+                 computer.",
+            ),
+            5200,
+        )),
+        advanced(boolean_field(
+            "tls",
+            "Encrypt",
+            false,
+            "Encrypts the connections with the certificate of the runtime's TLS settings.",
+        )),
         advanced(field(
             "zenohd_version",
             "Zenohd version",
             "string",
             json!("1.7.2"),
             true,
-            "Expected zenohd version for managed deployments.",
+            "The version of Zenoh that you deploy. The mesh starts only with a 1.7 version.",
         )),
         advanced(json_object_field(
             "plugin_versions",
             "Plugin versions",
             json!({}),
-            "Optional plugin version pins.",
+            "The Zenoh plugins that you deploy with a router, each with its version. A router needs at \
+             least one.",
         )),
     ]
 }
@@ -665,32 +734,32 @@ pub(super) fn realtime_fields() -> Vec<CommFieldSchema> {
     vec![
         boolean_field(
             "enabled",
-            "Enable host checks",
+            "On",
             true,
             "Check whether the selected host can meet the realtime requirements below.",
         ),
         boolean_field(
             "require_preempt_rt_kernel",
-            "Require real-time kernel",
+            "Needs a real-time kernel",
             false,
             "Require a Linux kernel with PREEMPT_RT enabled before realtime startup.",
         ),
         boolean_field(
             "lock_memory",
-            "Lock memory",
+            "Keep it in memory",
             false,
             "Ask the runtime to lock memory at startup to avoid paging delays.",
         ),
         enum_field(
             "scheduler",
-            "Scheduler policy",
+            "Processor time",
             "fifo",
             vec!["fifo", "rr", "other"],
             "Linux scheduler policy requested for realtime operation.",
         ),
         number_field(
             "priority",
-            "Scheduler priority",
+            "Priority",
             70,
             0,
             99,
@@ -698,13 +767,13 @@ pub(super) fn realtime_fields() -> Vec<CommFieldSchema> {
         ),
         string_array_field(
             "cpu_affinity",
-            "CPU affinity",
+            "Processor cores",
             json!([]),
             "CPU indexes to reserve for realtime work.",
         ),
         boolean_field(
             "strict",
-            "Fail startup on warning",
+            "Stop on a warning",
             false,
             "Treat warnings as startup failures.",
         ),
@@ -715,7 +784,7 @@ pub(super) fn runtime_cloud_fields() -> Vec<CommFieldSchema> {
     vec![
         enum_field(
             "profile",
-            "Profile",
+            "Rules for",
             "dev",
             vec!["dev", "plant", "wan"],
             "Federation policy profile for this runtime.",
@@ -737,23 +806,29 @@ pub(super) fn runtime_cloud_fields() -> Vec<CommFieldSchema> {
 
 pub(super) fn ads_fields() -> Vec<CommFieldSchema> {
     vec![
-        boolean_field("enabled", "Enable ADS client", true, "Enable ADS client polling."),
-        optional(field(
+        advanced(boolean_field(
+            "enabled",
+            "On",
+            true,
+            "Connects to all TwinCAT controllers that are set up here, or to none.",
+        )),
+        advanced(optional(field(
             "config_path",
-            "ADS config path",
+            "Settings file",
             "path",
             json!("ads.toml"),
             false,
-            "Project-relative ADS connection file.",
-        )),
-        number_field(
+            "The file of the project that holds the connections.",
+        ))),
+        advanced(number_field(
             "worker_tick_interval_ms",
-            "ADS link update interval (ms)",
+            "Works every (ms)",
             20,
             1,
             60000,
-            "How often truST services ADS reads, writes, reconnects, and status updates. Lower values reduce latency but use more CPU.",
-        ),
+            "How often the runtime reads, writes and reconnects. A shorter time costs more \
+             processor time.",
+        )),
         field(
             "connections",
             "Connections",
@@ -767,122 +842,133 @@ pub(super) fn ads_fields() -> Vec<CommFieldSchema> {
 
 pub(super) fn ads_server_fields() -> Vec<CommFieldSchema> {
     vec![
-        boolean_field(
-            "enabled",
-            "Enable ADS server",
-            true,
-            "Expose selected truST globals over ADS.",
+        asked(
+            field(
+                "listen",
+                "Listens at",
+                "string",
+                json!("127.0.0.1"),
+                true,
+                "The IP address that the runtime's computer has in the network of the TwinCAT PLC.",
+            ),
+            "192.168.0.5",
         ),
         field(
-            "listen",
-            "Listen IP",
-            "string",
-            json!("127.0.0.1"),
-            true,
-            "Local IP address where TwinCAT/ADS clients connect. Wildcard binds are rejected.",
+            "clients",
+            "Who may connect",
+            "json_array",
+            json!([]),
+            false,
+            "Each TwinCAT PLC with its AMS Net ID and its IP address. Nobody else gets an answer.",
         ),
-        optional(field(
+        string_array_field(
+            "expose",
+            "Variables",
+            json!(["global.*"]),
+            "The global variables that a client can read, or a pattern such as global.*.",
+        ),
+        boolean_field(
+            "writes_enabled",
+            "Allow writes",
+            false,
+            "Clients may then change the variables that you name next.",
+        ),
+        string_array_field(
+            "writable",
+            "Variables that may be written",
+            json!([]),
+            "Those of the variables above that a client may change.",
+        ),
+        advanced(boolean_field(
+            "enabled",
+            "On",
+            true,
+            "Whether the runtime starts the server.",
+        )),
+        advanced(optional(field(
             "ams_net_id",
             "AMS Net ID",
             "string",
             json!(""),
             false,
-            "Runtime AMS Net ID. Empty derives it from an IPv4 listen address.",
+            "The runtime's own ADS address. Left empty, it is this computer's address with .1.1.",
+        ))),
+        advanced(number_field(
+            "ads_port",
+            "ADS port",
+            851,
+            1,
+            65535,
+            "The port that a client asks for.",
         )),
-        number_field("ads_port", "ADS port", 851, 1, 65535, "Logical ADS port."),
-        boolean_field(
+        advanced(boolean_field(
             "insecure_transport",
-            "Plain ADS transport",
+            "Allow it without encryption",
             true,
-            "Required acknowledgement for plain ADS server transport.",
-        ),
-        boolean_field(
-            "writes_enabled",
-            "Enable writes",
-            false,
-            "Allow writes only for symbols also listed in writable.",
-        ),
-        string_array_field(
-            "expose",
-            "Exposed globals",
-            json!(["global.*"]),
-            "Choose project globals to expose, or add a pattern such as global.*.",
-        ),
-        string_array_field(
-            "writable",
-            "Writable globals",
-            json!([]),
-            "Subset of exposed globals that ADS clients may write.",
-        ),
-        boolean_field(
+            "ADS cannot be encrypted, so everybody in the network can read along. The server starts \
+             only when this is on.",
+        )),
+        advanced(boolean_field(
             "allow_unpinned_clients",
-            "Allow unpinned clients",
+            "Allow clients from any address",
             false,
-            "Lab override for clients without source IP/CIDR pins. Keep disabled in production.",
-        ),
-        field(
-            "clients",
-            "Allowed clients",
-            "json_array",
-            json!([]),
-            false,
-            "Allowed ADS clients as objects with ams_net_id plus source_ip or source_cidr.",
-        ),
+            "For a laboratory only: a client then needs no IP address in the list.",
+        )),
         advanced(number_field(
             "max_symbols",
-            "Max symbols",
+            "Most variables",
             4096,
             1,
             1_000_000,
-            "Maximum exposed symbol count.",
+            "The server publishes at most this many.",
         )),
         advanced(number_field(
             "max_clients",
-            "Max clients",
+            "Most clients",
             32,
             1,
             10000,
-            "Maximum simultaneous ADS clients.",
+            "How many clients may be connected at the same time.",
         )),
         advanced(number_field(
             "max_subscriptions_per_client",
-            "Max subscriptions per client",
+            "Most subscriptions of a client",
             1024,
             1,
             1_000_000,
-            "Per-client notification subscription cap.",
+            "How many variables one client may follow.",
         )),
         advanced(number_field(
             "max_total_subscriptions",
-            "Max total subscriptions",
+            "Most subscriptions",
             8192,
             1,
             10_000_000,
-            "Global notification subscription cap.",
+            "How many variables all clients together may follow.",
         )),
         advanced(number_field(
             "max_frame_bytes",
-            "Max frame bytes",
+            "Largest message (bytes)",
             1_048_576,
             1024,
             64 * 1024 * 1024,
-            "Maximum ADS frame payload bytes.",
+            "A longer message is refused.",
         )),
         advanced(number_field(
             "max_sumup_items",
-            "Max sum-up items",
+            "Most values in one request",
             256,
             1,
             65535,
-            "Maximum items in ADS sum-up requests.",
+            "A request for more values at once is refused.",
         )),
         advanced(number_field(
             "max_write_bytes",
-            "Max write bytes",
+            "Largest write (bytes)",
             262_144,
             1,
             64 * 1024 * 1024,
-            "Maximum write payload bytes.",
+            "A longer write is refused.",
         )),
     ]
 }

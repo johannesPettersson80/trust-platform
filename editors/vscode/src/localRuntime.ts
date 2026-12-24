@@ -1,19 +1,17 @@
-import { execFile } from "child_process";
 import * as vscode from "vscode";
 
 import { getBinaryPath } from "./binary";
 import type { ManagedLifecycleResult, ManagedRuntime } from "./localRuntimeModel";
 import { projectRequest } from "./projectRequest";
+import { during } from "./runtimeTransitions";
 import { resolveProjectControlEndpoint } from "./projectControlEndpoint";
 import { ensureToolchain } from "./toolchain";
 import { setControlAuthToken } from "./runtimeAuth";
 
-// §0.6.1 / Phase 9 — managed local runtimes: fleet.toml runtime projects on THIS computer whose process
-// the extension owns. The language server lists them with their states, says whether a Start or a Stop
-// reached its state and makes their logs readable (`trust-lsp.runTargets`, actions `managed`,
-// `managedOutcome` and `managedLogs`, specification 25 §5.1 and §6.5); Start, Stop and the logs run
-// `trust-runtime fleet …`. Every call returns empty/false on ANY failure (no fleet.toml, old binary, no
-// answer) so the UI degrades honestly instead of breaking.
+// Managed local runtimes: the runtime projects of fleet.toml on this computer, whose processes truST
+// owns. The language server lists them with their states, starts, stops and restarts them, and reads
+// their logs (`trust-lsp.runTargets`, actions `managed`, `managedLifecycle` and `managedLogs`,
+// specification 25 §5.1 and §6.5). The extension passes the request on and shows the answer.
 
 const RUN_TARGETS_COMMAND = "trust-lsp.runTargets";
 
@@ -52,32 +50,11 @@ async function fleetRoot(): Promise<string | undefined> {
     : undefined;
 }
 
-function runJson<T>(
-  bin: string,
-  args: string[],
-  cwd: string
-): Promise<T | undefined> {
-  return new Promise((resolve) => {
-    execFile(
-      bin,
-      args,
-      { cwd, timeout: 15_000, maxBuffer: 16 * 1024 * 1024 },
-      (_error, stdout) => {
-        // start/stop/status print JSON to stdout even on non-zero exit; only spawn/parse failures → undefined.
-        try {
-          resolve(JSON.parse(stdout) as T);
-        } catch {
-          resolve(undefined);
-        }
-      }
-    );
-  });
-}
-
 export async function listManagedRuntimes(
-  context: vscode.ExtensionContext
+  context: vscode.ExtensionContext,
+  project?: string
 ): Promise<ManagedRuntime[]> {
-  const root = await fleetRoot();
+  const root = project ?? await fleetRoot();
   if (!root) {
     return [];
   }
@@ -93,28 +70,35 @@ export async function listManagedRuntimes(
   return managed;
 }
 
-async function lifecycle(
+const STEPS = { start: "starting", stop: "stopping", restart: "restarting" } as const;
+
+function lifecycle(
   context: vscode.ExtensionContext,
-  action: "start" | "stop",
-  name: string
+  action: "start" | "stop" | "restart",
+  name: string,
+  project?: string
 ): Promise<ManagedLifecycleResult> {
-  const root = await fleetRoot();
+  return during(name, STEPS[action], () => runLifecycle(context, action, name, project));
+}
+
+async function runLifecycle(
+  context: vscode.ExtensionContext,
+  action: "start" | "stop" | "restart",
+  name: string,
+  project?: string
+): Promise<ManagedLifecycleResult> {
+  const root = project ?? await fleetRoot();
   if (!root) {
     return { ok: false, message: "No fleet runtime project found." };
   }
-  const response = await runJson<unknown>(
-    binary(context),
-    ["fleet", "runtime", action, "--fleet-root", root, "--name", name, "--json"],
-    root
-  );
-  changeEmitter.fire();
   const answer = await projectRequest<{ success: boolean } & Omit<ManagedLifecycleResult, "ok">>(RUN_TARGETS_COMMAND, {
-    action: "managedOutcome",
+    action: "managedLifecycle",
     lifecycle: action,
     name,
     fleetRoot: root,
-    response: response ?? null,
+    runtime: binary(context),
   });
+  changeEmitter.fire();
   if (!answer.ok) {
     return { ok: false, message: answer.error };
   }
@@ -125,30 +109,51 @@ async function lifecycle(
   return { ...outcome, ok: success };
 }
 
-export async function startManagedRuntime(
+export function startManagedRuntime(
   context: vscode.ExtensionContext,
-  name: string
+  name: string,
+  project?: string
 ): Promise<ManagedLifecycleResult> {
-  // Fleet start builds a native program as well. A fresh profile has no
-  // toolchain until the first launch, whichever Start the user chooses.
+  return startWithToolchain(context, "start", name, project);
+}
+
+/** Stops the runtime and starts it again with its saved configuration. */
+export function restartManagedRuntime(
+  context: vscode.ExtensionContext,
+  name: string,
+  project?: string
+): Promise<ManagedLifecycleResult> {
+  return startWithToolchain(context, "restart", name, project);
+}
+
+// A fleet start builds a native program. A fresh profile has no toolchain until the first launch,
+// whichever Start the user chooses.
+async function startWithToolchain(
+  context: vscode.ExtensionContext,
+  action: "start" | "restart",
+  name: string,
+  project?: string
+): Promise<ManagedLifecycleResult> {
   if (!(await ensureToolchain(context))) {
     return { ok: false, message: "Install the truST toolchain before starting this runtime." };
   }
-  return lifecycle(context, "start", name);
+  return lifecycle(context, action, name, project);
 }
 
 export function stopManagedRuntime(
   context: vscode.ExtensionContext,
-  name: string
+  name: string,
+  project?: string
 ): Promise<ManagedLifecycleResult> {
-  return lifecycle(context, "stop", name);
+  return lifecycle(context, "stop", name, project);
 }
 
 export async function showManagedRuntimeLogs(
   context: vscode.ExtensionContext,
-  name: string
+  name: string,
+  project?: string
 ): Promise<void> {
-  const root = await fleetRoot();
+  const root = project ?? await fleetRoot();
   if (!root) {
     void vscode.window.showWarningMessage("No managed runtime to show logs for.");
     return;
@@ -159,16 +164,13 @@ export async function showManagedRuntimeLogs(
   }
   logChannel.clear();
   logChannel.show(true);
-  execFile(
-    binary(context),
-    ["fleet", "runtime", "logs", "--fleet-root", root, "--name", name, "--lines", "200"],
-    { cwd: root, timeout: 15_000, maxBuffer: 16 * 1024 * 1024 },
-    (_error, stdout, stderr) => {
-      void projectRequest<{ text: string }>(RUN_TARGETS_COMMAND, { action: "managedLogs", name, stdout, stderr }).then(
-        (answer) => logChannel?.append(answer.ok ? answer.text : `${answer.error}\n`)
-      );
-    }
-  );
+  const answer = await projectRequest<{ text: string }>(RUN_TARGETS_COMMAND, {
+    action: "managedLogs",
+    name,
+    fleetRoot: root,
+    runtime: binary(context),
+  });
+  logChannel.append(answer.ok ? answer.text : `${answer.error}\n`);
 }
 
 // The token comes from `trust-runtime ctl --project <dir> endpoint --json` (spec 11 §6.8.0a), which

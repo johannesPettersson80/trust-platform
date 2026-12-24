@@ -103,26 +103,29 @@ fn status_in_state(state: &str) -> String {
 }
 
 #[test]
-fn start_of_a_runtime_whose_program_is_stopped_restarts_it_cold() {
+fn start_of_a_runtime_whose_program_is_stopped_restarts_it_in_the_asked_mode() {
     // Specification 11 section 6.8.3 and 34 STATE-08: a managed process that answers while its
     // program is stopped is not already running; `fleet runtime start` starts the program with
-    // `restart` cold, the mode of a new process, and reports it started once it runs. Wrong
-    // behaviour: it reports the runtime as already running and the program stays stopped.
-    let FleetFixture { root, listener } = FleetFixture::new();
-    let server = thread::spawn(move || {
-        let mut status = accept_request(&listener, "status");
-        writeln!(status, "{}", status_in_state("stopped")).expect("stopped status");
-        let (mut restart, request) = accept_request_value(&listener, "restart");
-        assert_eq!(request["params"], serde_json::json!({"mode": "cold"}));
-        writeln!(restart, "{STATUS_OK}").expect("acknowledge the restart");
-        let mut running = accept_request(&listener, "status");
-        writeln!(running, "{}", status_in_state("running")).expect("running status");
-    });
-    let result = start_runtime(&root, "cell").expect("start the stopped program");
-    server.join().expect("join scripted peer");
-    assert_eq!(result.status, "running");
-    assert_eq!(result.message, "Runtime program started.");
-    fs::remove_dir_all(root).expect("remove fixture");
+    // `restart` in the mode that it was asked for, and reports it started once it runs. Wrong
+    // behaviour: it reports the runtime as already running and the program stays stopped, or a warm
+    // start loses the RETAIN values.
+    for mode in ["cold", "warm"] {
+        let FleetFixture { root, listener } = FleetFixture::new();
+        let server = thread::spawn(move || {
+            let mut status = accept_request(&listener, "status");
+            writeln!(status, "{}", status_in_state("stopped")).expect("stopped status");
+            let (mut restart, request) = accept_request_value(&listener, "restart");
+            assert_eq!(request["params"], serde_json::json!({ "mode": mode }));
+            writeln!(restart, "{STATUS_OK}").expect("acknowledge the restart");
+            let mut running = accept_request(&listener, "status");
+            writeln!(running, "{}", status_in_state("running")).expect("running status");
+        });
+        let result = start_runtime(&root, "cell", mode).expect("start the stopped program");
+        server.join().expect("join scripted peer");
+        assert_eq!(result.status, "running");
+        assert_eq!(result.message, "Runtime program started.");
+        fs::remove_dir_all(root).expect("remove fixture");
+    }
 }
 
 #[test]
@@ -135,7 +138,7 @@ fn start_of_a_runtime_whose_program_runs_reports_it_already_running_and_sends_no
         let mut status = accept_request(&listener, "status");
         writeln!(status, "{}", status_in_state("running")).expect("running status");
     });
-    let result = start_runtime(&root, "cell").expect("start finds the runtime running");
+    let result = start_runtime(&root, "cell", "cold").expect("start finds the runtime running");
     server.join().expect("join scripted peer");
     assert_eq!(result.status, "running");
     assert_eq!(result.message, "Runtime is already running.");
@@ -161,7 +164,7 @@ fn start_of_a_stopped_program_that_faults_on_its_start_reports_the_fault() {
         });
         writeln!(faulted, "{answer}").expect("faulted status");
     });
-    let error = start_runtime(&root, "cell").expect_err("the program did not start");
+    let error = start_runtime(&root, "cell", "cold").expect_err("the program did not start");
     server.join().expect("join scripted peer");
     assert!(
         error.to_string().contains("invalid bundle: broken program"),

@@ -24,7 +24,7 @@ Standard LSP capabilities include:
 
 It also exposes a small `workspace/executeCommand` API for project info,
 namespace moves, and the process-image and control symbol catalog used by
-Control Studio and the network canvas.
+Control Studio and Devices & Connections.
 
 ## Command-line check
 

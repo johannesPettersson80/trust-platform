@@ -9,9 +9,6 @@ import {
   compactExampleDescription,
   type ExampleEntry,
 } from "../../examples/model";
-import {
-  WORKSPACE_OPTIONS,
-} from "../../networkCanvas/webview/setUpRuntime";
 import { pickAuthToken } from "../../runtimeAuthModel";
 import { CHECK_PROGRAM_COMMAND } from "../../checkProgram";
 import { summarizeCheck } from "../../checkProgramModel";
@@ -331,181 +328,7 @@ suite("Phases 2–3 — naming + nav (v5 shell)", () => {
     }
   });
 
-  test("Discover exposes Modbus host and subnet targets separately", () => {
-    const source = readSrc("networkCanvas/webview/DiscoverPane.tsx");
-    assert.match(
-      source,
-      /key:\s*"modbus-host"[\s\S]*protocol:\s*"modbus_tcp"[\s\S]*label:\s*"Modbus device"[\s\S]*input:\s*"host"/,
-      "Discover must let a user scan one known Modbus host:port"
-    );
-    assert.match(
-      source,
-      /key:\s*"modbus-custom"[\s\S]*protocol:\s*"modbus_tcp"[\s\S]*label:\s*"Modbus \(custom subnet\)"[\s\S]*input:\s*"cidr"/,
-      "Discover must keep the Modbus subnet scan for OT LAN sweeps"
-    );
-  });
 
-	  test("Discover result cards show runtime endpoints and candidate confidence", () => {
-	    const source = readSrc("networkCanvas/webview/DiscoverPane.tsx");
-	    assert.ok(
-	      source.includes("c.params.control_endpoint") &&
-	        source.includes("c.params.host") &&
-	        source.includes("formatDiscoveredEndpoint(endpoint)"),
-	      "runtime discovery results must show a user-facing host:port address so Adopt is understandable"
-	    );
-    assert.ok(
-      source.includes("c.confidence"),
-      "non-runtime discovery results must still render confidence such as observed instead of hiding it"
-    );
-    assert.ok(
-      source.includes("protocolName(c.protocol)") &&
-        !source.includes("[c.protocol, c.source, c.confidence]"),
-      "Discover results must display user-facing protocol names, not raw ids such as modbus_tcp/discovery"
-    );
-    assert.ok(
-      source.includes("discoverySourceLabel(c.source)") &&
-        !source.includes("[protocolName(c.protocol), c.source"),
-      "Discover results must display user-facing source labels, not raw ids such as tcp_connect"
-    );
-    assert.ok(
-      source.includes("discoveryConfidenceLabel(c.confidence)") &&
-        !source.includes('"port reachable"') &&
-        !source.includes('"tcp-only"'),
-      "Discover results must use the shared user-facing confidence label, not private wording"
-    );
-	    assert.ok(
-	      source.includes('overflowWrap: "anywhere"'),
-	      "runtime discovery endpoint detail must wrap instead of clipping the control endpoint"
-	    );
-	    assert.ok(
-	      source.includes('value.startsWith("tcp://")') &&
-	        source.includes('value.slice("tcp://".length)'),
-	      "runtime discovery must not expose tcp:// in the visible result card"
-	    );
-	    assert.ok(
-	      source.includes("runtimeDiscoveryDetail(host, displayEndpoint)") &&
-	        source.includes("return cleanEndpoint || cleanHost"),
-	      "runtime discovery must show one actionable address, not conflicting host plus endpoint details"
-	    );
-	  });
-
-  test("Discover copy stays first-user-facing and avoids rejected network jargon", () => {
-    const source = readSrc("networkCanvas/webview/DiscoverPane.tsx");
-	    for (const required of [
-	      "trust-inspector",
-	      "trust-inspector__header",
-	      "trust-inspector__eyebrow",
-	      "trust-section",
-	      "trust-input",
-	      "trust-button",
-	    ]) {
-	      assert.ok(source.includes(required), `Discover pane must use shared product chrome: ${required}`);
-	    }
-	    for (const forbidden of [
-	      "Field devices",
-	      "origin's local subnet",
-	      "connect-only",
-	      "Targeted (needs a host/subnet)",
-	      "Runtime-only",
-      "var(--vscode-editorHoverWidget-background",
-      "var(--vscode-editorWidget-border",
-      "Discovery needs a runtime that serves it",
-    ]) {
-      assert.ok(
-        !source.includes(forbidden),
-        `Discover pane must not expose rejected first-user wording: ${forbidden}`
-      );
-    }
-    assert.ok(
-      source.includes("device is powered on") &&
-        source.includes("same network") &&
-        source.includes("port or firewall") &&
-        source.includes("address or subnet"),
-      "empty discovery results must give concrete recovery checks instead of a vague runtime hint"
-    );
-  });
-
-  test("Discover hardware scans are disabled with a reason until an origin can run them", () => {
-    const pane = readSrcSet(
-      "networkCanvas/webview/DiscoverPane.tsx",
-      "networkCanvas/webview/discoverPaneModel.ts"
-    );
-    assert.ok(
-      pane.includes("runtimeDiscoveryReady") &&
-        pane.includes("selectedStoppedRuntimeReason") &&
-        pane.includes('selectedOrigin.id !== "this_host"') &&
-        pane.includes("runtimeScanDisabledReason") &&
-        pane.includes("disabled={Boolean(disabledReason)}") &&
-        pane.includes("selectedScanRows") &&
-        pane.includes('className={scanDisabled ? "trust-button" : "trust-button trust-button--primary"}') &&
-        pane.includes("Start or connect a runtime before scanning EtherCAT or GPIO."),
-      "runtime-only scans must stay visible but disabled-with-reason, and stopped runtime origins must disable all scan rows"
-    );
-    const theme = readSrc("webview/theme.css");
-    assert.ok(
-      theme.includes("button.trust-button:disabled") &&
-        theme.includes(".trust-inspector button.trust-button:disabled") &&
-        /\.trust-button:disabled[\s\S]*background:\s*var\(--trust-surface-raised\)\s*!important/.test(theme) &&
-        /background-color:\s*var\(--trust-surface-raised\)\s*!important/.test(theme) &&
-        /border:\s*1px solid var\(--trust-border\)\s*!important/.test(theme) &&
-        /color:\s*var\(--trust-text-subtle\)\s*!important/.test(theme) &&
-        /transition:\s*none\s*!important/.test(theme),
-      "disabled buttons must render as neutral disabled controls using shared trust tokens, not VS Code primary blue"
-    );
-
-    const app = readSrcSet(
-      "networkCanvas/webview/NetworkCanvasApp.tsx",
-      "networkCanvas/webview/discoverPaneModel.ts"
-    );
-    // Whether a runtime can scan is the language server's answer (`discovery` of each node;
-    // trust-devices canvas/fleet.rs and its tests): the webview shows it and keeps no health rule.
-    assert.ok(
-      app.includes("runtimeDiscoveryReady") &&
-        app.includes("node.data.discovery") &&
-        app.includes("discovery?.ready === true") &&
-        app.includes("discovery?.reason") &&
-        !app.includes('health === "connected"') &&
-        app.includes("Choose a running runtime for EtherCAT or GPIO scans."),
-      "Discover origins must take hardware-scan readiness from the language server's answer for each runtime node, not from hardcoded availability"
-    );
-  });
-
-  test("Discover Adopt preserves the runtime label and focuses the adopted node", () => {
-    const app = readSrcSet(
-      "networkCanvas/webview/NetworkCanvasApp.tsx",
-      "networkCanvas/webview/useDiscoverPane.ts",
-      "networkCanvas/webview/useCanvasHostState.ts"
-    );
-    assert.ok(
-      app.includes('post({ type: "addHost"') &&
-        app.includes("endpoint: host.endpoint") &&
-        app.includes("label: host.label"),
-      "Adopt must pass the discovered runtime label to the extension"
-    );
-    assert.ok(
-      app.includes('message.type === "focusNode"') &&
-        app.includes("onFocusNode(message.nodeId)") &&
-        app.includes("setSelectedId(nodeId)"),
-      "the canvas must select the adopted runtime after the extension refreshes the graph"
-    );
-
-    const panel = readSrcSet(
-      "networkCanvas/networkCanvasPanel.ts",
-      "networkCanvas/fleetActions.ts"
-    );
-    assert.ok(
-      panel.includes("fleetEndpointLabels") && panel.includes("label: fleetEndpointLabels.get(endpoint)"),
-      "fleet targets must keep the discovered runtime label when rendering the configured peer"
-    );
-    // The adopted runtime's node identity is the language server's (`add_host` answers `focus`;
-    // the Rust test `a_typed_runtime_address_joins_the_fleet_once`).
-    assert.ok(
-      panel.includes("this.dependencies.focusEndpoint(added.focus)") &&
-        panel.includes("pendingFocusNodeId = nodeId") &&
-        panel.includes('type: "focusNode"'),
-      "adopting a runtime must return to the graph with the new runtime node selected"
-    );
-  });
 });
 
 suite("Phase 5b — examples manifest + bundle (v5 shell)", () => {
@@ -1754,8 +1577,6 @@ suite("Phase 4 — Live Values (v5 shell)", () => {
     const lifecycle = readSrc("runtimeLifecycle.ts");
     const managedAttach = readSrc("managedRuntimeSession.ts");
     const home = readSrc("trustHomeView.ts");
-    const canvas = readSrc("networkCanvas/networkCanvasPanel.ts");
-    const inspector = readSrc("networkCanvas/webview/NodeInspector.tsx");
 
     assert.ok(
       web.includes("payload.targetLabel") &&
@@ -1789,13 +1610,6 @@ suite("Phase 4 — Live Values (v5 shell)", () => {
       "the bar's Debug must pass its selected target label into Live Values"
     );
     assert.ok(home.includes("performControl("), "the sidebar's controls are performed by the controller actions");
-    assert.ok(
-      inspector.includes('type: "runtimeConnect"') &&
-        inspector.includes("label: str(node.data.label)") &&
-        canvas.includes("typeof message.label === \"string\"") &&
-        /runtimeLifecycleService\.connectRemote\(\s*endpoint,\s*label,\s*workspaceConfigResource\(\),\s*drawnController\?\.target\s*\)/.test(canvas),
-      "canvas Connect must pass the selected node label and workspace scope into Live Values"
-    );
   });
 
   test("Live Values mirrors runtime lifecycle without re-polling every I/O event", () => {
@@ -1820,84 +1634,42 @@ suite("Phase 4 — Live Values (v5 shell)", () => {
 });
 
 suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
-  const panel = () =>
-    readSrcSet(
-      "networkCanvas/networkCanvasPanel.ts",
-      "networkCanvas/canvasDataService.ts",
-      "networkCanvas/fleetActions.ts",
-      "networkCanvas/configurationActions.ts",
-      "networkCanvas/protocolActions.ts",
-      "networkCanvas/refreshData.ts",
-      "networkCanvas/webviewHtml.ts"
-    );
-
-  test("the canvas panel is user-facing 'Devices & Connections', never 'Network Canvas'", () => {
-    const src = panel();
-    assert.ok(
-      src.includes('"Devices & Connections"'),
-      "the panel title must be 'Devices & Connections'"
-    );
-    assert.ok(
-      !src.includes("Structured Text: Network Canvas") &&
-        !src.includes("<title>Network Canvas"),
-      "no user-facing 'Network Canvas' title"
-    );
-  });
-
-  test("Devices & Connections never opens as a blank webview while loading", () => {
-    const src = readSrcSet(
-      "networkCanvas/networkCanvasPanel.ts",
-      "networkCanvas/webviewHtml.ts"
-    );
-    assert.ok(
-      src.includes('class="initial-loading"') &&
-        src.includes("Loading your devices...") &&
-        src.includes("Reading the project's runtime and connections."),
-      "the static webview HTML must render a loading state before the React bundle mounts"
-    );
-    assert.ok(
-      !src.includes('<div id="root"></div>'),
-      "the root must not be empty on first paint"
-    );
-    assert.ok(
-      src.includes("var(--trust-canvas") &&
-        src.includes("var(--trust-text-muted") &&
-        src.includes("var(--trust-text-subtle"),
-      "the initial loading state must use the shared truST theme roles"
-    );
-    const openBody = src.slice(
-      src.indexOf("async function showNetworkCanvasPanel"),
-      src.indexOf("async function refreshNetworkCanvasPanel")
-    );
-    assert.ok(
-      openBody.includes("void refreshNetworkCanvasPanel();"),
-      "opening the panel must paint the static loading shell before the async topology refresh completes"
-    );
-    assert.ok(
-      !openBody.includes("await refreshNetworkCanvasPanel();"),
-      "opening the panel must not block on topology before the user sees progress"
-    );
-    assert.ok(
-      src.includes("TRUST_VSCODE_NETWORK_CANVAS_REFRESH_DELAY_MS") &&
-        src.includes("Math.min(Math.floor(value), 10_000)"),
-      "slow-source acceptance tests may delay topology refresh, but the hook must be explicit and bounded"
-    );
+  test("one_public_renderer_for_devices", () => {
+    // Specification 25 §5.16: one panel, one webview entry point, one bundle and one command. Two canvases lived side
+    // by side from October to December 2026, and every release opened the older one. Catches a second renderer that
+    // comes back with a merge, and a panel that the public command does not open.
+    const root = extensionRoot();
+    const pkg = loadPackageJson();
+    for (const gone of ["src/networkCanvas", "media/networkCanvasWebview.js", "scripts/build-network-canvas-webview.js"]) {
+      assert.ok(!fs.existsSync(path.join(root, gone)), `${gone} belongs to the canvas that was deleted`);
+    }
+    const commands = (pkg.contributes?.commands ?? []).filter((command) => /Devices & Connections/.test(command.title ?? ""));
+    assert.deepStrictEqual(commands.map((command) => command.command), ["trust-lsp.networkCanvas.open"]);
+    const sources = (fs.readdirSync(path.join(root, "src"), { recursive: true }) as string[])
+      .map((file) => file.replace(/\\/g, "/"))
+      .filter((file) => /\.tsx?$/.test(file) && !file.startsWith("test/"));
+    const opens = sources.filter((file) => /createWebviewPanel\(\s*[^)]*Devices & Connections/.test(readSrc(file)));
+    assert.deepStrictEqual(opens, ["devicesPanel/panel.ts"], "one file opens the panel");
+    const compile = pkg.scripts?.compile ?? "";
+    assert.strictEqual(compile.split("build:devices-panel").length, 2, "its bundle is built once");
+    const bundled = fs.readFileSync(path.join(root, "scripts", "build-devices-panel-webview.js"), "utf8");
+    assert.ok(/"devicesPanel", "webview", "main\.tsx"/.test(bundled) && bundled.includes("devicesPanelWebview.js"));
   });
 
   test("no user-facing 'Network Canvas' anywhere it renders or reaches the user (bundle + runtime strings)", () => {
     // The BUILT webview bundle is esbuild output (comments stripped) — any match here is a real rendered
     // string. This is what caught the header/title leaks that source-only guards missed.
     const bundle = fs.readFileSync(
-      path.join(extensionRoot(), "media", "networkCanvasWebview.js"),
+      path.join(extensionRoot(), "media", "devicesPanelWebview.js"),
       "utf8"
     );
     assert.ok(
       !bundle.includes("Network Canvas"),
       "the built Devices & Connections webview must not render 'Network Canvas'"
     );
-    // Runtime-facing host strings: graph titles posted to the webview + user-visible messages. Match only
-    // quoted/templated literals so internal identifiers (NETWORK_CANVAS_VIEW_TYPE, the command id) are fine.
-    for (const file of ["networkCanvas/graphData.ts", "runtimeLifecycle.ts"]) {
+    // User-visible messages of the host. Match only quoted/templated literals so internal identifiers (the command
+    // id) are fine.
+    for (const file of ["devicesPanel/panel.ts", "devicesPanel/page.ts", "devicesPanel/effects.ts", "runtimeLifecycle.ts"]) {
       assert.ok(
         !/["'`][^"'`\n]*Network Canvas/.test(readSrc(file)),
         `${file} must not contain a user-facing 'Network Canvas' string`
@@ -1908,7 +1680,7 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
   test("Devices & Connections is bundled with the automatic JSX runtime its type check uses", () => {
     // A component without its own React import (the equipment connections drawer) blanked the whole
     // canvas when the bundle used the classic runtime, which the react-jsx type check cannot see.
-    const build = fs.readFileSync(path.join(extensionRoot(), "scripts", "build-network-canvas-webview.js"), "utf8");
+    const build = fs.readFileSync(path.join(extensionRoot(), "scripts", "build-devices-panel-webview.js"), "utf8");
     assert.match(build, /jsx: "automatic"/);
     const config = fs.readFileSync(path.join(extensionRoot(), "tsconfig.webview.json"), "utf8");
     assert.match(config, /"jsx":\s*"react-jsx"/);
@@ -1960,343 +1732,12 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
     );
   });
 
-  test("Connect on a runtime node forwards the selection effect returned by Rust", () => {
-    const src = panel();
-    const handler = src.slice(src.indexOf('case "runtimeConnect"'), src.indexOf('case "runtimeDisconnect"'));
-    const lifecycle = readSrc("runtimeLifecycle.ts");
-    assert.ok(handler.includes("runtimeLifecycleService.connectRemote("));
-    assert.ok(lifecycle.includes("setSelectedRuntimeId(accepted.selectEndpoint)"));
-    assert.ok(!handler.includes("setSelectedRuntimeId(endpoint)"), "the clicked address cannot override Rust's answer");
-  });
-
-  test("Set as run target selects WITHOUT connecting", () => {
-    const src = panel();
-    assert.ok(src.includes('case "setAsRunTarget"'), "the panel handles setAsRunTarget");
-    // Every runtime node offers Set as run target (trust-devices canvas::fleet, its Rust tests); the
-    // inspector sends it.
-    const inspector = readSrc("networkCanvas/webview/NodeInspector.tsx");
-    assert.ok(
-      inspector.includes('case "setAsRunTarget"'),
-      "the inspector sends a runtime node's Set as run target"
-    );
-  });
-
-  test("workspace additions never offer actions belonging to a specific host", () => {
-    assert.deepStrictEqual(WORKSPACE_OPTIONS.map(item => item.label), [
-      "Add computer by address", "Connect existing runtime", "Install truST on a chip"
-    ]);
-    assert.ok(WORKSPACE_OPTIONS[0].detail.includes("hostname or IP address"));
-    assert.ok(WORKSPACE_OPTIONS[1].detail.includes("USB serial port"));
-    assert.ok(!WORKSPACE_OPTIONS.some(item => /Docker|IPC|select a runtime/.test(item.detail)));
-  });
-
-  test("each Edit slot identifies what can be added and where", () => {
-    const layout = readSrc("networkCanvas/webview/layout.ts");
-    assert.ok(layout.includes('label: "Add connection", slot: { add: "device", targetId: rt.id }'));
-    assert.ok(layout.includes('label: "Add device", slot: { add: "setup" }'));
-    assert.ok(layout.includes("position: { x: hostX, y: HOST_HEADER }"));
-    assert.ok(layout.includes("graph.addOptions"));
-    const nodes = readSrc("networkCanvas/webview/nodes.tsx");
-    assert.ok(layout.includes('add: "runtime"') && nodes.includes("data-runtime-slot"));
-    const header = nodes.slice(nodes.indexOf("export const HostNode"), nodes.indexOf("HostNode.displayName"));
-    assert.doesNotMatch(header, /<button|onInstallRuntime|Connect existing runtime|Add runtime/);
-    const menu = readSrc("networkCanvas/webview/SetUpRuntimePanel.tsx");
-    assert.match(menu, /HOST_OPTIONS : WORKSPACE_OPTIONS/);
-    assert.ok(menu.includes("data-host-action") && menu.includes("data-workspace-action"));
-  });
-
-  test("Workspace setup uses the shared product inspector chrome", () => {
-    const src = readSrc("networkCanvas/webview/SetUpRuntimePanel.tsx");
-    for (const required of [
-      "trust-inspector",
-      "trust-inspector__header",
-      "trust-inspector__eyebrow",
-      "trust-inspector__title",
-      "trust-section",
-      "trust-button",
-      "trust-button-grid",
-      "trust-help",
-      "Workspace",
-    ]) {
-      assert.ok(src.includes(required), `SetUpRuntimePanel must render ${required}`);
-    }
-    assert.ok(
-      !/var\(--vscode-[^)]+\)/.test(src) &&
-        !/#[0-9a-fA-F]{3,8}\b/.test(src) &&
-        !/background\s*:|border(?:Left)?\s*:|color\s*:/.test(src),
-      "SetUpRuntimePanel must not define private raw VS Code colors/chrome"
-    );
-  });
-
-  test("Connect existing runtime stores tokens securely and uses shared chrome", () => {
-    const form = readSrc("networkCanvas/webview/AddHostPanel.tsx");
-    for (const required of [
-      'aria-label="Connect existing runtime"',
-      "trust-inspector",
-      "trust-inspector__header",
-	      "trust-section",
-	      "trust-field",
-	      "trust-input",
-	      "trust-button",
-	      "type=\"password\"",
-	      "Devices &amp; Connections / Runtime setup",
-	      "Runtime address",
-	      "10.0.0.5:5680",
-	      "Runtime name (optional)",
-	      "This name appears in the Target list for this workspace.",
-	      "Runtime auth token (optional)",
-	      'placeholder="Optional"',
-	      "Paste the token configured for that runtime",
-	      "Leave this empty when the runtime does not require one",
-	      "Use Search for devices to find a runtime on USB or the network.",
-	      "Connect runtime",
-	      "authToken",
-    ]) {
-      assert.ok(form.includes(required), `AddHostPanel must render ${required}`);
-    }
-    for (const rejected of [
-	      "Raspberry Pi, or an IPC",
-	      'placeholder="tcp://10.0.0.5:5680"',
-	      "Runtime auth token (if required)",
-	      "Leave empty unless the runtime asks for one",
-	      "Use the token that was configured when the runtime was started",
-	      "Save runtime",
-	    ]) {
-      assert.ok(!form.includes(rejected), `AddHostPanel must not render confusing copy: ${rejected}`);
-    }
-    assert.ok(
-      !/var\(--vscode-[^)]+\)/.test(form) &&
-        !/#[0-9a-fA-F]{3,8}\b/.test(form) &&
-        !/background\s*:|border(?:Left)?\s*:|color\s*:/.test(form),
-      "AddHostPanel must not define private raw VS Code colors/chrome"
-    );
-
-    const host = readSrcSet(
-      "networkCanvas/networkCanvasPanel.ts",
-      "networkCanvas/fleetActions.ts"
-    );
-    assert.ok(host.includes("setControlAuthToken"), "remote tokens must use SecretStorage");
-    assert.ok(
-      host.includes("getControlAuthToken(endpoint)"),
-      "fleet peer resolution must read the saved SecretStorage token before probing"
-    );
-    assert.ok(
-      host.includes("getTrustConfiguration(vscode.workspace.workspaceFolders?.[0]?.uri)") && host.includes("trustConfig()"),
-      "fleet endpoint settings must be read with the active workspace resource"
-    );
-    assert.ok(host.includes("message.authToken"), "the host add path must receive the token field");
-    // host:port entries normalize to a real control endpoint in the language server
-    // (`a_typed_runtime_address_joins_the_fleet_once`); the host stores the endpoint it answers.
-    assert.ok(
-      host.includes('requestCanvasAct("add_host"') &&
-        host.includes("setControlAuthToken(endpoint, authToken)"),
-      "host:port entries must normalize to a real control endpoint"
-    );
-    assert.ok(
-      !host.includes("runtime.controlAuthToken"),
-      "remote setup must not write the legacy plaintext token setting"
-    );
-    assert.ok(
-      !host.includes("Added ${endpoint} to the fleet"),
-      "successful remote-runtime setup must not use a global VS Code toast that covers the canvas result"
-    );
-  });
-
-  test("runtime setup task panes keep the Devices & Connections breadcrumb", () => {
-    const panes = [
-      ["SetUpRuntimePanel", readSrc("networkCanvas/webview/SetUpRuntimePanel.tsx"), "Add device"],
-      ["AddHostPanel", readSrc("networkCanvas/webview/AddHostPanel.tsx"), "Connect existing runtime"],
-    ] as const;
-
-    for (const [name, src, title] of panes) {
-      assert.ok(
-        src.includes("trust-inspector__eyebrow") &&
-          src.includes(name === "SetUpRuntimePanel" ? "Workspace" : "Devices &amp; Connections / Runtime setup"),
-        `${name} must render the shared Devices & Connections runtime setup breadcrumb`
-      );
-      assert.ok(src.includes(title), `${name} must keep its task-specific title`);
-    }
-  });
-
-  test("endpoint edit pane uses task-name breadcrumbs instead of role badges", () => {
-    const src = readSrc("networkCanvas/webview/NodeInspector.tsx");
-    assert.ok(
-      src.includes("function editBreadcrumb(protocol: string)") &&
-        src.includes("return `Edit ${protocolName(protocol)}`;"),
-      "endpoint edit panes must build a user-facing Edit <protocol> breadcrumb"
-    );
-    assert.ok(
-      src.includes("Devices & Connections / {editBreadcrumb(protocol)}"),
-      "endpoint edit breadcrumb must use the task name helper"
-    );
-    assert.ok(
-      !src.includes("{roleWord(protocol, str(node.data.role))} edit"),
-      "endpoint edit breadcrumb must not render role-badge copy such as CLIENT edit"
-    );
-  });
-
-  test("refresh does not post through a disposed canvas panel", () => {
-    const src = panel();
-    assert.ok(
-      src.includes("const panelRef = panel;"),
-      "refresh must snapshot the current webview panel before any await"
-    );
-    assert.ok(
-      src.includes("panel !== panelRef") &&
-        src.includes("!panelRef.visible") &&
-        src.includes("return;"),
-      "refresh must stop if the panel was disposed/replaced while async work was in flight"
-    );
-    assert.ok(
-      src.includes("panelRef.webview.postMessage"),
-      "refresh must post through the stable panel reference, not the mutable global"
-    );
-  });
-
-  test("node inspector maps raw health ids to user-facing labels", () => {
-    const src = readSrc("networkCanvas/webview/NodeInspector.tsx");
-    const nodes = readSrc("networkCanvas/webview/nodes.tsx");
-    const edge = readSrc("networkCanvas/webview/CasedEdge.tsx");
-    // Every node's words and inspector rows, and every link's words, are the server's, worded by the
-    // panel's rules (specification 25 §5.15): the Rust tests in crates/trust-devices/src/canvas/
-    // runtime_rows_tests.rs and node_rows_tests.rs. The webview keeps no status translator of its own.
-    assert.ok(
-      !fs.existsSync(path.join(extensionRoot(), "src", "networkCanvas", "webview", "statusPresentation.ts")),
-      "the canvas keeps no status translator: statusPresentation.ts is gone"
-    );
-    for (const [name, source] of [["NodeInspector", src], ["nodes", nodes], ["CasedEdge", edge]] as const) {
-      assert.ok(!source.includes("healthStatusLabel"), `${name} words no health id itself`);
-    }
-    assert.ok(
-      edge.includes("data?.hoverText") && !edge.includes('"Link"'),
-      "a link's hover text is the server's"
-    );
-    assert.ok(
-      nodes.includes("const draftLike = d.draft === true;") && !nodes.includes("function isDraftLikeEndpoint"),
-      "whether a connection is a draft is the server's"
-    );
-    // A node's hover card and a connection's role words are the server's too (the Rust test
-    // `every_node_carries_the_panels_hover_rows_and_role_words`).
-    for (const copy of ["function roleWord", "function connectorRows", '["health", d.health]', '["scope", "external system"]']) {
-      assert.ok(!nodes.includes(copy), `the nodes keep no copy of the server's words: found ${copy}`);
-    }
-    assert.ok(nodes.includes("{d.roleWord ?? \"\"}") && nodes.includes("rows={serverRows(d.hover)}"), "the bands and hover cards draw the server's words");
-    // A connection's tile is titled with the server's product name of its protocol (the Rust test
-    // `each_connection_is_titled_with_its_protocols_product_name`), not the canvas's own table.
-    assert.ok(
-      nodes.includes('{d.kind === "plant" ? d.name : d.protocolName}') && !nodes.includes("protocolName(d.protocol)"),
-      "a connection's tile draws the server's product name of its protocol"
-    );
-    assert.ok(!src.includes("function roleCap") && src.includes("str(d.roleCaption)"), "the inspector's kind takes the server's role caption");
-    assert.ok(
-      nodes.includes('label={d.stateWord ?? ""}') && !nodes.includes("healthStatusLabel(String(d.lifecycleState"),
-      "the runtime band shows the server's state word"
-    );
-    assert.ok(
-      nodes.includes('label={d.reachabilityWord ?? ""}') && !nodes.includes('? "Unreachable" : "Reachable"'),
-      "the computer band shows the server's reachability word"
-    );
-    for (const copy of [
-      "function stateSummary",
-      "function normalizedConfiguredDetail",
-      "function runtimeModeLabel",
-      'rows.push(["Run target"',
-      'rows.push(["Mode"',
-      "Simulation ${",
-      'rows.push(["Address"',
-      'rows.push(["Image"',
-      'rows.push(["Presents"',
-      "configured on our side",
-    ]) {
-      assert.ok(!src.includes(copy), `node inspector rows keep no copy of the server's wording: found ${copy}`);
-    }
-    const layout = readSrc("networkCanvas/webview/layout.ts");
-    for (const copy of ["function externalLabel", "function externalSub", "function counterpartRole", 'link.role === "server"']) {
-      assert.ok(!layout.includes(copy), `an external node's words are the server's: found ${copy}`);
-    }
-    // An endpoint's summary rows, product labels included, are the server's (specification 25
-    // §5.15): the Rust test `a_server_connection_carries_the_panels_settings_summary`.
-    for (const copy of ["function summaryLabelFor", 'return "Connection file"', 'return "Polling"']) {
-      assert.ok(
-        !src.includes(copy),
-        `endpoint summary rows keep no copy of the server's labels: found ${copy}`
-      );
-    }
-    assert.ok(
-      !src.includes("rows.push([field.label.toLowerCase(), v])"),
-      "endpoint summaries must not render raw lower-cased schema labels"
-    );
-  });
-
-  test("starting a new canvas drawer clears stale apply errors", () => {
-    const host = panel();
-    const app = readSrc("networkCanvas/webview/NetworkCanvasApp.tsx");
-    assert.ok(
-      host.includes('case "clearApplyResult"') &&
-        host.includes("lastApplyResult = undefined"),
-      "the canvas host must clear lastApplyResult on request so old faults disappear"
-    );
-    assert.ok(
-      app.includes("function Canvas()") &&
-        app.includes("const clearApplyResult = useCallback"),
-      "the webview must centralize clearing transient apply state"
-    );
-    assert.ok(
-      app.includes('post({ type: "clearApplyResult" })'),
-      "the webview must tell the host to clear stale apply state, not only local React state"
-    );
-    assert.ok(
-      /onPickSlot:[\s\S]*clearApplyResult\(\);[\s\S]*if \(slot\.add === "device"\)/.test(app),
-      "opening a new Add flow must clear stale validation/fault banners"
-    );
-    assert.ok(
-      /onChoose: \(protocol\) => \{[\s\S]*clearApplyResult\(\);[\s\S]*setDraft/.test(app),
-      "choosing a new protocol form must clear stale validation/fault banners"
-    );
-  });
-
-  test("EtherCAT channel browse saves through EtherCAT config, not ADS import", () => {
-    // The pane's message for each kind of browse is `browseAddMessage` (browseSessionModel.ts), whose
-    // messages the test `a pane opened from a connection names it in its channels and globals, and a
-    // found device's names none` (network-canvas-session-model.test.ts) proves.
-    const app = readSrcSet(
-      "networkCanvas/webview/NetworkCanvasApp.tsx",
-      "networkCanvas/webview/useBrowseSession.ts",
-      "networkCanvas/webview/browseSessionModel.ts"
-    );
-    const host = readSrcSet(
-      "networkCanvas/networkCanvasPanel.ts",
-      "networkCanvas/protocolActions.ts"
-    );
-    const schema = readSrc("networkCanvas/webview/browseActions.ts");
-
-    assert.ok(
-      schema.includes('case "ethercat"') &&
-        schema.includes('actionLabel: "Add channels"') &&
-        schema.includes('kind: "channels"'),
-      "EtherCAT browse must remain a channel picker, not a tag/import flow"
-    );
-    assert.ok(
-      app.includes('panel.protocol === "ethercat"') &&
-        app.includes('type: "addEthercatChannels"'),
-      "the webview must route selected EtherCAT channels to the dedicated save message"
-    );
-    // The server saves the channels on the bus whose pane chose them as its `selected_channels`
-    // (Rust test `channels_chosen_on_the_second_bus_are_written_on_the_second_bus`,
-    // crates/trust-devices `canvas::plans_tests`).
-    assert.ok(
-      host.includes("async addEthercatChannels") &&
-        host.includes('case "addEthercatChannels"') &&
-        host.includes('"ethercat_channels"'),
-      "the host must forward selected EtherCAT channels to the server's EtherCAT save"
-    );
-    const ethercatBranch =
-      /if \(panel\.protocol === "ethercat"\) \{([\s\S]*?)\n\s*\}/.exec(app)?.[1] ?? "";
-    assert.ok(
-      ethercatBranch.includes('type: "addEthercatChannels"') &&
-        !ethercatBranch.includes('"addTags"'),
-      "EtherCAT must not fall through to the ADS addTags handler"
-    );
+  test("Connect on a runtime's card forwards the selection effect returned by Rust", () => {
+    const effects = readSrc("devicesPanel/effects.ts");
+    const connect = effects.slice(effects.indexOf("private async connect("), effects.indexOf("private async control("));
+    assert.ok(connect.includes("runtimeLifecycleService.connectRemote("));
+    assert.ok(readSrc("runtimeLifecycle.ts").includes("setSelectedRuntimeId(accepted.selectEndpoint)"));
+    assert.ok(!connect.includes("setSelectedRuntimeId("), "the clicked address cannot override Rust's answer");
   });
 });
 
@@ -2926,14 +2367,8 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
       fs.existsSync(path.join(extensionRoot(), "src", "webview", "theme.css")),
       "shared CSS tokens must live in src/webview/theme.css"
     );
-    assert.ok(
-      !fs.existsSync(path.join(extensionRoot(), "src", "networkCanvas", "webview", "theme.css")),
-      "Devices & Connections must not keep a parallel CSS theme file"
-    );
-
     const expectedImport = 'import "../../webview/theme.css";';
     for (const file of [
-      "networkCanvas/webview/NetworkCanvasApp.tsx",
       "sfc/webview/main.tsx",
       "statechart/webview/main.tsx",
       "ladder/webview/main.tsx",
@@ -2950,11 +2385,6 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
       );
     }
 
-    assert.strictEqual(
-      readSrc("networkCanvas/webview/theme.ts").trim(),
-      'export { t, tint } from "../../webview/theme";',
-      "Devices & Connections must use the shared React style token module"
-    );
   });
 
   test("primary buttons use VS Code button tokens, not the focus/accent token as fill", () => {
@@ -3081,15 +2511,6 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
       "the canvas summary/count label must sit beside the React Flow controls, not cover zoom/fit buttons"
     );
 
-    const app = readSrcSet(
-      "networkCanvas/webview/NetworkCanvasApp.tsx",
-      "networkCanvas/webview/CanvasGraphShell.tsx"
-    );
-    assert.ok(
-      app.includes('className="trust-canvas-summary"'),
-      "Devices & Connections must use the shared canvas summary style instead of private inline positioning"
-    );
-
     const localControlCss = [
       "sfc/webview/sfcEditor.css",
       "statechart/webview/index.html",
@@ -3110,263 +2531,6 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
     }
   });
 
-  test("Devices & Connections protocol identity colors use shared theme roles", () => {
-    const nodes = readSrc("networkCanvas/webview/nodes.tsx");
-    const busNode = readSrc("networkCanvas/webview/BusNode.tsx");
-    const protocolMeta = readSrc("networkCanvas/webview/protocolMeta.ts");
-    const theme = readSrc("webview/theme.ts");
-    const css = readSrc("webview/theme.css");
-    assert.ok(
-      protocolMeta.includes("t.protocolBlue") &&
-        protocolMeta.includes("t.protocolOrange") &&
-        protocolMeta.includes("t.protocolCyan") &&
-        protocolMeta.includes("t.protocolPurple") &&
-        protocolMeta.includes("t.protocolMuted"),
-      "protocol colors must be consumed from shared theme roles"
-    );
-    assert.ok(
-      nodes.includes('from "./protocolMeta"'),
-      "network canvas nodes must consume protocol identity from the shared protocol metadata module"
-    );
-    assert.ok(
-      !/#[0-9a-fA-F]{3,8}\b/.test(nodes) &&
-        !/#[0-9a-fA-F]{3,8}\b/.test(protocolMeta),
-      "network canvas protocol identity must not define private hex colors"
-    );
-    for (const role of [
-      "protocolBlue",
-      "protocolOrange",
-      "protocolGreen",
-      "protocolCyan",
-      "protocolRed",
-      "protocolPurple",
-      "protocolMuted",
-      "roleHostBg",
-      "roleHostBorder",
-      "roleRuntimeBg",
-      "roleRuntimeBorder",
-      "roleEndpointBg",
-      "roleExternalBg",
-      "roleExternalBorder",
-    ]) {
-      assert.ok(theme.includes(role), `theme.ts must expose ${role}`);
-    }
-    for (const token of [
-      "--trust-protocol-blue",
-      "--trust-protocol-orange",
-      "--trust-protocol-green",
-      "--trust-protocol-cyan",
-      "--trust-protocol-red",
-      "--trust-protocol-purple",
-      "--trust-protocol-muted",
-      "--trust-role-host-bg",
-      "--trust-role-host-border",
-      "--trust-role-runtime-bg",
-      "--trust-role-runtime-border",
-      "--trust-role-endpoint-bg",
-      "--trust-role-external-bg",
-      "--trust-role-external-border",
-    ]) {
-      assert.ok(css.includes(token), `theme.css must define ${token}`);
-    }
-    assert.ok(
-      css.includes(".trust-button:disabled") &&
-        css.includes("button.trust-button:disabled") &&
-        css.includes(".trust-button--primary:disabled") &&
-        css.includes("button.trust-button.trust-button--primary:disabled") &&
-        /background:\s*var\(--trust-surface-raised\)\s*!important/.test(css) &&
-        /background-color:\s*var\(--trust-surface-raised\)\s*!important/.test(css) &&
-        /border:\s*1px solid var\(--trust-border\)\s*!important/.test(css) &&
-        /transition:\s*none\s*!important/.test(css),
-      "disabled actions must use shared neutral styling, not a live-looking accent button"
-    );
-    for (const role of ["t.roleHostBg", "t.roleRuntimeBg", "t.roleEndpointBg", "t.roleExternalBg"]) {
-      assert.ok(nodes.includes(role), `network canvas nodes must use shared role tint ${role}`);
-    }
-    assert.ok(
-      nodes.includes("const statusTone = draftLike ? t.protocolMuted : healthColor(d.health)") &&
-        nodes.includes("background: statusTone"),
-      "draft endpoints must use the shared muted draft role for every status indicator, not a separate health colour"
-    );
-    assert.ok(
-      busNode.includes("trust-edge-label-knockout") &&
-        busNode.includes("trust-bus-draft-chip") &&
-        busNode.includes("boxShadow: `0 0 0 4px ${t.canvas}`"),
-      "mesh bus labels must have an opaque knockout and a separate DRAFT chip so wires never run through label text"
-    );
-    assert.ok(
-      !busNode.includes(" · DRAFT"),
-      "draft state must render as a separate chip, not as suffix text inside the bus label"
-    );
-  });
-
-  test("Devices & Connections refits when endpoint children appear after managed Start", () => {
-    const src = readSrcSet(
-      "networkCanvas/webview/NetworkCanvasApp.tsx",
-      "networkCanvas/webview/useCanvasViewport.ts",
-      "networkCanvas/webview/CanvasToolbar.tsx",
-      "networkCanvas/webview/useDiscoverPane.ts"
-    );
-    assert.ok(
-      src.includes("Node identity") && src.includes("nodes.map((node) => node.id)"),
-      "canvas fit signature must include child endpoint node IDs, not only host IDs"
-    );
-    assert.ok(
-      !src.includes(".filter((n) => !n.parentId)\n      .map((n) => n.id)"),
-      "managed Start can add endpoints under an existing host; top-level-only fit signatures leave a blank-looking canvas"
-    );
-    assert.ok(
-      src.includes("setFocusTargetId(node.id)") && src.includes("selection and the add-flow share the right drawer"),
-      "opening an inspector from a node click must refit the selected node into the narrowed canvas instead of leaving a blank-looking graph"
-    );
-    assert.ok(
-      src.includes('post({ type: "focus", nodeId })') &&
-        src.includes("setFocusTargetId(nodeId)") &&
-        src.includes('selected?.type === "endpoint" ? selected.parentId ?? selected.id') &&
-        src.includes("fitView({ nodes: [{ id: focusId }], duration: 220, maxZoom: 1.2 })"),
-      "Focus must fit the selected node or its owning runtime inside the narrowed canvas"
-    );
-    assert.ok(
-      src.includes('window.addEventListener("resize", refit)') &&
-        src.includes('window.addEventListener("focus", refit)') &&
-        src.includes('document.addEventListener("visibilitychange", onVisibility)'),
-      "Devices & Connections must re-fit when VS Code splits/focuses editor groups so the visible canvas cannot go blank beside Live Values"
-    );
-    assert.ok(
-      src.includes('querySelectorAll<HTMLElement>(".react-flow__node")') &&
-        src.includes("nodesAreVisible") &&
-        src.includes("!nodesAreVisible()") &&
-        src.includes("window.setInterval"),
-      "Devices & Connections must recover if graph nodes exist in the DOM but none intersect the visible canvas"
-    );
-    assert.ok(
-      src.includes("const editSlotsVisible =") &&
-        src.includes("editMode && !draft && !plantDraft && !selectedId && !browseTags && !discoverOpen && !addSlot && !filterOpen") &&
-        src.includes("editSlotsVisible"),
-      "edit-mode add/setup/host slots must hide while a right drawer is open so background affordances cannot overlap the active workflow"
-    );
-    assert.ok(
-      src.includes("data-search-devices") && src.includes("Search for devices") &&
-        src.includes("search.start()") && src.includes('setAddSlot({ kind: "device", targetId: slot.targetId })') &&
-        !/toolbarAddTarget|openAddPicker|onSearchHosts|onToggleDiscover|onClick=\{onAdd\}/.test(src),
-      "one search in the toolbar and no implicit target for Add"
-    );
-    assert.ok(
-      !/\bMiniMap\b|<MiniMap\b/.test(src),
-      "Devices & Connections must use the shared low-prominence zoom/fit/count controls, not a separate minimap panel that clutters small graphs"
-    );
-    assert.ok(
-      /const adopt = useCallback[\s\S]*close\(\);[\s\S]*setEditMode\(false\)/.test(src) &&
-        /drawerRoutes\.addHost[\s\S]*onSaved: \(\) => setEditMode\(false\)/.test(src),
-      "successful Connect existing / Adopt runtime flows must return to a clean result graph instead of leaving edit-mode placeholders visible"
-    );
-    assert.ok(
-      !src.includes("Devices &amp; Connections"),
-      "the webview header must not repeat the VS Code tab title; the page name belongs in the panel/tab chrome"
-    );
-  });
-
-  test("endpoint removal is a deliberate two-step action", () => {
-    const inspector = readSrc("networkCanvas/webview/NodeInspector.tsx");
-    const actions = readSrc("networkCanvas/webview/RemoveBrickActions.tsx");
-    assert.ok(
-      inspector.includes("<RemoveBrickActions") &&
-        actions.includes("setConfirming(true)") &&
-        actions.includes("Confirm remove"),
-      "endpoint Remove must arm a confirmation state before writing config"
-    );
-    assert.ok(
-      inspector.includes("Remove this endpoint from the project?"),
-      "the confirmation state must explain what is about to happen"
-    );
-    assert.ok(
-      actions.includes("endpoint-remove-confirmation") && actions.includes("Cancel"),
-      "the remove confirmation warning must be visible in the action footer with a cancellation path"
-    );
-    assert.ok(
-      inspector.includes('onRemove={() => send("commRemove")}') &&
-        actions.includes("onClick={onRemove}") &&
-        actions.includes("if (confirming)"),
-      "commRemove must only be sent by the confirmed action"
-    );
-  });
-
-  test("empty runtime points to the visible device search", () => {
-    const nodes = readSrc("networkCanvas/webview/nodes.tsx");
-    assert.ok(nodes.includes("Search for devices") && !nodes.includes(">+ Add</span>"));
-  });
-
-  test("endpoint edit drafts are not reset by identical topology refreshes", () => {
-    const src = readSrc("networkCanvas/webview/NodeInspector.tsx");
-    assert.ok(
-      src.includes("const paramsKey = JSON.stringify(formParams ?? {})"),
-      "endpoint edit reset logic must compare params by content"
-    );
-    assert.ok(
-      src.includes("const schemaKey = `${protoSchema.id}:${protoSchema.fields.map((field) => field.id).join(\"|\")}`"),
-      "endpoint edit reset logic must compare schema by a stable signature"
-    );
-    assert.ok(
-      src.includes("}, [node.id, schemaKey, paramsKey]);"),
-      "endpoint edit drafts must not depend on changing schema or params object identities"
-    );
-    assert.ok(
-      !src.includes("}, [node.id, protoSchema, paramsKey, params]);"),
-      "topology polling must not reset in-progress endpoint edits with identical params"
-    );
-    assert.ok(
-      !src.includes("}, [node.id, protoSchema, paramsKey]);"),
-      "schema refreshes with equivalent content must not reset in-progress endpoint edits"
-    );
-  });
-
-  test("endpoint disable is available from the inspector and writes through offline comm apply", () => {
-    const inspector = readSrc("networkCanvas/webview/NodeInspector.tsx");
-    assert.ok(
-      inspector.includes('protoSchema.actions.includes("disable")'),
-      "endpoint Disable must be driven by the backend schema action"
-    );
-    assert.ok(
-      inspector.includes('send("commDisable"') && inspector.includes("Disable"),
-      "endpoint edit inspector must expose a Disable button"
-    );
-    assert.ok(
-      inspector.includes("This endpoint is disabled.") && inspector.includes("Use Enable to turn it back on"),
-      "disabled endpoints must explain the visible Enable action"
-    );
-    assert.ok(
-      inspector.includes('{isDisabled ? "Enable" : "Save"}'),
-      "disabled endpoints must expose an explicit Enable primary action instead of making users infer it from Save"
-    );
-    const nodes = readSrc("networkCanvas/webview/nodes.tsx");
-    assert.ok(
-      nodes.includes('"unknown", "disabled"') &&
-        nodes.includes('(d.health === "disabled" || draftLike)') &&
-        nodes.includes("<StatusPill health={d.health}") &&
-        nodes.includes('label={d.stateWord ?? ""}'),
-      "disabled endpoints must render a visible Disabled state in the graph, not only a color dot"
-    );
-    // The word `Disabled` is the server's: the Rust test
-    // `an_endpoint_and_a_link_carry_the_panels_words` (crates/trust-devices/src/canvas/node_rows_tests.rs).
-
-    const panel = readSrc("networkCanvas/networkCanvasPanel.ts");
-    assert.ok(
-      panel.includes('case "commSave":') &&
-        panel.includes("await configurationActions.save(message);") &&
-        panel.includes('case "commRemove":') &&
-        panel.includes('await configurationActions.save(message, "remove");') &&
-        panel.includes('case "commDisable":') &&
-        panel.includes('await configurationActions.save(message, "disable");'),
-      "Save, Remove and Disable must route through the same offline comm save path"
-    );
-    const actions = readSrc("networkCanvas/configurationActions.ts");
-    assert.ok(
-      actions.includes('action?: "remove" | "disable"') &&
-        actions.includes("const { form, project } = this.request(message);") &&
-        actions.includes('return requestCanvasAct("comm_save", action ? { ...form, action } : form, { project });'),
-      "Disable and Remove must add their action to the form and pass the owner project through comm_save"
-    );
-  });
 
   test("visual editor right panes use the shared product chrome, not private sidebars", () => {
     const themeCss = readSrc("webview/theme.css");
@@ -3539,7 +2703,7 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
     );
   });
 
-  test("visual editors reserve dashed strokes for product draft semantics", () => {
+  test("visual editors draw no dashed strokes", () => {
     const editorFiles = [
       "statechart/webview/StateNode.tsx",
       "ladder/webview/LadderEditor.tsx",
@@ -3557,12 +2721,13 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
       "Statechart transitions must not use React Flow animated edges because that renders dashed motion"
     );
 
-    const dcNodes = readSrc("networkCanvas/webview/nodes.tsx");
-    const dcEdges = readSrc("networkCanvas/webview/CasedEdge.tsx");
-    assert.ok(
-      dcNodes.includes('"dashed"') && dcEdges.includes("strokeDasharray"),
-      "Devices & Connections must keep dashed treatment for draft/unproven topology"
-    );
+    // Specification 25 §5.7: every line of Devices & Connections looks the same, and a dashed edge
+    // marks one thing alone, the place in a computer where no runtime is yet.
+    const canvas = readSrc("devicesPanel/webview/canvas/canvas.css").replace(/\/\*[^]*?\*\//g, "");
+    const dashed = [...canvas.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter(([, , rules]) => /dash|dotted/.test(rules))
+      .map(([, selector]) => selector.trim());
+    assert.deepStrictEqual(dashed, [".vacant"]);
   });
 
   test("visual editor right panes share Tools Edit View IA and one zoom placement", () => {
@@ -3696,557 +2861,6 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
       !src.includes("workspace?.blocks?.blocks?.length"),
       "Blockly status must not count only serialized top-level stacks"
     );
-  });
-
-  test("Devices & Connections add pane uses the shared product chrome baseline", () => {
-    const src = readSrc("networkCanvas/webview/AddPane.tsx");
-    for (const required of [
-      'className="trust-inspector"',
-      'className="trust-inspector__header"',
-      'className="trust-inspector__title"',
-      'className="trust-section"',
-      'className="trust-button"',
-      'data-target-runtime-id={target.id}',
-    ]) {
-      assert.ok(
-        src.includes(required),
-        `AddPane must use shared product chrome: missing ${required}`
-      );
-    }
-
-    for (const forbidden of [
-      "--vscode-foreground",
-      "--vscode-descriptionForeground",
-      "--vscode-editorWidget-border",
-      "--vscode-editorHoverWidget-background",
-      "--vscode-input-background",
-      "--vscode-input-border",
-    ]) {
-      assert.ok(
-        !src.includes(forbidden),
-        `AddPane product chrome must use shared --trust-* tokens/classes, not ${forbidden}`
-      );
-    }
-  });
-
-  test("Devices & Connections add pane follows the accepted S-09 picker taxonomy", () => {
-    const paneSrc = readSrc("networkCanvas/webview/AddPane.tsx");
-    const groupingSrc = readSrc("networkCanvas/webview/grouping.ts");
-
-    for (const required of [
-      "Add connection", "target.name", "trust-section__title",
-    ]) {
-      assert.ok(paneSrc.includes(required), `Missing picker destination or label: ${required}`);
-    }
-    const host = readSrc("networkCanvas/networkCanvasPanel.ts");
-    const app = readSrc("networkCanvas/webview/NetworkCanvasApp.tsx");
-    assert.ok(
-      host.includes("graph.addOptions") && host.includes("answer.add_options") &&
-        app.includes("graph.addOptions?.[addSlot.targetId]") && app.includes("groups: options.groups"),
-      "the protocol menu must belong to this particular runtime"
-    );
-    assert.ok(!paneSrc.includes("onDiscover") && !paneSrc.includes("advancedOpen"));
-
-    // The catalog's groups and each entry's words come from the server (specification 25 §5.9);
-    // plant-picker.test.ts draws them, and crates/trust-devices/src/canvas/add_tests.rs proves them.
-    for (const forbidden of [
-      "Search protocols",
-      "Field devices",
-      "Supervisory services",
-      "Peer links",
-      "groupByCategory",
-      "Devices and I/O",
-      "Read tags from another PLC or server",
-      "Share truST values",
-      "Send and receive messages",
-      "Advanced integrations",
-      "Other choices",
-      "UA OUT",
-      "ADS IN",
-      "Mesh / Zenoh",
-      '"discovery"',
-    ]) {
-      assert.ok(
-        !`${paneSrc}\n${groupingSrc}`.includes(forbidden),
-        `Add picker keeps no rejected wording or search and no copy of the catalog's words: ${forbidden}`
-      );
-    }
-  });
-
-  test("schema json_array fields render as list editors, not raw one-line JSON", () => {
-    const fieldSrc = readSrc("networkCanvas/webview/SchemaFields.tsx");
-    const addSrc = readSrc("networkCanvas/webview/AddDevicePanel.tsx");
-    const themeSrc = readSrc("webview/theme.css");
-    const runtimeFieldsSrc = fs.readFileSync(
-      path.join(
-        workspaceRoot(),
-        "crates",
-        "trust-runtime",
-        "src",
-        "control",
-        "comm_handlers",
-        "schema",
-        "fields.rs"
-      ),
-      "utf8"
-    );
-
-    assert.ok(
-      fieldSrc.includes('field.type === "json_array"') &&
-        fieldSrc.includes("<JsonArrayField"),
-      "json_array fields must use the shared list editor"
-    );
-    assert.ok(
-      fieldSrc.includes('data-field-type="json_array"') &&
-        fieldSrc.includes("trust-array__item") &&
-        fieldSrc.includes("trust-array__empty"),
-      "json_array list editor must render visible rows/empty states"
-    );
-    // The list editor's words and seed and the options' labels come from the Rust catalog
-    // (specification 25 §5.9); network-canvas-schema-fields.test.ts renders them.
-    for (const copy of [
-      "No globals selected yet",
-      "No connections yet",
-      "Add an item below",
-      'return "global"',
-      '"Stop with fault"',
-      '"Round robin"',
-      "No expose globals yet",
-      "Add expose global",
-    ]) {
-      assert.ok(
-        !fieldSrc.includes(copy),
-        `SchemaFields keeps no copy of the catalog's list texts or option labels: found ${copy}`
-      );
-    }
-    assert.ok(
-      fieldSrc.includes('const parsed = JSON.parse(raw || "[]")') ||
-        fieldSrc.includes('JSON.parse(raw || "[]")'),
-      "the list editor reads the typed array to draw its rows; the server converts it for comm apply"
-    );
-    assert.ok(
-      fieldSrc.includes("function BooleanControl") &&
-        fieldSrc.includes('type="checkbox"') &&
-        fieldSrc.indexOf('const isBooleanField = field.type === "bool" || field.type === "boolean"') <
-          fieldSrc.indexOf("field.options && field.options.length > 0") &&
-        fieldSrc.includes('checked={value === "true"}') &&
-        fieldSrc.includes('onChange={(checked) => onChange(String(checked))}') &&
-        !fieldSrc.includes('<option value="false">false</option>') &&
-        !fieldSrc.includes('<option value="true">true</option>'),
-      "boolean protocol fields must render native checkboxes with On/Off labels, not dropdowns or raw true/false"
-    );
-    assert.ok(
-      runtimeFieldsSrc.includes("Existing saved passwords are not shown here.") &&
-        !runtimeFieldsSrc.includes("It is never returned by schema defaults."),
-      "secret-field help must use product copy instead of schema-defaults wording"
-    );
-    assert.ok(
-      addSrc.includes('import { Field } from "./SchemaFields"') && !addSrc.includes("coerce("),
-      "AddDevicePanel must share the same schema field renderer as the edit inspector and leave converting values to the server"
-    );
-    assert.ok(
-      themeSrc.includes(".trust-array") &&
-        themeSrc.includes(".trust-checkbox") &&
-        themeSrc.includes("var(--trust-surface)") &&
-        themeSrc.includes("var(--trust-border)"),
-      "array editor chrome must live in the shared --trust-* theme layer"
-    );
-  });
-
-  test("browse tree shows plain access labels, not protocol shorthand", () => {
-    const browse = readSrc("networkCanvas/webview/BrowseTagsPanel.tsx");
-    assert.ok(
-      browse.includes('"read/write"') && browse.includes('"read-only"'),
-      "browse tree must spell out writable/read-only state"
-    );
-    assert.ok(
-      !browse.includes(">rd<") && !browse.includes('"rd"'),
-      "browse tree must not use the cryptic rd access abbreviation"
-    );
-  });
-
-  test("browse add action disables honestly when there is nothing valid to add", () => {
-    const browse = readSrc("networkCanvas/webview/BrowseTagsPanel.tsx");
-    assert.ok(
-      browse.includes("collectLeafKeys") &&
-        browse.includes("selectableKeys") &&
-        browse.includes("selectedAddKeys") &&
-        browse.includes("setSelected((prev)") &&
-        browse.includes("filter((key) => selectableKeys.has(key))"),
-      "browse selections must be pruned when the tree empties, errors, or changes"
-    );
-    assert.ok(
-      browse.includes('className={addDisabledReason ? "trust-button" : "trust-button trust-button--primary"}') &&
-        browse.includes("disabled={Boolean(addDisabledReason)}") &&
-        browse.includes("No symbols are available to add.") &&
-        browse.includes("Select at least one symbol to add.") &&
-        browse.includes("Resolve the browse error before adding tags."),
-      "browse Add tags/Add nodes must stay visible but neutral-disabled with a reason when no valid selection exists"
-    );
-    assert.ok(
-      browse.includes("writeToggleDisabled") &&
-        browse.includes("disabled={writeToggleDisabled}") &&
-        browse.includes('cursor: writeToggleDisabled ? "not-allowed" : "pointer"'),
-      "browse write-mode toggle must not remain interactive when browse results cannot be added"
-    );
-    assert.ok(
-      !browse.includes("const PRIMARY") &&
-        !browse.includes("var(--vscode-focusBorder, #2f81f7)") &&
-        !browse.includes("opacity: selected.size"),
-      "browse footer must use the shared trust-button contract instead of a private blue opacity button"
-    );
-  });
-
-  test("ADS route recovery stays in the Browse pane and exposes Create route", () => {
-    const browse = readSrc("networkCanvas/webview/BrowseTagsPanel.tsx");
-    const panel = readSrc("networkCanvas/networkCanvasPanel.ts");
-    assert.ok(
-      browse.includes("routeCreateAttempted") &&
-        />\s*Create route\s*<\/button>/.test(browse) &&
-        !browse.includes("artifacts.length === 0 && <button onClick={onCreateRoute}"),
-      "ADS missing-route recovery must always expose a visible Create route action, even when generated route artifacts exist"
-    );
-    assert.ok(
-      browse.includes("const routeWarningText = routeCreateAttempted") &&
-        browse.includes("Route needs TwinCAT administrator access. Run the generated route script on the TwinCAT computer, then reopen Browse.") &&
-        browse.includes("Automatic route creation is not available from this canvas in this build.") &&
-        /Run the\s+generated PowerShell as Administrator on the TwinCAT computer/.test(browse) &&
-        browse.includes("TwinCAT needs a route back to truST."),
-      "Create route must explain the admin/manual TwinCAT route requirement in the fixed warning strip and Browse pane"
-    );
-    assert.ok(
-      !panel.includes("ADS panel's route doctor") &&
-        panel.includes("Run the generated ADS route PowerShell as Administrator on the TwinCAT computer"),
-      "the Create route handler must not send users to a retired ADS panel"
-    );
-  });
-
-  test("OPC UA browse auth warnings have an inline credential recovery action", () => {
-    const browse = readSrc("networkCanvas/webview/BrowseTagsPanel.tsx");
-    const app = readSrc("networkCanvas/webview/NetworkCanvasApp.tsx");
-    // The credential recovery of an OPC UA auth failure is the server's (`browse_error`; the Rust test
-    // `a_failed_browse_names_its_one_recovery`); the host asks for it and the pane shows it.
-    const host = readSrc("networkCanvas/protocolActions.ts");
-    const session = readSrc("networkCanvas/webview/useBrowseSession.ts");
-    assert.ok(
-      host.includes('"browse_error"') && session.includes("message.errorView"),
-      "OPC UA auth browse failures must classify to a credential recovery action"
-    );
-    assert.ok(
-      browse.includes("onEditCredentials?: () => void") &&
-        browse.includes('error.action === "credentials"') &&
-        browse.includes("Edit credentials"),
-      "the browse warning must show an inline Edit credentials action, not only passive text"
-    );
-    assert.ok(
-      app.includes("const onEditBrowseCredentials = useCallback") &&
-        app.includes("closeBrowse()") &&
-        app.includes("protocol: browseTags.protocol") &&
-        app.includes("prefillParams: browseTags.target") &&
-        app.includes("onEditCredentials: onEditBrowseCredentials"),
-      "Edit credentials must reopen the protocol form prefilled with the failed OPC UA target"
-    );
-  });
-
-  test("remote browse uses one configured client connection for ADS and OPC UA", () => {
-    // Which connection a browse opens with is the language server's `browse_target`
-    // (`an_ads_client_browses_its_first_connection_with_the_devices_ports_and_tags` and
-    // `a_client_connection_browses_its_first_connection_and_others_their_parameters`); the canvas
-    // carries it to the endpoint's node and opens the browse with it.
-    const graph = readSrc("networkCanvas/graphData.ts");
-    const layout = readSrc("networkCanvas/webview/layout.ts");
-    const session = readSrc("networkCanvas/webview/useBrowseSession.ts");
-    assert.ok(
-      graph.includes("browseTarget: ep.browseTarget") &&
-        layout.includes("browseTarget: ep.browseTarget") &&
-        session.includes("node.data.browseTarget as Record<string, unknown> | undefined"),
-      "ADS and OPC UA client browse must pass one connection target, not the whole endpoint section"
-    );
-  });
-
-  test("ADS Add tags can import into a stopped project", () => {
-    // The import itself (at the runtime that answers, else into the project's files, which enables
-    // `[runtime.ads]`) is the language server's `ads_tags_import`
-    // (`an_offline_import_names_the_device_port_and_symbols`,
-    // `an_offline_import_of_writable_tags_offers_to_start_the_runtime`).
-    const actions = readSrc("networkCanvas/protocolActions.ts");
-    const commands = readSrc("networkCanvas/canvasCommands.ts");
-    assert.ok(
-      actions.includes('"ads_tags_import"') &&
-        actions.includes('live && runtime?.status === "online_reachable" && runtime.endpoint') &&
-        actions.includes("project: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath") &&
-        actions.includes("this.dependencies.refresh()"),
-      "ADS Add tags must hand the server the open project and, only while it answers, the runtime"
-    );
-    assert.ok(
-      commands.includes("for (const file of reply.open_documents ?? [])") &&
-        commands.includes("vscode.workspace.openTextDocument(vscode.Uri.file(file))"),
-      "ADS Add tags must open the generated ST artifact so editor diagnostics can refresh against imported symbols"
-    );
-  });
-
-  test("server endpoint summaries hide advanced transport limits by default", () => {
-    const inspector = readSrc("networkCanvas/webview/NodeInspector.tsx");
-    // The servers' summary allowlists are the server's (ADS_SERVER_SUMMARY and OPCUA_SERVER_SUMMARY
-    // of crates/trust-devices/src/view/connections/fields.rs; the Rust test
-    // `server_summaries_say_where_and_what` checks that no transport limit shows).
-    assert.ok(
-      !inspector.includes("SUMMARY_FIELD_IDS") && !inspector.includes("includeSummaryField"),
-      "endpoint summaries keep no copy of the server's allowlists"
-    );
-    for (const advanced of [
-      '"max_frame_bytes"',
-      '"max_sumup_items"',
-      '"max_write_bytes"',
-      '"max_subscriptions_per_client"',
-      '"max_total_subscriptions"',
-    ]) {
-      assert.ok(
-        !inspector.includes(advanced),
-        `${advanced} must stay out of the default ADS server summary allowlist`
-      );
-    }
-  });
-
-  test("ADS server allowed clients render through the humanized summary, not raw JSON pins", () => {
-    const inspector = readSrc("networkCanvas/webview/NodeInspector.tsx");
-    // The allowed clients are worded by the server (servers::ads_server_clients in
-    // crates/trust-devices/src/view/connections/servers.rs), which reads the runtime's
-    // clients_summary first.
-    assert.ok(
-      !inspector.includes("formatAdsServerAllowedClients") && !inspector.includes("clients_summary"),
-      "the inspector keeps no copy of the server's wording of the allowed clients"
-    );
-    assert.ok(
-      !inspector.includes('rows.push(["Allowed clients", JSON.stringify'),
-      "the inspector must not render raw ADS client objects by stringifying the row"
-    );
-  });
-
-  test("network-canvas notifications do not expose backend protocol ids or awkward plurals", () => {
-    const actions = readSrc("networkCanvas/protocolActions.ts");
-    const panel = readSrc("networkCanvas/networkCanvasPanel.ts");
-    // The notices' texts (product protocol names, real pluralization) are the language server's:
-    // `exposed`, `ethercat_selected` and the ADS tag texts in crates/trust-devices, proven by the
-    // Rust tests `expose_merges_into_the_owning_server_and_keeps_clients` and
-    // `an_ads_tag_batch_summary_names_its_count_and_the_ports_that_applied`. The canvas shows them;
-    // the panel's own few messages are fixed sentences, never built from values.
-    assert.ok(
-      actions.includes("presentCanvasReply(reply)") &&
-        !actions.includes("showInformationMessage(") &&
-        !actions.includes("showWarningMessage("),
-      "network-canvas notices must be the server's, not texts the extension builds"
-    );
-    assert.ok(
-      !/show(Information|Warning)Message\(\s*`/.test(panel) && !panel.includes("countLabel("),
-      "the panel builds no notice text from values"
-    );
-    assert.ok(!panel.includes("global(s)") && !panel.includes("tag(s)"));
-  });
-
-  test("add-device form does not reset user edits on schema refresh", () => {
-    const addSrc = readSrc("networkCanvas/webview/AddDevicePanel.tsx");
-
-    assert.ok(
-      addSrc.includes("lastInitializedKey"),
-      "AddDevicePanel must remember which protocol/prefill initialized the form"
-    );
-    assert.ok(
-      addSrc.includes("preselectParamsKey"),
-      "AddDevicePanel must compare prefill content, not object identity from refreshed props"
-    );
-    assert.ok(
-      addSrc.includes("schema/meta stream can") &&
-        addSrc.includes("must not wipe fields the user is actively editing"),
-      "AddDevicePanel must document why schema refreshes cannot reset active user edits"
-    );
-    assert.ok(
-      addSrc.includes("lastInitializedKey.current !== initKey") &&
-        addSrc.includes("setValues(valuesWithPrefill(protocol, preselectParams))"),
-      "AddDevicePanel must reset defaults only when the selected protocol/prefill actually changes"
-    );
-  });
-
-  test("add-device Test success does not render raw lifecycle tokens", () => {
-    const addSrc = readSrc("networkCanvas/webview/AddDevicePanel.tsx");
-
-    assert.ok(
-      addSrc.includes('lifecycle_effect === "test_ok"'),
-      "AddDevicePanel must still treat comm.test success as a positive result"
-    );
-    assert.ok(
-      /!\["blocked", "test_ok"\]\.includes\(\w+ApplyResult\.lifecycle_effect\)/.test(addSrc),
-      "AddDevicePanel must not render raw lifecycle tokens such as test_ok as user-facing detail"
-    );
-    assert.ok(
-      addSrc.includes("{lifecycleDetail &&") &&
-        addSrc.includes('{lifecycleDetail}</div>'),
-      "AddDevicePanel must render only filtered lifecycle detail text"
-    );
-  });
-
-  test("successful add-device Save lands on the saved node without clearing the result", () => {
-    const addSrc = readSrc("networkCanvas/webview/AddDevicePanel.tsx");
-    const appSrc = readSrc("networkCanvas/webview/NetworkCanvasApp.tsx");
-    const panelSrc = readSrcSet(
-      "networkCanvas/networkCanvasPanel.ts",
-      "networkCanvas/configurationActions.ts"
-    );
-
-    // The node that draws the saved connection is the server's answer (`node_id`; the Rust test
-    // `a_saved_connection_is_selected_on_the_node_the_canvas_draws`).
-    assert.ok(
-      addSrc.includes("onSaved?: (nodeId?: string) => void") &&
-        addSrc.includes("onSaved(applyResult.node_id)"),
-      "AddDevicePanel must report the saved node after a successful Save"
-    );
-    assert.ok(
-      appSrc.includes("onSaved: (nodeId)") &&
-        appSrc.includes("setSelectedId(nodeId)") &&
-        appSrc.includes("setFocusTargetId(nodeId)") &&
-        appSrc.includes('post({ type: "selectNode", nodeId })'),
-      "NetworkCanvasApp must select/focus the saved node after add-save"
-    );
-    assert.ok(
-      /drawerRoutes\.addDevice[\s\S]*onSaved: \(nodeId\) => \{[\s\S]*setDraft\(undefined\);[\s\S]*setSelectedId\(nodeId\)[\s\S]*onClose: \(\) => \{\s*clearApplyResult\(\);[\s\S]*setDraft\(undefined\);/.test(appSrc),
-      "manual close clears the result, but add-save landing must preserve it for the selected-node message"
-    );
-    // When comm.apply omits the saved connection's ID, the language server names it from the
-    // project's topology only when that is unambiguous (`comm_save`; the Rust test
-    // `a_saved_connection_is_named_only_when_that_is_unambiguous`); the host commits its result.
-    assert.ok(
-      panelSrc.includes('requestCanvasAct("comm_save"') &&
-        panelSrc.includes("this.dependencies.commit(result.protocol, result)"),
-      "the host must show the saved connection the server resolved when comm.apply omits instance_id"
-    );
-  });
-
-  test("Devices & Connections header reports active form field errors", () => {
-    const appSrc = readSrcSet(
-      "networkCanvas/webview/NetworkCanvasApp.tsx",
-      "networkCanvas/webview/CanvasToolbar.tsx"
-    );
-
-    assert.ok(
-      appSrc.includes("fieldIssueCount") &&
-        appSrc.includes("applyResult?.field_errors?.length"),
-      "header issue pill must count active apply field errors, not only graph faults"
-    );
-    assert.ok(
-      appSrc.includes("field issue") &&
-        appSrc.includes("fix highlighted fields"),
-      "header issue pill must use concise, non-truncating form-validation wording"
-    );
-    assert.ok(
-      appSrc.includes("fieldIssueTitle") &&
-        appSrc.includes("Fix the highlighted fields and try again."),
-      "header issue pill must keep the full form-validation message as title/help text"
-    );
-    assert.ok(
-      appSrc.includes("fieldIssueLabel ?") &&
-        appSrc.includes(": fault ?"),
-      "field-validation issues must take precedence over graph-fault fallback while a form is active"
-    );
-  });
-
-  test("Devices & Connections filter panel uses plain status wording", () => {
-    const src = readSrc("networkCanvas/webview/FilterPanel.tsx");
-    assert.ok(
-      src.includes("Filter status"),
-      "filter panel must use a neutral status heading that also works when all protocols are visible"
-    );
-    assert.ok(
-      src.includes("1 hidden item needs attention.") &&
-        src.includes("hidden items need attention."),
-      "filter panel must use grammatically correct hidden-warning copy"
-    );
-    assert.ok(
-      !src.includes("still need attention"),
-      "filter panel must not regress to the awkward 'still need attention' wording"
-    );
-  });
-
-  test("Devices & Connections node summaries use the shared product chrome baseline", () => {
-    const src = readSrc("networkCanvas/webview/NodeInspector.tsx");
-    for (const required of [
-      'className="trust-inspector"',
-      'className="trust-inspector__header"',
-      'className="trust-inspector__title"',
-      'className="trust-inspector__eyebrow"',
-      'className="trust-section trust-section--grow"',
-      'className="trust-button"',
-    ]) {
-      assert.ok(
-        src.includes(required),
-        `Node summary must use shared product chrome: missing ${required}`
-      );
-    }
-
-    for (const forbidden of ["primaryBtn", "secondaryBtn", "dangerBtn"]) {
-      assert.ok(
-        !src.includes(forbidden),
-        `Node summary must not keep a parallel inline button style via ${forbidden}`
-      );
-    }
-  });
-
-  test("protocol add/edit forms use the shared product chrome baseline", () => {
-    const addPanel = readSrc("networkCanvas/webview/AddDevicePanel.tsx");
-    const schemaFields = readSrc("networkCanvas/webview/SchemaFields.tsx");
-
-    for (const required of [
-      'className="trust-inspector"',
-      'className="trust-inspector__header"',
-      'className="trust-inspector__title"',
-      'className="trust-section trust-section--grow"',
-      'className="trust-field"',
-      'className="trust-input"',
-      'className="trust-button trust-button--primary"',
-      "trust-message",
-    ]) {
-      assert.ok(
-        addPanel.includes(required),
-        `AddDevicePanel must use shared product chrome: missing ${required}`
-      );
-    }
-
-    for (const required of [
-      'className="trust-field"',
-      "trust-input",
-      "trust-input--error",
-      "trust-field__message",
-      "trust-field__message--error",
-    ]) {
-      assert.ok(
-        schemaFields.includes(required),
-        `SchemaFields must use shared product form chrome: missing ${required}`
-      );
-    }
-
-    const files = new Map([
-      ["AddDevicePanel", addPanel],
-      ["SchemaFields", schemaFields],
-    ]);
-    for (const [name, src] of files) {
-      for (const forbidden of [
-        "--vscode-foreground",
-        "--vscode-descriptionForeground",
-        "--vscode-editorWidget-border",
-        "--vscode-editorHoverWidget-background",
-        "--vscode-input-background",
-        "--vscode-input-border",
-        "--vscode-errorForeground",
-        "labelStyle",
-        "inputStyle",
-        "primaryBtn",
-        "secondaryBtn",
-      ]) {
-        assert.ok(
-          !src.includes(forbidden),
-          `${name} must not keep a parallel protocol-form chrome via ${forbidden}; use shared trust-* classes`
-        );
-      }
-    }
   });
 
   test("SFC toolbar add actions reframe the canvas so the result is visible", () => {
@@ -4431,7 +3045,6 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
 
   test("canvas grid backgrounds use the shared truST product grid role", () => {
     const files = [
-      "networkCanvas/webview/CanvasGraphShell.tsx",
       "sfc/webview/SfcEditor.tsx",
       "statechart/webview/StateChartEditor.tsx",
     ];

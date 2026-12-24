@@ -64,7 +64,7 @@ mod hmi_own_equipment;
 mod hmi_page_proposal;
 #[path = "commands/hmi_placed.rs"]
 mod hmi_placed;
-mod hmi_plant_project;
+pub(super) mod hmi_plant_project;
 mod hmi_program_edits;
 mod hmi_quality;
 #[path = "commands/hmi_rename.rs"]

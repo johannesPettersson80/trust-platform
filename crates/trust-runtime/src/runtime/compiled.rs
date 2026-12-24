@@ -19,6 +19,7 @@ mod observer;
 mod operations;
 mod placeholder;
 mod process_io;
+mod project_clients;
 mod replay;
 mod services;
 mod state;

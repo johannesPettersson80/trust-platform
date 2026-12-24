@@ -883,6 +883,14 @@
       "rationale": "tests take each test's own temporary path from the shared test support (specification 22, Native test and docs-capture lifecycle portability)"
     },
     {
+      "from": "trust-chips",
+      "to": "trust-test-support",
+      "kind": "dev",
+      "status": "allowed",
+      "owner": "verification",
+      "rationale": "tests take each test's own temporary path from the shared test support (specification 22, Native test and docs-capture lifecycle portability)"
+    },
+    {
       "from": "trust-devices",
       "to": "trust-test-support",
       "kind": "dev",
@@ -2629,12 +2637,12 @@
       },
       {
         "crate_name": "trust-devices",
-        "module_name": "canvas",
-        "path": "crates/trust-devices/src/canvas",
-        "owner": "devices/canvas",
-        "rationale": "the Network Canvas's rules moved from TypeScript into Rust (inventory rows D1-D12, 26 October 2026): fleet view, local items, ADS, OPC UA, plans and their tests; each file stays below 1000 lines",
-        "review_date": "2026-10-26",
-        "split_plan": "split canvas into canvas::fleet (view, controls) and canvas::comm (forms, ADS, OPC UA, plans) when either half grows"
+        "module_name": "topology",
+        "path": "crates/trust-devices/src/topology",
+        "owner": "VS Code Devices & Connections",
+        "rationale": "the one picture of a plant that Devices & Connections shows (specification 25 §5.6): who is whom across the project, the runtimes' reports and the finds, in focused child modules (wire, clients, computers, announced, identity, merge, synthetic), half of it their tests; each file stays below 1000 lines",
+        "review_date": "2026-12-23",
+        "split_plan": "move the decoding of what runtimes answer (wire, clients) to a module of its own when it grows"
       },
       {
         "crate_name": "trust-runtime-services",
@@ -2662,6 +2670,15 @@
         "rationale": "the configuration documents and their hover (specification 14 \u00a76.6.12, specification 25 \u00a712.2): the documents, the key at a position, the hover's layout, the settings of drivers and the settings file's schema, in focused child modules each below 1000 lines; most of its lines are the hover tests, one file per configuration file",
         "review_date": "2026-12-11",
         "split_plan": "move the hover tests of each configuration file into a config_documents::tests child module when a production file approaches 1000 lines"
+      },
+      {
+        "crate_name": "trust-devices",
+        "module_name": "texts",
+        "path": "crates/trust-devices/src/texts",
+        "owner": "trust-devices/texts",
+        "rationale": "Every word that Devices & Connections shows stands in this module (specification 25 section 5.5), so that one thing has one name on every screen. It holds constants and short sentence builders and no rules; the aggregate is the sum of the screens' words, not one implementation.",
+        "review_date": "2026-12-23",
+        "split_plan": "Keep one file for each part of the page: cards, chips, computers, connections, devices, forms, browsing, searching, settings, states, problems and the controller bar. Split a file that approaches 1000 lines by the screen that shows its words; a rule that decides which words are shown stays in the module that owns the decision."
       }
     ],
     "function_size_allowlist": [
@@ -2794,14 +2811,6 @@
         "split_plan": "Split per endpoint family while preserving the single fleet response contract."
       },
       {
-        "path": "crates/trust-runtime/src/control/comm_handlers/schema.rs",
-        "name": "schema_v4_exposes_categories_config_homes_and_ads_protocols_without_profiles",
-        "owner": "runtime/communication tests",
-        "rationale": "Schema v4 coverage locks protocol categories, config homes, and ADS exposure in one compatibility assertion",
-        "review_date": "2026-07-08",
-        "split_plan": "Split schema tests by category once protocol schema churn settles."
-      },
-      {
         "path": "crates/trust-runtime/src/host/ads/onboarding/doctor.rs",
         "name": "run_step",
         "owner": "runtime/ADS onboarding",
@@ -2840,14 +2849,6 @@
         "rationale": "OPC UA client apply currently owns validation, runtime.toml mutation, and point projection in one writeback path",
         "review_date": "2026-07-08",
         "split_plan": "Extract validation and TOML serialization helpers after protocol journey acceptance."
-      },
-      {
-        "path": "crates/trust-runtime/src/control/comm_handlers/apply/runtime_file.rs",
-        "name": "apply_ads_protocol",
-        "owner": "runtime/communication",
-        "rationale": "ADS apply currently owns route, point mapping, and runtime.toml writeback in one protocol-specific path",
-        "review_date": "2026-07-08",
-        "split_plan": "Extract ADS validation and writeback helpers after TwinCAT browse/use acceptance."
       },
       {
         "path": "crates/trust-runtime/src/web/aux_routes.rs",
@@ -3652,7 +3653,7 @@
       },
       {
         "path": "crates/trust-runtime/src/bin/trust-runtime/lifecycle.rs",
-        "line": 194,
+        "line": 269,
         "owner": "trust-runtime fleet lifecycle, Windows (a started runtime holds no handle of its caller)",
         "invariant": "On Windows only, before a managed runtime is started, the process clears the inherit flag of its own standard handles with windows-sys SetHandleInformation; the handles stay open and usable, the call changes no data, and a null or closed handle is refused without effect.",
         "test_evidence": "cargo test -p trust-runtime --test devices_engine (view_shows_a_started_project_runtime_with_its_connections reads the fleet start answer to its end on Windows); RUSTFLAGS=-Dwarnings cargo check -p trust-runtime --all-targets --target x86_64-pc-windows-gnu.",
@@ -3916,7 +3917,7 @@
       },
       {
         "path": "crates/trust-platform-esp32/src/hardware/process_io.rs",
-        "line": 356,
+        "line": 357,
         "owner": "runtime portability S4-6b (program loading in place)",
         "invariant": "clone_unchecked copies a pin of the bank only after PinClaims::claim refused every line that holds it. A line keeps its PinClaim next to the driver built from the copy (ClaimedInput and ClaimedOutput own both and drop them together), so a pin is claimed again only after the driver that held it is gone, and at most one driver of a pin exists at a time.",
         "test_evidence": "cargo test -p trust-platform-esp32 --test pin_lines (a_claimed_pin_is_free_again_when_its_line_is_dropped) and --test reload (the_new_program_claims_the_pins_the_old_one_released); the esp-hal driver is exercised only by the chip build and the planned C6 bench run.",
@@ -4356,7 +4357,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel.rs",
-        "line": 254,
+        "line": 256,
         "owner": "native execution (specification 44)",
         "invariant": "out is the module's own aligned i64, which it holds for the call (module::clock); null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi (a_debug_image_notes_a_rust_pou_call_in_the_record_of_its_number); cargo test -p trust-runtime --test native_rust_budget.",
@@ -4364,7 +4365,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel.rs",
-        "line": 299,
+        "line": 301,
         "owner": "native execution (specification 44)",
         "invariant": "out is the module's own aligned i64, which it holds for the call (module::wall_clock); null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi; cargo test -p trust-runtime --lib runtime_clock_source (CURRENT_DT on this computer's wall clock).",
@@ -4372,7 +4373,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel.rs",
-        "line": 326,
+        "line": 328,
         "owner": "native execution (specification 44)",
         "invariant": "In-place code is sound only for the module of an admitted image in memory the CPU executes that stays mapped and unchanged while its entries are called; the caller (a device's loader after the checks of specification 44 \u00a710.2) promises it.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4380,7 +4381,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel.rs",
-        "line": 339,
+        "line": 341,
         "owner": "native execution (specification 44)",
         "invariant": "The module is executable and unchanged as the caller of InPlace::new promised, and offset is checked inside the module.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4388,7 +4389,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel.rs",
-        "line": 349,
+        "line": 351,
         "owner": "native execution (specification 44)",
         "invariant": "The module is executable and unchanged as the caller of InPlace::new promised, and offset is checked inside the module; the kernel asks only for the offsets of the entries of kinds 10 to 12 of an admitted image (specification 44 \u00a75.4, NX-34).",
         "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
@@ -4396,7 +4397,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel.rs",
-        "line": 392,
+        "line": 394,
         "owner": "native execution (specification 44)",
         "invariant": "A computer kernel's executable mapping holds an admitted module's code copied in before the mapping was made executable and never written after; offset is checked inside the mapping, and the program keeps the mapping alive as long as its entries.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4404,7 +4405,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel.rs",
-        "line": 403,
+        "line": 405,
         "owner": "native execution (specification 44)",
         "invariant": "A computer kernel's executable mapping holds an admitted module's code copied in before the mapping was made executable and never written after; offset is checked inside it, and the kernel asks only for the offsets of the entries of kinds 10 to 12 of an admitted image (specification 44 \u00a75.4, NX-34).",
         "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
@@ -4532,23 +4533,23 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/stops.rs",
-        "line": 53,
+        "line": 89,
         "owner": "native execution (specification 44)",
-        "invariant": "stop_to_sink is called only by a module, with the context the kernel gave its entry point, valid for the call and untouched by the module until the stop returns.",
+        "invariant": "stop_to_sink and share_with_sink are called only by a module, with the context the kernel gave its entry point or a clone of it that lives as long as the call of a Rust POU, valid for the call and untouched by the module until the function returns.",
         "test_evidence": "cargo test -p trust-plc-abi; trust-runtime tests/native_debugger.rs (a debug image stops at its breakpoint with its call stack and frame variables read and written) and trust-runtime-services runner::compiled tests (holds of the stand-in debug body).",
         "review_date": "2026-10-24"
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/stops.rs",
-        "line": 62,
+        "line": 98,
         "owner": "native execution (specification 44)",
-        "invariant": "call_with_sink puts a pointer to its own &mut dyn StopSink behind cx.kernel for the length of the entry's call, which every stop is inside, and nothing else reads it; the pointer is cleared when the call returns.",
+        "invariant": "call_with_sink puts a pointer to its own &mut dyn CallSink behind cx.kernel for the length of the entry's call, which every stop and share is inside; the module waits in one kernel function at a time and no sink calls the module, so nothing else holds the sink; the pointer is cleared when the call returns.",
         "test_evidence": "cargo test -p trust-plc-abi; trust-runtime tests/native_debugger.rs (a debug image stops at its breakpoint with its call stack and frame variables read and written) and trust-runtime-services runner::compiled tests (holds of the stand-in debug body).",
         "review_date": "2026-10-24"
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/stops.rs",
-        "line": 124,
+        "line": 160,
         "owner": "native execution (specification 44)",
         "invariant": "A frame's locals point at the frame structure of a POU whose call waits in the stop, of the size its POU symbol records; its fields are cells, so the kernel's reads and writes during the stop alias no unique reference.",
         "test_evidence": "cargo test -p trust-plc-abi; trust-runtime tests/native_debugger.rs (a debug image stops at its breakpoint with its call stack and frame variables read and written) and trust-runtime-services runner::compiled tests (holds of the stand-in debug body).",
@@ -4556,7 +4557,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/stops.rs",
-        "line": 158,
+        "line": 194,
         "owner": "native execution (specification 44)",
         "invariant": "Every frame of the chain was linked by a POU whose call has not returned, as each POU unlinks its frame before it returns, so each one is live while the module waits in the stop; the walk stops after MAX_FRAMES.",
         "test_evidence": "cargo test -p trust-plc-abi; trust-runtime tests/native_debugger.rs (a debug image stops at its breakpoint with its call stack and frame variables read and written) and trust-runtime-services runner::compiled tests (holds of the stand-in debug body).",
@@ -4564,7 +4565,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/stops.rs",
-        "line": 199,
+        "line": 235,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel gave the area len bytes at base, never null, for the call the context is lent to; the module views them as cells, and during a stop nothing else reads or writes them.",
         "test_evidence": "cargo test -p trust-plc-abi; trust-runtime tests/native_debugger.rs (a debug image stops at its breakpoint with its call stack and frame variables read and written) and trust-runtime-services runner::compiled tests (holds of the stand-in debug body).",
@@ -4660,7 +4661,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 390,
+        "line": 407,
         "owner": "native execution (specification 44)",
         "invariant": "The elements of an open array, or the bytes of a string that a reference to its bytes names, are viewed only after checking that the reference is not NULL and of the current generation, and that count elements of size_of::<T>() bytes at its offset lie inside an existing area, or inside the variables of a call that runs, or a value a Rust POU lends to one (module/calls.rs), and are aligned for T (specification 44 \u00a77.3); T: Plain makes every bit pattern a value of T, and the 's lifetime of the entry call makes the shared view of an area sound as for view; a call's variables lie on the stack of a function that waits for the code that uses the view, which no function of a module gives back to its caller.",
         "test_evidence": "cargo test -p trust-plc-abi (text_bytes_tests among them); cargo test -p trust-runtime --test var_vla --test pointer_to_open_array --test codesys_language_profile.",
@@ -4668,7 +4669,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 398,
+        "line": 415,
         "owner": "native execution (specification 44)",
         "invariant": "A reference's target is viewed only after checking that the reference is not NULL and of the current generation, and that size_of::<T>() bytes at its offset lie inside an existing area, or inside the variables of a call that runs, or a value a Rust POU lends to one (module/calls.rs), and are aligned for T; a dereference also checks that the reference spans exactly those bytes, or, for a reference to a string's bytes, that they lie in the string's bytes from its byte and T is a byte or an array of bytes, and an instance view that the instance holds the expected class id (specification 44 \u00a76.4, \u00a77.3); T: Plain makes every bit pattern of those bytes a value of T, and the 's lifetime of the entry call makes the shared view of an area sound as for view; a call's variables lie on the stack of a function that waits for the code that uses the view, which no function of a module gives back to its caller.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4676,7 +4677,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 518,
+        "line": 535,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel calls an entry point with its own non-null context, valid and used by nothing else until the call returns (specification 44 \u00a78.3); null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4684,7 +4685,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 633,
+        "line": 650,
         "owner": "native execution (specification 44)",
         "invariant": "index is below breakpoint_bytes and the kernel keeps breakpoint_bytes readable bytes at breakpoints for the call (specification 44 \u00a713.2); null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4692,7 +4693,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 638,
+        "line": 655,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel's function table is a static that outlives every call; null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4700,7 +4701,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 658,
+        "line": 675,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel's function table is a static that outlives every call; null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4708,7 +4709,15 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 681,
+        "line": 693,
+        "owner": "native execution (specification 44)",
+        "invariant": "The kernel's function table is a static that outlives every call; null is refused before.",
+        "test_evidence": "cargo test -p trust-plc-abi (a_write_reaches_the_kernels_share_with_its_place); cargo test -p trust-runtime --test native_shared_addresses.",
+        "review_date": "2026-12-24"
+      },
+      {
+        "path": "crates/trust-plc-abi/src/module.rs",
+        "line": 711,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel's function table is a static that outlives every call; null is refused before.",
         "test_evidence": "cargo test -p trust-runtime --lib runtime_clock_source (CURRENT_DT reads the wall clock through the table).",
@@ -4716,7 +4725,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 703,
+        "line": 733,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel's function table is a static that outlives every call; null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi (a_debug_image_notes_a_rust_pou_call_in_the_record_of_its_number); cargo test -p trust-runtime --test native_rust_budget.",
@@ -4724,7 +4733,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 732,
+        "line": 762,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel keeps rust_pous records at rust_times for the program's life, built once when the program is made and never grown, and touches none during a call; the index is below their count, which is checked before, as null is.",
         "test_evidence": "cargo test -p trust-plc-abi (a_debug_image_notes_a_rust_pou_call_in_the_record_of_its_number); cargo test -p trust-runtime --test native_rust_budget.",
@@ -4908,7 +4917,7 @@
       },
       {
         "path": "crates/trust-platform-esp32/src/drivers/analog.rs",
-        "line": 161,
+        "line": 157,
         "owner": "runtime portability T1 (C6 I/O drivers)",
         "invariant": "Copies ADC1 out of its PeripheralSlot while the driver holds the slot's Lease, which refuses ADC1 to every other driver; the converter built from the copy is a field declared before the lease, so it is dropped first and at most one instance of ADC1 is in use at a time, as clone_unchecked requires.",
         "test_evidence": "Bench T1: an analog driver claimed, dropped by a restart and claimed again; a second analog driver in one record is refused.",

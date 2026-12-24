@@ -25,14 +25,15 @@ use trust_runtime_services::chip::process_io::ImageBit;
 pub struct GpioPin(u8);
 
 impl GpioPin {
-    /// Reads a pin name `GPIO` followed by a decimal number without leading zeros, for example
-    /// `GPIO18`, the form `io.toml` names a pin (specification 34, TARGET-01 and Appendix H).
+    /// Reads the name that `io.toml` gives a pin (specification 34, TARGET-01 and Appendix H):
+    /// `GPIO` followed by a decimal number without leading zeros, for example `GPIO18`, or that
+    /// number alone, as a computer names its lines.
     ///
     /// # Errors
     ///
     /// The `PinNameError` of a name that is not in that form.
     pub fn parse(name: &str) -> Result<Self, PinNameError> {
-        let digits = name.strip_prefix("GPIO").ok_or(PinNameError::Syntax)?;
+        let digits = name.strip_prefix("GPIO").unwrap_or(name);
         if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
             return Err(PinNameError::Syntax);
         }

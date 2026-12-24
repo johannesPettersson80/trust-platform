@@ -1,5 +1,7 @@
 //! Pin the shared worker gate's locked frontend prerequisite, not browser semantics.
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
+use std::{fs, path::PathBuf, process::Command};
+
+use trust_test_support::program::write_program;
 
 struct Fixture(PathBuf);
 impl Drop for Fixture {
@@ -38,13 +40,10 @@ fn worker_import_tests_require_the_locked_frontend_install_to_succeed() {
         let bin = fixture.0.join("bin");
         fs::create_dir(&bin).unwrap();
         for name in ["node", "npm"] {
-            let path = bin.join(name);
-            fs::write(
-                &path,
+            write_program(
+                &bin.join(name),
                 "#!/bin/sh\nprintf '%s %s\\n' \"$(basename \"$0\")\" \"$*\" >> \"$WORKER_COMMAND_LOG\"\nif [ \"$(basename \"$0\")\" = npm ] && [ \"$INSTALL_FAILS\" = 1 ]; then exit 17; fi\n",
-            )
-            .unwrap();
-            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+            );
         }
         let log = fixture.0.join("commands.txt");
         let result = Command::new("/bin/bash")

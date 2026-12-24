@@ -1,0 +1,1571 @@
+{
+  "models1": [
+    [
+      "simulation.toml",
+      "[[plants]]\ncommand_sources = ['']\nfeedback_targets = ['']\ninitial_input = ['']\ninitial_state = ['']\ninput_offset = ['']\ninput_scale = ['']\noutput_offset = ['']\noutput_scale = ['']\n\n[plants.parameters]\n\n[plants.validity]\ninput_minimum = ['']\ninput_maximum = ['']\nstate_minimum = ['']\nstate_maximum = ['']\noutput_minimum = ['']\noutput_maximum = ['']\n",
+      {
+        "plants.0.id": "plant-first-order",
+        "plants.0.name": "Fixture First Order",
+        "plants.0.description": "Fixture first order plant",
+        "plants.0.enabled": "true",
+        "plants.0.model": "first_order",
+        "plants.0.command_sources.0": "%QL0",
+        "plants.0.feedback_targets.0": "%IL0",
+        "plants.0.initial_input.0": "0.0",
+        "plants.0.initial_state.0": "0.0",
+        "plants.0.input_offset.0": "0.0",
+        "plants.0.input_scale.0": "1.0",
+        "plants.0.output_offset.0": "0.0",
+        "plants.0.output_scale.0": "1.0",
+        "plants.0.step_ms": "50",
+        "plants.0.parameters.time_constant_s": "2.0",
+        "plants.0.parameters.gain": "1.5",
+        "plants.0.parameters.input_bias": "0.05",
+        "plants.0.parameters.output_bias": "-0.1",
+        "plants.0.validity.input_maximum.0": "100.0",
+        "plants.0.validity.input_minimum.0": "0.0",
+        "plants.0.validity.out_of_range": "fault",
+        "plants.0.validity.output_maximum.0": "110.0",
+        "plants.0.validity.output_minimum.0": "-10.0",
+        "plants.0.validity.state_maximum.0": "110.0",
+        "plants.0.validity.state_minimum.0": "-10.0"
+      }
+    ],
+    [
+      "simulation.toml",
+      "[physics]\n\n[[physics.joints]]\n",
+      {
+        "physics.backend": "in_tree_rapier",
+        "physics.enabled": "true",
+        "physics.encoder_counts_per_radian": "1000",
+        "physics.step_ms": "10",
+        "physics.joints.0.enable_source": "%QX8.1",
+        "physics.joints.0.encoder_counts_per_radian": "1024",
+        "physics.joints.0.feedback_target": "%IW10",
+        "physics.joints.0.id": "joint-a",
+        "physics.joints.0.kind": "revolute",
+        "physics.joints.0.lower_rad": "0.0",
+        "physics.joints.0.upper_rad": "1.570796",
+        "physics.joints.0.velocity_rad_per_s": "1.0"
+      }
+    ],
+    [
+      "simulation.toml",
+      "[[plants]]\ncommand_sources = ['']\nfeedback_targets = ['']\ninput_scale = ['']\n\n[plants.parameters]\n\n[plants.actuator]\n\n[[plants.actuator_feedback_targets]]\n",
+      {
+        "plants.0.id": "plant-static-gain",
+        "plants.0.model": "static_gain",
+        "plants.0.command_sources.0": "%QL0",
+        "plants.0.feedback_targets.0": "%IL0",
+        "plants.0.input_scale.0": "2.0",
+        "plants.0.parameters.gain": "1.25",
+        "plants.0.parameters.input_bias": "0.1",
+        "plants.0.parameters.output_bias": "-0.2",
+        "plants.0.actuator.characteristic_exponent": "1.2",
+        "plants.0.actuator.deadband": "0.01",
+        "plants.0.actuator.initial_applied": "0.0",
+        "plants.0.actuator.kind": "continuous",
+        "plants.0.actuator.lag_s": "0.15",
+        "plants.0.actuator.maximum": "100.0",
+        "plants.0.actuator.minimum": "0.0",
+        "plants.0.actuator.rate_down_per_s": "10.0",
+        "plants.0.actuator.rate_up_per_s": "10.0",
+        "plants.0.actuator.slip_jump": "0.0",
+        "plants.0.actuator.stiction_band": "0.005",
+        "plants.0.actuator_feedback_targets.0.address": "%IL8"
+      }
+    ],
+    [
+      "simulation.toml",
+      "[[plants]]\ncommand_sources = ['']\nfeedback_targets = ['']\n\n[plants.parameters]\n\n[[plants.actuators]]\n",
+      {
+        "plants.0.id": "plant-actuators-continuous",
+        "plants.0.model": "static_gain",
+        "plants.0.command_sources.0": "%QL0",
+        "plants.0.feedback_targets.0": "%IL0",
+        "plants.0.actuators.0.characteristic_exponent": "1.2",
+        "plants.0.actuators.0.deadband": "0.01",
+        "plants.0.actuators.0.initial_applied": "0.0",
+        "plants.0.actuators.0.kind": "continuous",
+        "plants.0.actuators.0.lag_s": "0.15",
+        "plants.0.actuators.0.maximum": "100.0",
+        "plants.0.actuators.0.minimum": "0.0",
+        "plants.0.actuators.0.rate_down_per_s": "10.0",
+        "plants.0.actuators.0.rate_up_per_s": "10.0",
+        "plants.0.actuators.0.slip_jump": "0.0",
+        "plants.0.actuators.0.stiction_band": "0.005"
+      }
+    ],
+    [
+      "simulation.toml",
+      "[simulation]\n\n[[couplings]]\n",
+      {
+        "simulation.enabled": "true",
+        "simulation.max_plant_substeps_per_cycle": "10000",
+        "simulation.plant_step_ms": "10",
+        "simulation.plant_trace_capacity": "1000",
+        "simulation.seed": "42",
+        "simulation.time_scale": "8",
+        "couplings.0.delay_ms": "100",
+        "couplings.0.source": "%QX8.0",
+        "couplings.0.target": "%IX8.0",
+        "couplings.0.threshold": "0.5"
+      }
+    ],
+    [
+      "simulation.toml",
+      "[[plants]]\ncommand_sources = ['']\nfeedback_targets = ['']\n\n[plants.parameters]\n\n[[plants.uncertainties]]\n",
+      {
+        "plants.0.id": "plant-unc-dropout-replace",
+        "plants.0.model": "static_gain",
+        "plants.0.command_sources.0": "%QL0",
+        "plants.0.feedback_targets.0": "%IL0",
+        "plants.0.uncertainties.0.id": "unc-dropout-replace",
+        "plants.0.uncertainties.0.target": "measurement",
+        "plants.0.uncertainties.0.mode": "replace",
+        "plants.0.uncertainties.0.generator": "dropout",
+        "plants.0.uncertainties.0.channel": "0",
+        "plants.0.uncertainties.0.duration_min_s": "0.5",
+        "plants.0.uncertainties.0.duration_max_s": "2.0",
+        "plants.0.uncertainties.0.dropout_policy": "replace",
+        "plants.0.uncertainties.0.replacement_value": "0.0",
+        "plants.0.uncertainties.0.rate_per_s": "0.1"
+      }
+    ],
+    [
+      "simulation.toml",
+      "[[plants]]\ncommand_sources = ['']\nfeedback_targets = ['']\n\n[plants.parameters]\n\n[[plant_events]]\n",
+      {
+        "plants.0.id": "plant-event",
+        "plants.0.model": "first_order",
+        "plants.0.command_sources.0": "%QL0",
+        "plants.0.feedback_targets.0": "%IL0",
+        "plants.0.parameters.time_constant_s": "1.0",
+        "plants.0.parameters.gain": "1.0",
+        "plant_events.0.at_ms": "100",
+        "plant_events.0.channel": "0",
+        "plant_events.0.kind": "set_state",
+        "plant_events.0.plant": "plant-event",
+        "plant_events.0.value": "1.0"
+      }
+    ],
+    [
+      "simulation.toml",
+      "[[plants]]\ncommand_sources = ['']\nfeedback_targets = ['', '%IL8']\n\n[plants.parameters]\n",
+      {
+        "plants.0.id": "plant-robot-joint",
+        "plants.0.model": "robot_joint",
+        "plants.0.command_sources.0": "%QL0",
+        "plants.0.feedback_targets.0": "%IL0",
+        "plants.0.parameters.inertia_kg_m2": "0.5",
+        "plants.0.parameters.friction_smoothing_rad_s": "0.1",
+        "plants.0.parameters.gravity_torque_nm": "1.0",
+        "plants.0.parameters.viscous_friction_nm_s_per_rad": "0.02",
+        "plants.0.parameters.coulomb_friction_nm": "0.05"
+      }
+    ],
+    [
+      "simulation.toml",
+      "[[plants]]\ncommand_sources = ['']\nfeedback_targets = ['']\n\n[plants.parameters]\na = [['']]\nb = [['']]\nc = [['']]\nd = [['']]\ninput_delays_s = ['']\n",
+      {
+        "plants.0.id": "plant-state-space",
+        "plants.0.model": "state_space",
+        "plants.0.command_sources.0": "%QL0",
+        "plants.0.feedback_targets.0": "%IL0",
+        "plants.0.parameters.a.0.0": "-1.0",
+        "plants.0.parameters.b.0.0": "1.0",
+        "plants.0.parameters.c.0.0": "1.0",
+        "plants.0.parameters.d.0.0": "0.0",
+        "plants.0.parameters.input_delays_s.0": "0.2"
+      }
+    ],
+    [
+      "simulation.toml",
+      "[[disturbances]]\n",
+      {
+        "disturbances.0.at_ms": "250",
+        "disturbances.0.kind": "set",
+        "disturbances.0.target": "%IX8.0",
+        "disturbances.0.value": "TRUE"
+      }
+    ]
+  ],
+  "models2": [
+    [
+      "simulation.toml",
+      "[[plants]]\ncommand_sources = ['']\nfeedback_targets = ['']\n\n[plants.parameters]\n\n[[plants.uncertainties]]\n",
+      {
+        "plants.0.id": "plant-unc-pulse",
+        "plants.0.model": "static_gain",
+        "plants.0.command_sources.0": "%QL0",
+        "plants.0.feedback_targets.0": "%IL0",
+        "plants.0.uncertainties.0.id": "unc-pulse",
+        "plants.0.uncertainties.0.target": "process_input",
+        "plants.0.uncertainties.0.mode": "add",
+        "plants.0.uncertainties.0.generator": "pulse",
+        "plants.0.uncertainties.0.channel": "0",
+        "plants.0.uncertainties.0.start_s": "0.5",
+        "plants.0.uncertainties.0.end_s": "1.5",
+        "plants.0.uncertainties.0.value": "1.5",
+        "plants.0.uncertainties.0.duration_s": "0.5"
+      }
+    ],
+    [
+      "simulation.toml",
+      "[[plants]]\ncommand_sources = ['']\nfeedback_targets = ['']\n\n[plants.parameters]\n\n[[plants.uncertainties]]\n",
+      {
+        "plants.0.id": "plant-unc-sine",
+        "plants.0.model": "static_gain",
+        "plants.0.command_sources.0": "%QL0",
+        "plants.0.feedback_targets.0": "%IL0",
+        "plants.0.uncertainties.0.id": "unc-sine",
+        "plants.0.uncertainties.0.target": "process_output",
+        "plants.0.uncertainties.0.mode": "add",
+        "plants.0.uncertainties.0.generator": "sine",
+        "plants.0.uncertainties.0.channel": "0",
+        "plants.0.uncertainties.0.amplitude": "0.5",
+        "plants.0.uncertainties.0.frequency_hz": "2.0",
+        "plants.0.uncertainties.0.phase_rad": "0.25",
+        "plants.0.uncertainties.0.bias": "0.0"
+      }
+    ],
+    [
+      "simulation.toml",
+      "[[plants]]\ncommand_sources = ['']\nfeedback_targets = ['']\n\n[plants.parameters]\n",
+      {
+        "plants.0.id": "plant-fopdt",
+        "plants.0.model": "first_order_dead_time",
+        "plants.0.command_sources.0": "%QL0",
+        "plants.0.feedback_targets.0": "%IL0",
+        "plants.0.parameters.time_constant_s": "1.5",
+        "plants.0.parameters.gain": "1.0",
+        "plants.0.parameters.input_bias": "0.0",
+        "plants.0.parameters.output_bias": "0.0",
+        "plants.0.parameters.dead_time_s": "0.5",
+        "plants.0.parameters.dead_time_max_s": "2.0",
+        "plants.0.parameters.initial_delayed_input": "0.0"
+      }
+    ],
+    [
+      "simulation.toml",
+      "[[plants]]\ncommand_sources = ['']\nfeedback_targets = ['']\n\n[plants.parameters]\n\n[[plants.uncertainties]]\n",
+      {
+        "plants.0.id": "plant-unc-random-walk",
+        "plants.0.model": "first_order",
+        "plants.0.command_sources.0": "%QL0",
+        "plants.0.feedback_targets.0": "%IL0",
+        "plants.0.parameters.time_constant_s": "1.0",
+        "plants.0.parameters.gain": "1.0",
+        "plants.0.uncertainties.0.id": "unc-random-walk",
+        "plants.0.uncertainties.0.target": "state",
+        "plants.0.uncertainties.0.mode": "add",
+        "plants.0.uncertainties.0.generator": "random_walk",
+        "plants.0.uncertainties.0.channel": "0",
+        "plants.0.uncertainties.0.diffusion_per_sqrt_s": "0.02",
+        "plants.0.uncertainties.0.minimum": "-1.0",
+        "plants.0.uncertainties.0.maximum": "1.0"
+      }
+    ],
+    [
+      "simulation.toml",
+      "[[couplings]]\n",
+      {
+        "couplings.0.delay_ms": "250",
+        "couplings.0.on_false": "FALSE",
+        "couplings.0.on_true": "TRUE",
+        "couplings.0.source": "%QX8.1",
+        "couplings.0.target": "%IX8.1",
+        "couplings.0.threshold": "0.5"
+      }
+    ],
+    [
+      "simulation.toml",
+      "[[plants]]\ncommand_sources = ['']\nfeedback_targets = ['']\n\n[plants.parameters]\n\n[plants.actuator]\n",
+      {
+        "plants.0.id": "plant-static-gain-on-off",
+        "plants.0.model": "static_gain",
+        "plants.0.command_sources.0": "%QL0",
+        "plants.0.feedback_targets.0": "%IL0",
+        "plants.0.actuator.initial_applied": "0.0",
+        "plants.0.actuator.kind": "on-off",
+        "plants.0.actuator.maximum": "100.0",
+        "plants.0.actuator.minimum": "0.0",
+        "plants.0.actuator.minimum_off_s": "0.5",
+        "plants.0.actuator.minimum_on_s": "0.25"
+      }
+    ],
+    [
+      "simulation.toml",
+      "[[plants]]\ncommand_sources = ['']\nfeedback_targets = ['']\n\n[plants.parameters]\n\n[[plants.actuators]]\n",
+      {
+        "plants.0.id": "plant-actuators-on-off",
+        "plants.0.model": "static_gain",
+        "plants.0.command_sources.0": "%QL0",
+        "plants.0.feedback_targets.0": "%IL0",
+        "plants.0.actuators.0.initial_applied": "0.0",
+        "plants.0.actuators.0.kind": "on-off",
+        "plants.0.actuators.0.maximum": "100.0",
+        "plants.0.actuators.0.minimum": "0.0",
+        "plants.0.actuators.0.minimum_off_s": "0.5",
+        "plants.0.actuators.0.minimum_on_s": "0.25"
+      }
+    ],
+    [
+      "simulation.toml",
+      "[[plants]]\ncommand_sources = ['']\nfeedback_targets = ['']\n\n[plants.parameters]\n",
+      {
+        "plants.0.id": "plant-integrator",
+        "plants.0.model": "integrator",
+        "plants.0.command_sources.0": "%QL0",
+        "plants.0.feedback_targets.0": "%IL0",
+        "plants.0.parameters.gain": "0.8",
+        "plants.0.parameters.input_bias": "0.1",
+        "plants.0.parameters.output_bias": "0.0",
+        "plants.0.parameters.state_minimum": "-100.0",
+        "plants.0.parameters.state_maximum": "100.0"
+      }
+    ],
+    [
+      "simulation.toml",
+      "[[plants]]\ncommand_sources = ['']\nfeedback_targets = ['']\n\n[plants.parameters]\n",
+      {
+        "plants.0.id": "plant-gravity-tank",
+        "plants.0.model": "gravity_tank",
+        "plants.0.command_sources.0": "%QL0",
+        "plants.0.feedback_targets.0": "%IL0",
+        "plants.0.parameters.area_m2": "1.5",
+        "plants.0.parameters.outflow_coefficient_m2_sqrt_m_per_s": "0.01"
+      }
+    ],
+    [
+      "simulation.toml",
+      "[[plants]]\ncommand_sources = ['']\nfeedback_targets = ['']\n\n[plants.parameters]\ninput_points = ['', 1.0]\noutput_points = ['', 1.0]\n",
+      {
+        "plants.0.id": "plant-piecewise-linear",
+        "plants.0.model": "piecewise_linear",
+        "plants.0.command_sources.0": "%QL0",
+        "plants.0.feedback_targets.0": "%IL0",
+        "plants.0.parameters.input_points.0": "-1.0",
+        "plants.0.parameters.output_points.0": "-2.0"
+      }
+    ]
+  ],
+  "models3": [
+    [
+      "simulation.toml",
+      "[[plants]]\ncommand_sources = ['']\nfeedback_targets = ['']\n\n[plants.parameters]\n",
+      {
+        "plants.0.id": "plant-second-order",
+        "plants.0.model": "second_order",
+        "plants.0.command_sources.0": "%QL0",
+        "plants.0.feedback_targets.0": "%IL0",
+        "plants.0.parameters.natural_frequency_rad_s": "3.0",
+        "plants.0.parameters.damping_ratio": "0.7",
+        "plants.0.parameters.gain": "1.0",
+        "plants.0.parameters.input_bias": "0.0",
+        "plants.0.parameters.output_bias": "0.0"
+      }
+    ],
+    [
+      "simulation.toml",
+      "[[plants]]\ncommand_sources = ['']\nfeedback_targets = ['']\n\n[plants.parameters]\n\n[[plants.uncertainties]]\n",
+      {
+        "plants.0.id": "plant-unc-normal",
+        "plants.0.model": "static_gain",
+        "plants.0.command_sources.0": "%QL0",
+        "plants.0.feedback_targets.0": "%IL0",
+        "plants.0.uncertainties.0.id": "unc-normal",
+        "plants.0.uncertainties.0.target": "measurement",
+        "plants.0.uncertainties.0.mode": "add",
+        "plants.0.uncertainties.0.generator": "normal_approx_white",
+        "plants.0.uncertainties.0.channel": "0",
+        "plants.0.uncertainties.0.mean": "0.0",
+        "plants.0.uncertainties.0.standard_deviation": "0.05"
+      }
+    ],
+    [
+      "simulation.toml",
+      "[[disturbances]]\n",
+      {
+        "disturbances.0.at_ms": "1800",
+        "disturbances.0.kind": "fault",
+        "disturbances.0.message": "fixture simulated input dropout"
+      }
+    ],
+    [
+      "simulation.toml",
+      "[[plants]]\ncommand_sources = ['']\nfeedback_targets = ['']\n\n[plants.parameters]\n\n[[plant_events]]\n",
+      {
+        "plants.0.id": "plant-event",
+        "plants.0.model": "first_order",
+        "plants.0.command_sources.0": "%QL0",
+        "plants.0.feedback_targets.0": "%IL0",
+        "plants.0.parameters.time_constant_s": "1.0",
+        "plants.0.parameters.gain": "1.0",
+        "plant_events.0.at_ms": "300",
+        "plant_events.0.kind": "set_parameter",
+        "plant_events.0.parameter": "gain",
+        "plant_events.0.plant": "plant-event",
+        "plant_events.0.value": "2.0"
+      }
+    ],
+    [
+      "simulation.toml",
+      "[[plants]]\ncommand_sources = ['']\nfeedback_targets = ['']\n\n[plants.parameters]\n\n[[plants.uncertainties]]\n",
+      {
+        "plants.0.id": "plant-unc-constant",
+        "plants.0.model": "static_gain",
+        "plants.0.command_sources.0": "%QL0",
+        "plants.0.feedback_targets.0": "%IL0",
+        "plants.0.uncertainties.0.id": "unc-constant",
+        "plants.0.uncertainties.0.target": "parameter",
+        "plants.0.uncertainties.0.mode": "multiply",
+        "plants.0.uncertainties.0.generator": "constant",
+        "plants.0.uncertainties.0.parameter": "gain",
+        "plants.0.uncertainties.0.value": "1.05"
+      }
+    ],
+    [
+      "simulation.toml",
+      "[[plants]]\ncommand_sources = ['']\nfeedback_targets = ['']\n\n[plants.parameters]\n\n[[plants.uncertainties]]\n",
+      {
+        "plants.0.id": "plant-unc-colored",
+        "plants.0.model": "static_gain",
+        "plants.0.command_sources.0": "%QL0",
+        "plants.0.feedback_targets.0": "%IL0",
+        "plants.0.uncertainties.0.id": "unc-colored",
+        "plants.0.uncertainties.0.target": "measurement",
+        "plants.0.uncertainties.0.mode": "add",
+        "plants.0.uncertainties.0.generator": "colored_noise",
+        "plants.0.uncertainties.0.channel": "0",
+        "plants.0.uncertainties.0.standard_deviation": "0.05",
+        "plants.0.uncertainties.0.correlation_time_s": "2.0"
+      }
+    ],
+    [
+      "simulation.toml",
+      "[[plants]]\ncommand_sources = ['']\nfeedback_targets = ['']\n\n[plants.parameters]\n\n[[plants.uncertainties]]\n",
+      {
+        "plants.0.id": "plant-unc-quantise",
+        "plants.0.model": "static_gain",
+        "plants.0.command_sources.0": "%QL0",
+        "plants.0.feedback_targets.0": "%IL0",
+        "plants.0.uncertainties.0.id": "unc-quantise",
+        "plants.0.uncertainties.0.target": "measurement",
+        "plants.0.uncertainties.0.mode": "replace",
+        "plants.0.uncertainties.0.generator": "quantise",
+        "plants.0.uncertainties.0.channel": "0",
+        "plants.0.uncertainties.0.quantum": "0.1"
+      }
+    ],
+    [
+      "simulation.toml",
+      "[[plants]]\ncommand_sources = ['']\nfeedback_targets = ['']\n\n[plants.parameters]\n\n[[plants.uncertainties]]\n",
+      {
+        "plants.0.id": "plant-unc-backlash",
+        "plants.0.model": "static_gain",
+        "plants.0.command_sources.0": "%QL0",
+        "plants.0.feedback_targets.0": "%IL0",
+        "plants.0.uncertainties.0.id": "unc-backlash",
+        "plants.0.uncertainties.0.target": "process_output",
+        "plants.0.uncertainties.0.mode": "replace",
+        "plants.0.uncertainties.0.generator": "backlash",
+        "plants.0.uncertainties.0.channel": "0",
+        "plants.0.uncertainties.0.width": "0.05"
+      }
+    ]
+  ],
+  "clients": [
+    [
+      "ads.toml",
+      "[[connections]]\n[[connections.points]]\n[[connections.points.dimensions]]\n",
+      {
+        "connections.0.name": "ads_symbol_read",
+        "connections.0.target_net_id": "5.23.91.12.1.1",
+        "connections.0.host": "192.0.2.10",
+        "connections.0.ams_port": "851",
+        "connections.0.local_net_id": "10.20.30.40.1.1",
+        "connections.0.transport": "plain",
+        "connections.0.insecure_transport": "true",
+        "connections.0.auto_add_route": "false",
+        "connections.0.points.0.symbol": "MAIN.FixtureTemperature",
+        "connections.0.points.0.var": "fixture_temperature",
+        "connections.0.points.0.type": "STRING",
+        "connections.0.points.0.string_len": "32",
+        "connections.0.points.0.access": "read",
+        "connections.0.points.0.mode": "poll",
+        "connections.0.points.0.allow_retain_read": "true",
+        "connections.0.points.0.dimensions.0.lower": "0",
+        "connections.0.points.0.dimensions.0.upper": "1"
+      }
+    ],
+    [
+      "opcua_client.toml",
+      "[[connections]]\n[[connections.points]]\n",
+      {
+        "connections.0.name": "opcua_lint_username",
+        "connections.0.endpoint_url": "opc.tcp://192.0.2.43:4840",
+        "connections.0.auth": "username",
+        "connections.0.username": "fixture_user_lint",
+        "connections.0.password": "fake-example-field-7-22",
+        "connections.0.security_policy": "aes128sha256rsaoaep",
+        "connections.0.security_mode": "sign_and_encrypt",
+        "connections.0.trust_server_certificate": "true",
+        "connections.0.poll_interval_ms": "750",
+        "connections.0.timeout_ms": "5000",
+        "connections.0.points.0.var": "fixture_lint",
+        "connections.0.points.0.node_id": "ns=2;s=Fixture.Lint",
+        "connections.0.points.0.type": "lint",
+        "connections.0.points.0.writable": "false"
+      }
+    ],
+    [
+      "s7.toml",
+      "[[connections]]\n[[connections.points]]\n",
+      {
+        "connections.0.name": "s7_rack_slot",
+        "connections.0.connection_type": "pg",
+        "connections.0.host": "192.0.2.20",
+        "connections.0.port": "102",
+        "connections.0.rack": "0",
+        "connections.0.slot": "1",
+        "connections.0.cycle_ms": "100",
+        "connections.0.retry_ms": "1000",
+        "connections.0.timeout_ms": "3000",
+        "connections.0.pdu_size": "480",
+        "connections.0.points.0.var": "fixture_s7_read",
+        "connections.0.points.0.address": "DB10.DBW0",
+        "connections.0.points.0.type": "INT",
+        "connections.0.points.0.access": "read"
+      }
+    ],
+    [
+      "ads.toml",
+      "[[connections]]\n[[connections.points]]\n",
+      {
+        "connections.0.name": "ads_index_notify",
+        "connections.0.target_net_id": "5.23.91.12.1.4",
+        "connections.0.host": "192.0.2.13",
+        "connections.0.ams_port": "854",
+        "connections.0.transport": "plain",
+        "connections.0.insecure_transport": "true",
+        "connections.0.auto_add_route": "false",
+        "connections.0.points.0.var": "fixture_status",
+        "connections.0.points.0.type": "WORD",
+        "connections.0.points.0.index_group": "16416",
+        "connections.0.points.0.index_offset": "0",
+        "connections.0.points.0.size": "2",
+        "connections.0.points.0.access": "read",
+        "connections.0.points.0.mode": "notify",
+        "connections.0.points.0.notification_mode": "cyclic",
+        "connections.0.points.0.allow_retain_read": "true"
+      }
+    ],
+    [
+      "fleet.toml",
+      "[[runtime]]\n",
+      {
+        "runtime.0.name": "fixture-runtime",
+        "runtime.0.path": "runtimes/fixture-runtime",
+        "runtime.0.control_endpoint": "tcp://127.0.0.1:5001",
+        "runtime.0.web_port": "8080"
+      }
+    ],
+    [
+      "s7.toml",
+      "[[connections]]\n[[connections.points]]\n",
+      {
+        "connections.0.name": "s7_tsap",
+        "connections.0.host": "192.0.2.21",
+        "connections.0.port": "102",
+        "connections.0.local_tsap": "256",
+        "connections.0.remote_tsap": "512",
+        "connections.0.cycle_ms": "200",
+        "connections.0.retry_ms": "1500",
+        "connections.0.timeout_ms": "4000",
+        "connections.0.pdu_size": "960",
+        "connections.0.points.0.var": "fixture_s7_write",
+        "connections.0.points.0.address": "DB10.DBD2",
+        "connections.0.points.0.type": "DINT",
+        "connections.0.points.0.access": "write"
+      }
+    ],
+    [
+      "enip.toml",
+      "[[connections]]\n[[connections.points]]\n",
+      {
+        "connections.0.name": "enip_read",
+        "connections.0.host": "192.0.2.30",
+        "connections.0.port": "44818",
+        "connections.0.slot": "0",
+        "connections.0.cycle_ms": "100",
+        "connections.0.retry_ms": "5000",
+        "connections.0.timeout_ms": "1000",
+        "connections.0.points.0.var": "fixture_enip_read",
+        "connections.0.points.0.tag": "Fixture_Read",
+        "connections.0.points.0.type": "REAL",
+        "connections.0.points.0.access": "read"
+      }
+    ],
+    [
+      "opcua_client.toml",
+      "[[connections]]\n[[connections.points]]\n",
+      {
+        "connections.0.name": "opcua_bool_anonymous",
+        "connections.0.endpoint_url": "opc.tcp://192.0.2.40:4840",
+        "connections.0.auth": "anonymous",
+        "connections.0.security_policy": "none",
+        "connections.0.security_mode": "none",
+        "connections.0.trust_server_certificate": "false",
+        "connections.0.poll_interval_ms": "100",
+        "connections.0.timeout_ms": "2000",
+        "connections.0.points.0.var": "fixture_bool",
+        "connections.0.points.0.node_id": "ns=2;s=Fixture.Bool",
+        "connections.0.points.0.type": "bool",
+        "connections.0.points.0.access": "read"
+      }
+    ]
+  ],
+  "project": [
+    [
+      "trust-lsp.toml",
+      "[build]\ndefines = ['']\nflags = ['']\n[indexing]\n[package]\n[runtime]\n[signing]\n",
+      {
+        "build.debug": "true",
+        "build.defines.0": "FIXTURE=1",
+        "build.dependencies_locked": "true",
+        "build.dependencies_offline": "false",
+        "build.dependency_lockfile": "deps.lock.toml",
+        "build.embed_source": "true",
+        "build.flags.0": "--fixture-flag",
+        "build.profile": "release",
+        "build.target": "x86_64-unknown-linux-gnu",
+        "indexing.cache": "true",
+        "indexing.cache_dir": ".trust-lsp-cache",
+        "indexing.evict_to_percent": "70",
+        "indexing.max_files": "10000",
+        "indexing.max_ms": "500",
+        "indexing.memory_budget_mb": "512",
+        "indexing.throttle_active_ms": "50",
+        "indexing.throttle_active_window_ms": "500",
+        "indexing.throttle_idle_ms": "2",
+        "indexing.throttle_max_ms": "1000",
+        "package.version": "0.1.0",
+        "runtime.control_auth_token": "fake-example-field-29-26",
+        "runtime.control_endpoint": "tcp://127.0.0.1:5010",
+        "signing.key": "fake-example-field-29-11"
+      }
+    ],
+    [
+      "trust.toml",
+      "[resource]\n[tasks.example]\n[programs.example]\n[globals.example]\n[bindings]\nexample=''\n[rust]\n[services.example]\nwrites = ['']\n[timing.budgets.example]\nexample=''\n[timing.measured.example.example]\n",
+      {
+        "bindings.example": "%IX0.0",
+        "globals.example.init": "7",
+        "globals.example.type": "DINT",
+        "programs.example.task": "example",
+        "programs.example.type": "ExampleProgram",
+        "resource.name": "fixture_resource",
+        "rust.crate": ".",
+        "services.example.credentials": "fake-example-field-15-28",
+        "services.example.endpoint": "tcp://127.0.0.1:5000",
+        "services.example.heartbeat": "500ms",
+        "services.example.package": "fixture-service",
+        "services.example.writes.0": "ExampleGlobal.value",
+        "tasks.example.interval": "100ms",
+        "tasks.example.priority": "5",
+        "timing.budgets.example.example": "5ms",
+        "timing.measured.example.example.code": "fixture-code",
+        "timing.measured.example.example.device": "fixture-target",
+        "timing.measured.example.example.longest": "250",
+        "timing.profile": "development"
+      }
+    ],
+    [
+      "trust-lsp.toml",
+      "[project]\ninclude_paths = ['']\nlibrary_paths = ['']\nstdlib = ['']\n[diagnostics]\nexternal_paths = ['']\n[diagnostics.severity_overrides]\nexample='info'\n[workspace]\n",
+      {
+        "diagnostics.external_paths.0": "diagnostics/fixture-rules.toml",
+        "diagnostics.rule_pack": "iec-safety",
+        "diagnostics.severity_overrides.example": "error",
+        "diagnostics.warn_complexity": "true",
+        "diagnostics.warn_deprecated": "true",
+        "diagnostics.warn_implicit_conversion": "true",
+        "diagnostics.warn_missing_else": "true",
+        "diagnostics.warn_nondeterminism": "true",
+        "diagnostics.warn_numeric_hazards": "true",
+        "diagnostics.warn_shadowed": "true",
+        "diagnostics.warn_unreachable": "true",
+        "diagnostics.warn_unused": "true",
+        "project.include_paths.0": "src",
+        "project.library_paths.0": "libs",
+        "project.stdlib.0": "stdlib",
+        "project.vendor_profile": "beckhoff",
+        "workspace.priority": "5",
+        "workspace.visibility": "public"
+      }
+    ],
+    [
+      "trust-lsp.toml",
+      "[[libraries]]\ndependencies = [{}]\ndocs = ['']\n[[targets]]\ndefines = ['']\nflags = ['']\n[telemetry]\n",
+      {
+        "libraries.0.name": "fixture_library",
+        "libraries.0.path": "libs/fixture_library",
+        "libraries.0.version": "1.2.3",
+        "libraries.0.docs.0": "docs/fixture_library.md",
+        "libraries.0.dependencies.0.name": "fixture_dependency",
+        "libraries.0.dependencies.0.version": "2.0.0",
+        "targets.0.name": "fixture_target",
+        "targets.0.profile": "release",
+        "targets.0.defines.0": "TARGET_FIXTURE=1",
+        "targets.0.flags.0": "--fixture-target-flag",
+        "telemetry.enabled": "true",
+        "telemetry.flush_every": "1000",
+        "telemetry.path": "logs/fixture-telemetry.jsonl"
+      }
+    ],
+    [
+      "trust-lsp.toml",
+      "[dependencies.example]\n[dependency_policy]\nallowed_git_hosts = ['']\n",
+      {
+        "dependencies.example.git": "https://example.invalid/fixture.git",
+        "dependencies.example.branch": "main",
+        "dependency_policy.allow_http": "false",
+        "dependency_policy.allow_ssh": "false",
+        "dependency_policy.allowed_git_hosts.0": "git.example.invalid"
+      }
+    ],
+    [
+      "trust.toml",
+      "[resource]\n[tasks.example]\n[programs.example]\n[globals.example]\n[bindings]\nexample=''\n[rust]\n[services.example]\nwrites = ['']\n[timing.budgets.example]\nexample=''\n[timing.measured.example.example]\n",
+      {
+        "bindings.example": "%IX0.0",
+        "globals.example.init": "7",
+        "globals.example.type": "DINT",
+        "programs.example.task": "example",
+        "programs.example.type": "ExampleProgram",
+        "resource.name": "fixture_resource",
+        "rust.crate": ".",
+        "services.example.credentials": "fake-example-field-16-28",
+        "services.example.endpoint": "tcp://127.0.0.1:5000",
+        "services.example.heartbeat": "500ms",
+        "services.example.package": "fixture-service",
+        "services.example.writes.0": "ExampleGlobal.value",
+        "tasks.example.event": "ExampleEvent",
+        "tasks.example.priority": "5",
+        "timing.budgets.example.example": "5ms",
+        "timing.measured.example.example.code": "fixture-code",
+        "timing.measured.example.example.device": "fixture-target",
+        "timing.measured.example.example.longest": "250",
+        "timing.profile": "production"
+      }
+    ],
+    [
+      "trust-lsp.toml",
+      "[dependencies.example]\n",
+      {
+        "dependencies.example.path": "fixture-libs/example"
+      }
+    ],
+    [
+      "trust-lsp.toml",
+      "[native]\n",
+      {
+        "native.crate": "native/fixture-blocks"
+      }
+    ],
+    [
+      "trust-lsp.toml",
+      "[dependencies.example]\n[dependency_policy]\nallowed_git_hosts = ['']\n",
+      {
+        "dependencies.example.git": "https://example.invalid/fixture.git",
+        "dependencies.example.rev": "0123456789abcdef0123456789abcdef01234567",
+        "dependency_policy.allow_http": "true",
+        "dependency_policy.allow_ssh": "true",
+        "dependency_policy.allowed_git_hosts.0": "git.example.invalid"
+      }
+    ],
+    [
+      "trust-lsp.toml",
+      "[dependencies.example]\n[dependency_policy]\nallowed_git_hosts = ['']\n",
+      {
+        "dependencies.example.git": "https://example.invalid/fixture.git",
+        "dependencies.example.tag": "v0.1.0-fixture",
+        "dependency_policy.allow_http": "false",
+        "dependency_policy.allow_ssh": "false",
+        "dependency_policy.allowed_git_hosts.0": "git.example.invalid"
+      }
+    ],
+    [
+      "trust-lsp.toml",
+      "[dependencies.example]\n",
+      {
+        "dependencies.example.version": "1.2.3"
+      }
+    ]
+  ],
+  "settings": [
+    [
+      ".trust-runtime/devices.toml",
+      "[discover]\nprotocols=['ads']\nignored=['offline-1']\n",
+      {
+        "discover.ignored.0": "offline-2",
+        "discover.protocols.0": "modbus_tcp"
+      }
+    ],
+    [
+      ".trust-runtime/devices.toml",
+      "[[computers]]\naddress='192.168.0.30'\nname='Packing'\nruntimes=['tls://127.0.0.1:19901']\n",
+      {
+        "computers.0.address": "192.168.0.31:2222",
+        "computers.0.name": "Packer",
+        "computers.0.runtimes.0": "tls://127.0.0.1:19902"
+      }
+    ],
+    [
+      ".trust-runtime/devices.toml",
+      "[[runtimes]]\naddress='tcp://192.168.0.30:9901'\nresource='Line'\nprogram='a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1'\ndevices=['c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3']\n",
+      {
+        "runtimes.0.address": "tcp://192.168.0.31:9901",
+        "runtimes.0.resource": "Packing",
+        "runtimes.0.program": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+        "runtimes.0.devices.0": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+      }
+    ],
+    [
+      "registry.toml",
+      "[registry]\nversion=1\nvisibility='private'\nauth_token='synthetic-initial'\n",
+      {
+        "registry.version": "1",
+        "registry.auth_token": "different-fake-test-value",
+        "registry.visibility": "public"
+      }
+    ],
+    [
+      "hmi/screen.toml",
+      "size=[1280,720]\nlanguages=['sv']\n[colors.light]\naccent='#114488'\n[colors.dark]\naccent='#775544'\n",
+      {
+        "format": "1",
+        "size.0": "1440",
+        "size.1": "900",
+        "symbols": "flat",
+        "theme": "dark",
+        "start_page": "Home",
+        "languages.0": "en",
+        "navigation.position": "right",
+        "navigation.style": "side",
+        "top_bar.clock": "true",
+        "top_bar.alarms": "true",
+        "top_bar.user": "true",
+        "top_bar.page_title": "true",
+        "top_bar.title": "Line",
+        "top_bar.logo": "line.svg",
+        "colors.light.accent": "#2266CC",
+        "colors.dark.accent": "#55AAEE"
+      }
+    ],
+    [
+      "plant.toml",
+      "[equipment.\"Main.Pump\"]\nsettings = {Enabled='TRUE'}\nsignals = {Run='Main.Old'}\ndependencies = {Sensor='Main.Low'}\n",
+      {
+        "format": "2",
+        "equipment.Main.Pump.block": "Cell.Pump",
+        "equipment.Main.Pump.settings.Enabled": "FALSE",
+        "equipment.Main.Pump.signals.Run": "Main.Motor",
+        "equipment.Main.Pump.dependencies.Sensor": "Main.High"
+      }
+    ],
+    [
+      "security/deploy-keys.toml",
+      "[[keys]]\n",
+      {
+        "keys.0.id": "demo",
+        "keys.0.secret": "synthetic-only-1234",
+        "keys.0.enabled": "false",
+        "keys.0.not_after_unix": "4102444800"
+      }
+    ],
+    [
+      "security/deploy-keys.toml",
+      "[[keys]]\n",
+      {
+        "keys.0.id": "demo",
+        "keys.0.secret": "synthetic-only-1234",
+        "keys.0.enabled": "true",
+        "keys.0.not_after": "4102444800"
+      }
+    ],
+    [
+      "io.toml",
+      "[io]\ndriver='loopback'\n",
+      {
+        "io.driver": "simulated"
+      }
+    ],
+    [
+      "io.toml",
+      "[[io.drivers]]\ndriver='loopback'\n[[io.safe_state]]\naddress='%QX0.0'\nvalue='FALSE'\n",
+      {
+        "io.drivers.0.driver": "simulated",
+        "io.drivers.0.enabled": "false",
+        "io.safe_state.0.address": "%QX0.1",
+        "io.safe_state.0.value": "TRUE"
+      }
+    ],
+    [
+      "io.toml",
+      "[[io.drivers]]\nname='loopback'\n",
+      {
+        "io.drivers.0.name": "simulated",
+        "io.drivers.0.enabled": "false"
+      }
+    ]
+  ],
+  "runtime1": [
+    [
+      "runtime.toml",
+      "[bundle]\nversion = 1\n[resource]\nname = \"Line\"\ncycle_interval_ms = 100\n[runtime.control]\nauth_token = \"test-token-source-0123456789\"\nendpoint = \"tcp://127.0.0.1:29991\"\nmode = \"production\"\ndebug_enabled = false\n[runtime.log]\nlevel = \"info\"\n[runtime.retain]\nmode = \"none\"\nsave_interval_ms = 1000\n[runtime.watchdog]\nenabled = false\ntimeout_ms = 5000\naction = \"halt\"\n[runtime.fault]\npolicy = \"halt\"\n[runtime.events]\n[runtime.trace]\n[runtime.identify]\n[runtime.realtime]\ncpu_affinity = [0]\n[runtime.tls]\n[runtime.cloud]\n[[runtime.cloud.links.transports]]\n[runtime.mesh]\nconnect = ['']\npublish = ['']\n[runtime.mesh.plugin_versions]\nexample = ''\n[runtime.mesh.subscribe]\nexample = ''\n[runtime.openot]\n[runtime.openot.persistence]\n[runtime.openot.persistence.sqlite]\n[runtime.web]\n[runtime.web.hmi]\n[[runtime.web.hmi.user]]\n[[runtime.web.hmi.write]]\n[[resource.tasks]]\nprograms = ['']\n[runtime.opcua]\nexpose=['']\n",
+      {
+        "bundle.version": "1",
+        "resource.cycle_interval_ms": "50",
+        "resource.max_statements_per_scan": "250000",
+        "resource.name": "LineFixture",
+        "resource.tasks.0.interval_ms": "25",
+        "resource.tasks.0.name": "FastTask",
+        "resource.tasks.0.priority": "10",
+        "resource.tasks.0.programs.0": "MainProgram",
+        "resource.tasks.0.single": "CycleStart",
+        "runtime.cloud.links.transports.0.source": "realtime://127.0.0.1:7400",
+        "runtime.cloud.links.transports.0.target": "realtime://127.0.0.1:7401",
+        "runtime.cloud.links.transports.0.transport": "realtime",
+        "runtime.cloud.profile": "dev",
+        "runtime.cloud.site": "fixture-site-a",
+        "runtime.control.debug_enabled": "false",
+        "runtime.control.endpoint": "tcp://127.0.0.1:29992",
+        "runtime.control.mode": "production",
+        "runtime.control.start_paused": "false",
+        "runtime.events.capacity": "2048",
+        "runtime.execution_backend": "native",
+        "runtime.fault.policy": "halt",
+        "runtime.identify.output": "%QX0.7",
+        "runtime.log.level": "error",
+        "runtime.mesh.auth_token": "synthetic-test-only-0-23",
+        "runtime.mesh.connect.0": "tcp/127.0.0.1:7448",
+        "runtime.mesh.enabled": "false",
+        "runtime.mesh.listen": "tcp/127.0.0.1:7447",
+        "runtime.mesh.plugin_versions.example": "1.7.2",
+        "runtime.mesh.publish.0": "Line.Speed",
+        "runtime.mesh.role": "peer",
+        "runtime.mesh.subscribe.example": "peer:Line.Speed",
+        "runtime.mesh.tls": "false",
+        "runtime.mesh.zenohd_version": "1.7.2",
+        "runtime.openot.allow_unfenced_for_proof": "false",
+        "runtime.openot.capacity": "4096",
+        "runtime.openot.enabled": "true",
+        "runtime.openot.fence_mode": "fenced",
+        "runtime.openot.path": "/tmp/trust-fixture-openot-a",
+        "runtime.openot.persistence.backend": "sqlite",
+        "runtime.openot.persistence.batch_size": "100",
+        "runtime.openot.persistence.enabled": "true",
+        "runtime.openot.persistence.queue_capacity": "2048",
+        "runtime.openot.persistence.shutdown_timeout_ms": "3000",
+        "runtime.openot.persistence.sqlite.path": "data/openot-fixture.sqlite",
+        "runtime.openot.producer_instance": "Main.Producer",
+        "runtime.openot.source": "st-fb",
+        "runtime.opcua.allow_anonymous": "true",
+        "runtime.opcua.enabled": "false",
+        "runtime.opcua.endpoint_path": "/fixture-opcua-a",
+        "runtime.opcua.expose.0": "Line.Speed",
+        "runtime.opcua.listen": "127.0.0.1:4841",
+        "runtime.opcua.max_nodes": "1000",
+        "runtime.opcua.namespace_uri": "urn:trust:fixture:a",
+        "runtime.opcua.publish_interval_ms": "500",
+        "runtime.opcua.security_mode": "none",
+        "runtime.opcua.security_policy": "none",
+        "runtime.realtime.cpu_affinity.0": "1",
+        "runtime.realtime.enabled": "true",
+        "runtime.realtime.lock_memory": "true",
+        "runtime.realtime.priority": "80",
+        "runtime.realtime.require_preempt_rt_kernel": "false",
+        "runtime.realtime.scheduler": "fifo",
+        "runtime.realtime.strict": "true",
+        "runtime.retain.mode": "none",
+        "runtime.retain.save_interval_ms": "1000",
+        "runtime.tls.mode": "disabled",
+        "runtime.tls.require_remote": "false",
+        "runtime.trace.flight_recorder": "500",
+        "runtime.watchdog.action": "halt",
+        "runtime.watchdog.enabled": "true",
+        "runtime.watchdog.hang_action": "fault",
+        "runtime.watchdog.timeout_ms": "2500",
+        "runtime.web.auth": "local",
+        "runtime.web.enabled": "false",
+        "runtime.web.hmi.idle_minutes": "15",
+        "runtime.web.hmi.session_hours": "12",
+        "runtime.web.hmi.user.0.name": "viewer1",
+        "runtime.web.hmi.user.0.password": "pbkdf2-sha256:600000:AAAAAAAAAAAAAAAAAAAAAA:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "runtime.web.hmi.user.0.role": "viewer",
+        "runtime.web.hmi.write.0.max": "100",
+        "runtime.web.hmi.write.0.min": "0",
+        "runtime.web.hmi.write.0.path": "Line.Setpoint",
+        "runtime.web.hmi.write.0.role": "operator",
+        "runtime.web.listen": "127.0.0.1:8081",
+        "runtime.web.tls": "false"
+      }
+    ],
+    [
+      "runtime.toml",
+      "[bundle]\nversion = 1\n[resource]\nname = \"Line\"\ncycle_interval_ms = 100\n[runtime.control]\nauth_token = \"test-token-source-0123456789\"\nendpoint = \"tcp://127.0.0.1:29991\"\nmode = \"production\"\ndebug_enabled = false\n[runtime.log]\nlevel = \"info\"\n[runtime.retain]\nmode = \"none\"\nsave_interval_ms = 1000\n[runtime.watchdog]\nenabled = false\ntimeout_ms = 5000\naction = \"halt\"\n[runtime.fault]\npolicy = \"halt\"\n[runtime.tls]\n[runtime.cloud]\n[[runtime.cloud.links.transports]]\n[runtime.realtime]\n[runtime.mesh]\n[runtime.opcua]\nexpose = ['']\n[runtime.opcua_client]\n[runtime.openot]\nproducer_instances = ['']\n[runtime.openot.persistence]\n[runtime.openot.persistence.postgresql]\n[runtime.web]\n[runtime.web.hmi]\n[[runtime.web.hmi.user]]\n[[runtime.web.hmi.write]]\n",
+      {
+        "runtime.cloud.links.transports.0.source": "zenoh://127.0.0.1:7444",
+        "runtime.cloud.links.transports.0.target": "zenoh://127.0.0.1:7445",
+        "runtime.cloud.links.transports.0.transport": "zenoh",
+        "runtime.cloud.profile": "plant",
+        "runtime.cloud.site": "fixture-site-b",
+        "runtime.control.auth_token": "synthetic-test-only-1-26",
+        "runtime.control.debug_enabled": "true",
+        "runtime.control.endpoint": "tcp://127.0.0.1:29993",
+        "runtime.control.mode": "debug",
+        "runtime.control.start_paused": "true",
+        "runtime.fault.policy": "safe_halt",
+        "runtime.log.level": "warn",
+        "runtime.mesh.enabled": "false",
+        "runtime.mesh.role": "client",
+        "runtime.opcua.allow_anonymous": "false",
+        "runtime.opcua.enabled": "false",
+        "runtime.opcua.endpoint_path": "/fixture-opcua-b",
+        "runtime.opcua.expose.0": "Line.Temperature",
+        "runtime.opcua.listen": "127.0.0.1:4842",
+        "runtime.opcua.max_nodes": "1500",
+        "runtime.opcua.namespace_uri": "urn:trust:fixture:b",
+        "runtime.opcua.password": "synthetic-test-only-1-22",
+        "runtime.opcua.publish_interval_ms": "750",
+        "runtime.opcua.security_mode": "sign",
+        "runtime.opcua.security_policy": "basic256sha256",
+        "runtime.opcua.username": "synthetic-test-only-1-22",
+        "runtime.opcua_client.config_path": "config/opcua-client.toml",
+        "runtime.opcua_client.enabled": "false",
+        "runtime.opcua_client.poll_interval_ms": "250",
+        "runtime.openot.capacity": "8192",
+        "runtime.openot.enabled": "true",
+        "runtime.openot.fence_mode": "fenced",
+        "runtime.openot.path": "/tmp/trust-fixture-openot-b",
+        "runtime.openot.persistence.backend": "postgresql",
+        "runtime.openot.persistence.enabled": "true",
+        "runtime.openot.persistence.flush_interval_ms": "250",
+        "runtime.openot.persistence.postgresql.ca_cert_path": "certs/postgresql-ca.pem",
+        "runtime.openot.persistence.postgresql.connection_url_env": "TRUST_FIXTURE_PG_URL",
+        "runtime.openot.persistence.postgresql.schema": "fixture",
+        "runtime.openot.persistence.postgresql.tls": "require",
+        "runtime.openot.persistence.retry_initial_ms": "100",
+        "runtime.openot.persistence.retry_max_attempts": "5",
+        "runtime.openot.persistence.retry_max_ms": "5000",
+        "runtime.openot.persistence.retry_multiplier": "2",
+        "runtime.openot.producer_instances.0": "Main.Producer",
+        "runtime.openot.source": "st-fb",
+        "runtime.realtime.enabled": "false",
+        "runtime.realtime.lock_memory": "false",
+        "runtime.realtime.priority": "70",
+        "runtime.realtime.require_preempt_rt_kernel": "false",
+        "runtime.realtime.scheduler": "other",
+        "runtime.realtime.strict": "false",
+        "runtime.retain.mode": "file",
+        "runtime.retain.path": "retain/fixture-state.bin",
+        "runtime.retain.save_interval_ms": "2000",
+        "runtime.tls.cert_path": "certs/fixture-server.crt",
+        "runtime.tls.key_path": "certs/fixture-server.key",
+        "runtime.tls.mode": "self-managed",
+        "runtime.tls.require_remote": "false",
+        "runtime.watchdog.action": "safe_halt",
+        "runtime.watchdog.enabled": "true",
+        "runtime.watchdog.hang_action": "abort",
+        "runtime.watchdog.timeout_ms": "3000",
+        "runtime.web.auth": "token",
+        "runtime.web.enabled": "false",
+        "runtime.web.hmi.user.0.name": "operator1",
+        "runtime.web.hmi.user.0.password": "pbkdf2-sha256:600000:AAAAAAAAAAAAAAAAAAAAAA:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "runtime.web.hmi.user.0.role": "operator",
+        "runtime.web.hmi.write.0.max": "250.5",
+        "runtime.web.hmi.write.0.min": "-10.5",
+        "runtime.web.hmi.write.0.path": "Line.Output",
+        "runtime.web.hmi.write.0.role": "engineer",
+        "runtime.web.listen": "127.0.0.1:8082",
+        "runtime.web.tls": "false"
+      }
+    ],
+    [
+      "runtime.toml",
+      "[bundle]\nversion = 1\n[resource]\nname = \"Line\"\ncycle_interval_ms = 100\n[runtime.control]\nauth_token = \"test-token-source-0123456789\"\nendpoint = \"tcp://127.0.0.1:29991\"\nmode = \"production\"\ndebug_enabled = false\n[runtime.log]\nlevel = \"info\"\n[runtime.retain]\nmode = \"none\"\nsave_interval_ms = 1000\n[runtime.watchdog]\nenabled = false\ntimeout_ms = 5000\naction = \"halt\"\n[runtime.fault]\npolicy = \"halt\"\n[runtime.tls]\n[runtime.cloud]\n[[runtime.cloud.links.transports]]\n[[runtime.cloud.wan.allow_write]]\n[runtime.realtime]\n[runtime.mesh]\n[runtime.opcua]\nexpose = ['']\n[runtime.openot]\n[runtime.openot.persistence]\n[runtime.openot.persistence.timescaledb]\n[runtime.web]\n[runtime.web.hmi]\n[[runtime.web.hmi.user]]\n",
+      {
+        "runtime.cloud.links.transports.0.source": "mesh://127.0.0.1:7447",
+        "runtime.cloud.links.transports.0.target": "mesh://127.0.0.1:7448",
+        "runtime.cloud.links.transports.0.transport": "mesh",
+        "runtime.cloud.profile": "wan",
+        "runtime.cloud.site": "fixture-site-c",
+        "runtime.cloud.wan.allow_write.0.action": "write",
+        "runtime.cloud.wan.allow_write.0.target": "Line.RemoteSetpoint",
+        "runtime.fault.policy": "restart",
+        "runtime.log.level": "info",
+        "runtime.mesh.enabled": "false",
+        "runtime.mesh.listen": "tcp/127.0.0.1:7449",
+        "runtime.mesh.role": "router",
+        "runtime.mesh.tls": "true",
+        "runtime.opcua.allow_anonymous": "false",
+        "runtime.opcua.enabled": "false",
+        "runtime.opcua.endpoint_path": "/fixture-opcua-c",
+        "runtime.opcua.expose.0": "Line.Pressure",
+        "runtime.opcua.listen": "127.0.0.1:4843",
+        "runtime.opcua.max_nodes": "2000",
+        "runtime.opcua.namespace_uri": "urn:trust:fixture:c",
+        "runtime.opcua.password": "synthetic-test-only-2-22",
+        "runtime.opcua.publish_interval_ms": "1000",
+        "runtime.opcua.security_mode": "sign_and_encrypt",
+        "runtime.opcua.security_policy": "aes128sha256rsaoaep",
+        "runtime.opcua.username": "synthetic-test-only-2-22",
+        "runtime.openot.capacity": "16384",
+        "runtime.openot.enabled": "true",
+        "runtime.openot.fence_mode": "fenced",
+        "runtime.openot.path": "/tmp/trust-fixture-openot-c",
+        "runtime.openot.persistence.backend": "timescaledb",
+        "runtime.openot.persistence.batch_size": "200",
+        "runtime.openot.persistence.enabled": "true",
+        "runtime.openot.persistence.flush_interval_ms": "500",
+        "runtime.openot.persistence.timescaledb.ca_cert_path": "certs/timescaledb-ca.pem",
+        "runtime.openot.persistence.timescaledb.connection_url_env": "TRUST_FIXTURE_TIMESCALE_URL",
+        "runtime.openot.persistence.timescaledb.schema": "fixture",
+        "runtime.openot.persistence.timescaledb.tls": "require",
+        "runtime.openot.source": "heartbeat",
+        "runtime.realtime.enabled": "false",
+        "runtime.realtime.lock_memory": "false",
+        "runtime.realtime.priority": "60",
+        "runtime.realtime.require_preempt_rt_kernel": "false",
+        "runtime.realtime.scheduler": "rr",
+        "runtime.realtime.strict": "false",
+        "runtime.tls.ca_path": "certs/fixture-ca.pem",
+        "runtime.tls.cert_path": "certs/fixture-provisioned.crt",
+        "runtime.tls.key_path": "certs/fixture-provisioned.key",
+        "runtime.tls.mode": "provisioned",
+        "runtime.tls.require_remote": "true",
+        "runtime.watchdog.action": "restart",
+        "runtime.watchdog.enabled": "true",
+        "runtime.watchdog.hang_action": "fault",
+        "runtime.watchdog.timeout_ms": "4000",
+        "runtime.web.enabled": "false",
+        "runtime.web.hmi.user.0.name": "engineer1",
+        "runtime.web.hmi.user.0.password": "pbkdf2-sha256:600000:AAAAAAAAAAAAAAAAAAAAAA:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "runtime.web.hmi.user.0.role": "engineer",
+        "runtime.web.listen": "127.0.0.1:8083",
+        "runtime.web.tls": "true"
+      }
+    ]
+  ],
+  "runtime2": [
+    [
+      "runtime.toml",
+      "[bundle]\nversion = 1\n[resource]\nname = \"Line\"\ncycle_interval_ms = 100\n[runtime.control]\nauth_token = \"test-token-source-0123456789\"\nendpoint = \"tcp://127.0.0.1:29991\"\nmode = \"production\"\ndebug_enabled = false\n[runtime.log]\nlevel = \"info\"\n[runtime.retain]\nmode = \"none\"\nsave_interval_ms = 1000\n[runtime.watchdog]\nenabled = false\ntimeout_ms = 5000\naction = \"halt\"\n[runtime.fault]\npolicy = \"halt\"\n[runtime.cloud]\n[[runtime.cloud.links.transports]]\n[runtime.ads]\n[runtime.ads_server]\nallow_clients = ['']\nexpose = ['']\nwritable = ['']\n[[runtime.ads_server.clients]]\n[runtime.enip]\n[runtime.s7]\n[runtime.openot]\nproducer_instances = ['']\n[runtime.openot.persistence]\n[runtime.openot.persistence.mysql]\n",
+      {
+        "runtime.ads.config_path": "config/ads.fixture.toml",
+        "runtime.ads.enabled": "false",
+        "runtime.ads.worker_tick_interval_ms": "25",
+        "runtime.ads_server.ads_port": "852",
+        "runtime.ads_server.allow_clients.0": "127.0.0.1.2.1",
+        "runtime.ads_server.allow_unpinned_clients": "true",
+        "runtime.ads_server.ams_net_id": "127.0.0.1.1.1",
+        "runtime.ads_server.clients.0.ams_net_id": "127.0.0.1.2.1",
+        "runtime.ads_server.clients.0.source_cidr": "127.0.0.0/8",
+        "runtime.ads_server.enabled": "false",
+        "runtime.ads_server.expose.0": "Line.Setpoint",
+        "runtime.ads_server.idle_timeout_ms": "60000",
+        "runtime.ads_server.insecure_transport": "true",
+        "runtime.ads_server.listen": "127.0.0.1",
+        "runtime.ads_server.max_clients": "8",
+        "runtime.ads_server.max_frame_bytes": "65536",
+        "runtime.ads_server.max_string_bytes": "4096",
+        "runtime.ads_server.max_subscriptions_per_client": "64",
+        "runtime.ads_server.max_sumup_items": "512",
+        "runtime.ads_server.max_symbols": "256",
+        "runtime.ads_server.max_total_subscriptions": "256",
+        "runtime.ads_server.max_write_bytes": "8192",
+        "runtime.ads_server.min_notification_cycle_ms": "50",
+        "runtime.ads_server.read_timeout_ms": "5000",
+        "runtime.ads_server.symbol_namespace": "fixture",
+        "runtime.ads_server.unsafe_allow_public_bind": "false",
+        "runtime.ads_server.writable.0": "Line.Setpoint",
+        "runtime.ads_server.writes_enabled": "true",
+        "runtime.cloud.links.transports.0.source": "mqtt://127.0.0.1:1883/line-a",
+        "runtime.cloud.links.transports.0.target": "mqtt://127.0.0.1:1883/line-b",
+        "runtime.cloud.links.transports.0.transport": "mqtt",
+        "runtime.cloud.profile": "dev",
+        "runtime.cloud.site": "fixture-site-d",
+        "runtime.enip.config_path": "config/enip.fixture.toml",
+        "runtime.enip.enabled": "false",
+        "runtime.fault.policy": "halt",
+        "runtime.log.level": "debug",
+        "runtime.openot.capacity": "4096",
+        "runtime.openot.enabled": "true",
+        "runtime.openot.fence_mode": "fenced",
+        "runtime.openot.path": "/tmp/trust-fixture-openot-d",
+        "runtime.openot.persistence.backend": "mysql",
+        "runtime.openot.persistence.enabled": "true",
+        "runtime.openot.persistence.mysql.ca_cert_path": "certs/mysql-ca.pem",
+        "runtime.openot.persistence.mysql.connection_url_env": "TRUST_FIXTURE_MYSQL_URL",
+        "runtime.openot.persistence.mysql.database": "fixture_metrics",
+        "runtime.openot.persistence.mysql.tls": "require",
+        "runtime.openot.persistence.queue_capacity": "4096",
+        "runtime.openot.producer_instances.0": "Main.Producer",
+        "runtime.openot.source": "st-fb",
+        "runtime.s7.config_path": "config/s7.fixture.toml",
+        "runtime.s7.enabled": "false",
+        "runtime.watchdog.action": "halt",
+        "runtime.watchdog.enabled": "false",
+        "runtime.watchdog.hang_action": "fault",
+        "runtime.watchdog.timeout_ms": "5000"
+      }
+    ],
+    [
+      "runtime.toml",
+      "[bundle]\nversion = 1\n[resource]\nname = \"Line\"\ncycle_interval_ms = 100\n[runtime.control]\nauth_token = \"test-token-source-0123456789\"\nendpoint = \"tcp://127.0.0.1:29991\"\nmode = \"production\"\ndebug_enabled = false\n[runtime.log]\nlevel = \"info\"\n[runtime.retain]\nmode = \"none\"\nsave_interval_ms = 1000\n[runtime.watchdog]\nenabled = false\ntimeout_ms = 5000\naction = \"halt\"\n[runtime.fault]\npolicy = \"halt\"\n[runtime.cloud]\n[[runtime.cloud.links.transports]]\n[runtime.deploy]\n[runtime.discovery]\ninterfaces = ['']\n[runtime.ads_server]\n[[runtime.ads_server.clients]]\n[runtime.sockets]\nconnect = ['']\nlisten = ['']\n[runtime.openot]\n[runtime.openot.persistence]\n[runtime.openot.persistence.sqlserver]\n",
+      {
+        "runtime.ads_server.allow_unpinned_clients": "true",
+        "runtime.ads_server.clients.0.ams_net_id": "127.0.0.1.2.2",
+        "runtime.ads_server.clients.0.source_ip": "127.0.0.1",
+        "runtime.ads_server.enabled": "false",
+        "runtime.ads_server.insecure_transport": "true",
+        "runtime.cloud.links.transports.0.source": "modbus-tcp://127.0.0.1:502",
+        "runtime.cloud.links.transports.0.target": "modbus-tcp://127.0.0.1:503",
+        "runtime.cloud.links.transports.0.transport": "modbus-tcp",
+        "runtime.cloud.profile": "plant",
+        "runtime.cloud.site": "fixture-site-e",
+        "runtime.deploy.keyring_path": "keys/fixture-deploy.keys",
+        "runtime.deploy.require_signed": "true",
+        "runtime.discovery.advertise": "false",
+        "runtime.discovery.enabled": "false",
+        "runtime.discovery.host_group": "fixture-group",
+        "runtime.discovery.interfaces.0": "test0",
+        "runtime.discovery.service_name": "trust-fixture",
+        "runtime.log.level": "trace",
+        "runtime.openot.capacity": "8192",
+        "runtime.openot.enabled": "true",
+        "runtime.openot.fence_mode": "fenced",
+        "runtime.openot.path": "/tmp/trust-fixture-openot-e",
+        "runtime.openot.persistence.backend": "sqlserver",
+        "runtime.openot.persistence.enabled": "true",
+        "runtime.openot.persistence.sqlserver.ca_cert_path": "certs/sqlserver-ca.pem",
+        "runtime.openot.persistence.sqlserver.connection_url_env": "TRUST_FIXTURE_SQLSERVER_URL",
+        "runtime.openot.persistence.sqlserver.schema": "dbo",
+        "runtime.openot.persistence.sqlserver.tls": "strict",
+        "runtime.openot.source": "heartbeat",
+        "runtime.sockets.connect.0": "127.0.0.1:1502",
+        "runtime.sockets.listen.0": "127.0.0.1:1503"
+      }
+    ],
+    [
+      "runtime.toml",
+      "[bundle]\nversion = 1\n[resource]\nname = \"Line\"\ncycle_interval_ms = 100\n[runtime.control]\nauth_token = \"test-token-source-0123456789\"\nendpoint = \"tcp://127.0.0.1:29991\"\nmode = \"production\"\ndebug_enabled = false\n[runtime.log]\nlevel = \"info\"\n[runtime.retain]\nmode = \"none\"\nsave_interval_ms = 1000\n[runtime.watchdog]\nenabled = false\ntimeout_ms = 5000\naction = \"halt\"\n[runtime.fault]\npolicy = \"halt\"\n[runtime.cloud]\n[[runtime.cloud.links.transports]]\n[runtime.openot]\nproducer_instances = ['']\n[runtime.openot.persistence]\n[runtime.openot.persistence.influxdb3]\n[runtime.observability]\ninclude = ['']\n[[runtime.observability.alerts]]\n",
+      {
+        "runtime.cloud.links.transports.0.source": "opc.tcp://127.0.0.1:4840",
+        "runtime.cloud.links.transports.0.target": "opc.tcp://127.0.0.1:4841",
+        "runtime.cloud.links.transports.0.transport": "opcua",
+        "runtime.cloud.profile": "wan",
+        "runtime.cloud.site": "fixture-site-f",
+        "runtime.fault.policy": "restart",
+        "runtime.log.level": "info",
+        "runtime.observability.alerts.0.above": "90.5",
+        "runtime.observability.alerts.0.below": "5.5",
+        "runtime.observability.alerts.0.debounce_samples": "3",
+        "runtime.observability.alerts.0.hook": "fixture-ops-hook",
+        "runtime.observability.alerts.0.name": "TemperatureBand",
+        "runtime.observability.alerts.0.variable": "Line.Temperature",
+        "runtime.observability.enabled": "true",
+        "runtime.observability.history_path": "history/fixture-history.csv",
+        "runtime.observability.include.0": "Line.Temperature",
+        "runtime.observability.max_entries": "5000",
+        "runtime.observability.mode": "allowlist",
+        "runtime.observability.prometheus_enabled": "false",
+        "runtime.observability.prometheus_path": "/fixture-metrics",
+        "runtime.observability.sample_interval_ms": "1000",
+        "runtime.openot.allow_unfenced_for_proof": "true",
+        "runtime.openot.capacity": "16384",
+        "runtime.openot.enabled": "true",
+        "runtime.openot.fence_mode": "unfenced",
+        "runtime.openot.path": "/tmp/trust-fixture-openot-f",
+        "runtime.openot.persistence.backend": "influxdb3",
+        "runtime.openot.persistence.enabled": "true",
+        "runtime.openot.persistence.flush_interval_ms": "1000",
+        "runtime.openot.persistence.influxdb3.ca_cert_path": "certs/influxdb3-ca.pem",
+        "runtime.openot.persistence.influxdb3.database": "fixture_metrics",
+        "runtime.openot.persistence.influxdb3.host_env": "TRUST_FIXTURE_INFLUX_HOST",
+        "runtime.openot.persistence.influxdb3.max_bytes": "1048576",
+        "runtime.openot.persistence.influxdb3.spool_path": "spool/influxdb3",
+        "runtime.openot.persistence.influxdb3.token_env": "TEST_FIXTURE_ENV_NAME",
+        "runtime.openot.producer_instances.0": "Main.Producer",
+        "runtime.openot.source": "st-fb"
+      }
+    ]
+  ],
+  "active-io": [
+    [
+      "io.toml",
+      "[io]\n[[io.drivers]]\nname = \"analog\"\nenabled = true # keep enabled\n[io.drivers.params]\ninputs = [{ address = \"%IW0\", line = \"GPIO1\" }]\noutputs = [{ address = \"%QW0\", line = \"DAC0\" }]\n",
+      {
+        "io.drivers.0.params.inputs.0.address": "%IW2",
+        "io.drivers.0.params.inputs.0.line": "iio:device0/in_voltage1",
+        "io.drivers.0.params.outputs.0.address": "%QW4",
+        "io.drivers.0.params.outputs.0.line": "iio:device0/out_voltage0",
+        "io.drivers.0.params.outputs.0.initial": "-1500"
+      }
+    ],
+    [
+      "io.toml",
+      "[io]\n[[io.drivers]]\nname = \"counter\"\nenabled = true # keep enabled\n[io.drivers.params]\ninputs = [{address = \"%ID0\", line = \"GPIO7\", mode = \"pulse\"}]\n",
+      {
+        "io.drivers.0.params.inputs.0.mode": "quadrature",
+        "io.drivers.0.params.inputs.0.line": "GPIO5",
+        "io.drivers.0.params.inputs.0.line_b": "GPIO6",
+        "io.drivers.0.params.inputs.0.address": "%ID4"
+      }
+    ],
+    [
+      "io.toml",
+      "[io]\n[[io.drivers]]\nname = \"counter\"\nenabled = true # keep enabled\n[io.drivers.params]\ninputs = [{address = \"%ID0\", line = \"counter0/count0\", mode = \"pulse\"}]\n",
+      {
+        "io.drivers.0.params.inputs.0.edge": "falling"
+      }
+    ],
+    [
+      "io.toml",
+      "[io]\n[[io.drivers]]\nname = \"pwm\"\nenabled = true # keep enabled\n[io.drivers.params]\noutputs = [{address = \"%QW0\", line = \"GPIO4\", frequency_hz = 400}]\n",
+      {
+        "io.drivers.0.params.outputs.0.address": "%QW2",
+        "io.drivers.0.params.outputs.0.frequency_hz": "1000",
+        "io.drivers.0.params.outputs.0.line": "pwmchip0/pwm0",
+        "io.drivers.0.params.outputs.0.initial": "2500"
+      }
+    ],
+    [
+      "io.toml",
+      "[io]\n[[io.drivers]]\nname = \"can\"\nenabled = true # keep enabled\n[io.drivers.params]\nline = \"can0\"\nbitrate = 125000\nreceive = [{address = \"%IB0\", id = 385, length = 2}]\ntransmit = [{address = \"%QB0\", id = 513, length = 2, period_ms = 25}]\n",
+      {
+        "io.drivers.0.params.line": "TWAI0",
+        "io.drivers.0.params.bitrate": "500000",
+        "io.drivers.0.params.rx": "GPIO5",
+        "io.drivers.0.params.tx": "GPIO4",
+        "io.drivers.0.params.on_error": "warn",
+        "io.drivers.0.params.receive.0.address": "%IB2",
+        "io.drivers.0.params.receive.0.id": "419361024",
+        "io.drivers.0.params.receive.0.extended": "true",
+        "io.drivers.0.params.receive.0.length": "4",
+        "io.drivers.0.params.receive.0.timeout_ms": "250",
+        "io.drivers.0.params.transmit.0.address": "%QB4",
+        "io.drivers.0.params.transmit.0.id": "419361025",
+        "io.drivers.0.params.transmit.0.extended": "true",
+        "io.drivers.0.params.transmit.0.length": "3",
+        "io.drivers.0.params.transmit.0.period_ms": "50"
+      }
+    ],
+    [
+      "io.toml",
+      "[io]\n[[io.drivers]]\nname = \"ethercat\"\nenabled = true # keep enabled\n[io.drivers.params]\nadapter = \"mock\"\nmodules = [{model = \"EL1008\", slot = 1, channels = 8}]\nmock_inputs = [\"00\"]\nselected_channels = [\"ethercat.slot1.channel0\"]\n",
+      {
+        "io.drivers.0.params.adapter": "MOCK",
+        "io.drivers.0.params.modules.0.model": "EL1016",
+        "io.drivers.0.params.modules.0.slot": "2",
+        "io.drivers.0.params.modules.0.channels": "16",
+        "io.drivers.0.params.mock_inputs.0": "0A FF",
+        "io.drivers.0.params.selected_channels.0": "ethercat.slot2.channel1",
+        "io.drivers.0.params.mock_latency_ms": "2",
+        "io.drivers.0.params.mock_fail_write": "true",
+        "io.drivers.0.params.mock_fail_read": "true",
+        "io.drivers.0.params.on_error": "warn",
+        "io.drivers.0.params.timeout_ms": "300",
+        "io.drivers.0.params.cycle_warn_ms": "10"
+      }
+    ],
+    [
+      "io.toml",
+      "[io]\n[[io.drivers]]\nname = \"gpio\"\nenabled = true # keep enabled\n[io.drivers.params]\ninputs = [{address = \"%IX0.0\", line = 12}]\noutputs = [{address = \"%QX0.0\", line = 13}]\n",
+      {
+        "io.drivers.0.params.inputs.0.address": "%IX1.4",
+        "io.drivers.0.params.inputs.0.line": "17",
+        "io.drivers.0.params.inputs.0.invert": "true",
+        "io.drivers.0.params.inputs.0.debounce_ms": "15",
+        "io.drivers.0.params.outputs.0.address": "%QX2.3",
+        "io.drivers.0.params.outputs.0.line": "27",
+        "io.drivers.0.params.outputs.0.invert": "true",
+        "io.drivers.0.params.outputs.0.initial": "true",
+        "io.drivers.0.params.backend": "sysfs",
+        "io.drivers.0.params.sysfs_base": "./gpio-test"
+      }
+    ],
+    [
+      "io.toml",
+      "[io]\n[[io.drivers]]\nname = \"gpio\"\nenabled = true # keep enabled\n[io.drivers.params]\nbackend = \"sysfs\"\ninputs = [{address = \"%IX0.0\", pin = 5}]\noutputs = [{address = \"%QX0.0\", pin = 6}]\n",
+      {
+        "io.drivers.0.params.backend": "chardev",
+        "io.drivers.0.params.chip": "/dev/gpiochip4",
+        "io.drivers.0.params.inputs.0.pin": "19",
+        "io.drivers.0.params.outputs.0.pin": "22"
+      }
+    ],
+    [
+      "io.toml",
+      "[io]\n[[io.drivers]]\nname = \"gpio\"\nenabled = true # keep enabled\n[io.drivers.params]\ninputs = [{address = \"%IX0.0\", line = \"GPIO9\"}]\noutputs = [{address = \"%QX0.0\", line = \"GPIO18\"}]\n",
+      {
+        "io.drivers.0.params.inputs.0.line": "GPIO4",
+        "io.drivers.0.params.outputs.0.line": "19"
+      }
+    ],
+    [
+      "io.toml",
+      "[io]\n[[io.drivers]]\nname = \"loopback\"\nenabled = true # keep enabled\n[io.drivers.params]\nmode = \"mirror\"\n",
+      {
+        "io.drivers.0.params.mode": "hold_last",
+        "io.drivers.0.params.input_count": "32",
+        "io.drivers.0.params.output_count": "16",
+        "io.drivers.0.params.scan_period_ms": "25"
+      }
+    ],
+    [
+      "io.toml",
+      "[io]\n[[io.drivers]]\nname = \"simulated\"\nenabled = true # keep enabled\n[io.drivers.params]\nmode = \"static\"\n",
+      {
+        "io.drivers.0.params.mode": "counter",
+        "io.drivers.0.params.input_count": "16",
+        "io.drivers.0.params.output_count": "12",
+        "io.drivers.0.params.scan_period_ms": "50"
+      }
+    ]
+  ],
+  "active-modbus": [
+    [
+      "io.toml",
+      "[io]\n[[io.drivers]]\nname = \"modbus-tcp\"\nenabled = true # keep enabled\n[io.drivers.params]\naddress = \"127.0.0.1:15020\"\n",
+      {
+        "io.drivers.0.params.address": "127.0.0.1:15021",
+        "io.drivers.0.params.input_function": "read_holding_registers",
+        "io.drivers.0.params.output_function": "write_single_register",
+        "io.drivers.0.params.input_start": "120",
+        "io.drivers.0.params.output_start": "260",
+        "io.drivers.0.params.unit_id": "13",
+        "io.drivers.0.params.on_error": "warn",
+        "io.drivers.0.params.timeout_ms": "750",
+        "io.drivers.0.params.vendor_name": "Bench",
+        "io.drivers.0.params.revision": "1.2",
+        "io.drivers.0.params.product_code": "PLC"
+      }
+    ],
+    [
+      "io.toml",
+      "[io]\n[[io.drivers]]\nname = \"modbus-tcp\"\nenabled = true # keep enabled\n[io.drivers.params]\naddress = \"127.0.0.1:15021\"\ninput_points = [{address = 10, image_offset = 0, data_type = \"u16\"}]\noutput_points = [{address = 20, image_offset = 0, data_type = \"u16\"}]\n",
+      {
+        "io.drivers.0.params.input_points.0.name": "Level",
+        "io.drivers.0.params.input_points.0.address": "14",
+        "io.drivers.0.params.input_points.0.image_offset": "4",
+        "io.drivers.0.params.input_points.0.data_type": "i32",
+        "io.drivers.0.params.input_points.0.function": "read_holding_registers",
+        "io.drivers.0.params.input_points.0.scale": "2.5",
+        "io.drivers.0.params.input_points.0.offset": "-10",
+        "io.drivers.0.params.input_points.0.byte_order": "little",
+        "io.drivers.0.params.input_points.0.word_order": "little",
+        "io.drivers.0.params.output_points.0.name": "Valve",
+        "io.drivers.0.params.output_points.0.address": "26",
+        "io.drivers.0.params.output_points.0.image_offset": "4",
+        "io.drivers.0.params.output_points.0.data_type": "i32",
+        "io.drivers.0.params.output_points.0.function": "write_multiple_registers",
+        "io.drivers.0.params.output_points.0.scale": "2.5",
+        "io.drivers.0.params.output_points.0.offset": "-10",
+        "io.drivers.0.params.output_points.0.byte_order": "little",
+        "io.drivers.0.params.output_points.0.word_order": "little"
+      }
+    ],
+    [
+      "io.toml",
+      "[io]\n[[io.drivers]]\nname = \"modbus-tcp\"\nenabled = true # keep enabled\n[io.drivers.params]\naddress = \"127.0.0.1:15021\"\ninput_points = [{address = 15, image_offset = 0, data_type = \"bool\",function = \"read_coils\"}]\noutput_points = [{address = 29, image_offset = 0, data_type = \"bool\",function = \"write_single_coil\"}]\n",
+      {
+        "io.drivers.0.params.input_points.0.image_bit": "4",
+        "io.drivers.0.params.output_points.0.image_bit": "5",
+        "io.drivers.0.params.input_points.0.function": "read_discrete_inputs",
+        "io.drivers.0.params.output_points.0.function": "write_multiple_coils"
+      }
+    ]
+  ],
+  "active-mqtt": [
+    [
+      "io.toml",
+      "[io]\n[[io.drivers]]\nname = \"mqtt\"\nenabled = true # keep enabled\n[io.drivers.params]\nbroker = \"127.0.0.1:1883\"\ntopic_in = \"bench/a\"\ntopic_out = \"bench/b\"\n",
+      {
+        "io.drivers.0.params.broker": "mqtt://127.0.0.1:21883",
+        "io.drivers.0.params.username": "fixture",
+        "io.drivers.0.params.password": "synthetic-fixture-only",
+        "io.drivers.0.params.client_id": "bench-a",
+        "io.drivers.0.params.allow_insecure_remote": "true",
+        "io.drivers.0.params.topic_in": "bench/c",
+        "io.drivers.0.params.topic_out": "bench/d",
+        "io.drivers.0.params.keep_alive_s": "15",
+        "io.drivers.0.params.on_error": "warn",
+        "io.drivers.0.params.reconnect_ms": "750",
+        "io.drivers.0.params.stale_after_ms": "4000"
+      }
+    ],
+    [
+      "io.toml",
+      "[io]\n[[io.drivers]]\nname = \"mqtt\"\nenabled = true # keep enabled\n[io.drivers.params]\nbroker = \"127.0.0.1:1883\"\ntls_alpn = [\"old-protocol\"]\ntopic_in = \"bench/a\"\ntopic_out = \"bench/b\"\n",
+      {
+        "io.drivers.0.params.broker": "mqtts://localhost:28883",
+        "io.drivers.0.params.tls": "true",
+        "io.drivers.0.params.tls_ca_path": "cert/ca.pem",
+        "io.drivers.0.params.tls_client_cert_path": "cert/client.pem",
+        "io.drivers.0.params.tls_client_key_path": "cert/client.key",
+        "io.drivers.0.params.tls_alpn.0": "mqtt"
+      }
+    ],
+    [
+      "io.toml",
+      "[io]\n[[io.drivers]]\nname = \"mqtt\"\nenabled = true # keep enabled\n[io.drivers.params]\nbroker = \"127.0.0.1:1883\"\nmappings = [{direction = \"read\", tag = \"MainInstance.OldInput\", topic = \"bench/input\"}]\n",
+      {
+        "io.drivers.0.params.mappings.0.direction": "write",
+        "io.drivers.0.params.mappings.0.tag": "MainInstance.Power",
+        "io.drivers.0.params.mappings.0.topic": "bench/output"
+      }
+    ],
+    [
+      "io.toml",
+      "[io]\n[[io.drivers]]\nname = \"mqtt\"\nenabled = true # keep enabled\n[io.drivers.params]\nbroker = \"127.0.0.1:1883\"\ninput_points = [{data_type = \"u16\", image_offset=0, topic=\"before/in\", payload_format = \"text\"}]\noutput_points = [{data_type=\"u16\",image_offset=0,topic=\"before/out\",payload_format=\"text\"}]\n",
+      {
+        "io.drivers.0.params.input_points.0.image_offset": "2",
+        "io.drivers.0.params.input_points.0.data_type": "i32",
+        "io.drivers.0.params.input_points.0.payload_format": "binary_be",
+        "io.drivers.0.params.input_points.0.topic": "bench/input",
+        "io.drivers.0.params.input_points.0.scale": "2.5",
+        "io.drivers.0.params.input_points.0.offset": "-10",
+        "io.drivers.0.params.output_points.0.image_offset": "2",
+        "io.drivers.0.params.output_points.0.data_type": "i32",
+        "io.drivers.0.params.output_points.0.payload_format": "binary_le",
+        "io.drivers.0.params.output_points.0.topic": "bench/output",
+        "io.drivers.0.params.output_points.0.scale": "2.5",
+        "io.drivers.0.params.output_points.0.offset": "-10"
+      }
+    ],
+    [
+      "io.toml",
+      "[io]\n[[io.drivers]]\nname = \"mqtt\"\nenabled = true # keep enabled\n[io.drivers.params]\nbroker = \"127.0.0.1:1883\"\ninput_points = [{data_type=\"bool\",image_offset=0,topic=\"before/in\"}]\noutput_points = [{data_type=\"bool\",image_offset=0,topic=\"before/out\"}]\n",
+      {
+        "io.drivers.0.params.input_points.0.image_bit": "4",
+        "io.drivers.0.params.output_points.0.image_bit": "2"
+      }
+    ],
+    [
+      "io.toml",
+      "[io]\n[[io.drivers]]\nname = \"mqtt\"\nenabled = true # keep enabled\n[io.drivers.params]\nbroker = \"127.0.0.1:1883\"\noutput_points = [{data_type=\"bool\",image_bit=0,image_offset=0,topic=\"bench/out\"}]\n",
+      {
+        "io.drivers.0.params.output_points.0.metric_name": "PumpRun",
+        "io.drivers.0.params.sparkplug.enabled": "true",
+        "io.drivers.0.params.sparkplug.birth_death_seq": "10",
+        "io.drivers.0.params.sparkplug.edge_node_id": "PLC",
+        "io.drivers.0.params.sparkplug.group_id": "Cell",
+        "io.drivers.0.params.sparkplug.namespace": "spBv1.0",
+        "io.drivers.0.params.sparkplug.spec_version": "3.0.0"
+      }
+    ]
+  ]
+}

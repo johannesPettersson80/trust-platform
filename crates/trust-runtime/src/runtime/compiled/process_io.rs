@@ -1,11 +1,11 @@
 //! The process I/O of a compiled program on a computer (specification 44 §8.8): the drivers of
-//! `io.toml` read the input image and drive the output image of the compiled cycle, in their order,
-//! as they do for the bytecode engine (`io_subsystem.rs`), a driver with MQTT mappings with the
-//! bytes that the tags bind past the program's own image (§13.3) after it. Each driver of `io.toml`
-//! runs its link (specification 42, §2): a link the program switched off is neither read nor
-//! written, and each read and write is timed (§4 items 6 and 8). The `Comm.Link` blocks reach the
-//! drivers at the access points as a scan starts, which switches the links, and after the inputs (§4
-//! items 1 and 6), while the cycle holds the process I/O, through the drivers' shared list.
+//! `io.toml` sample at the cycle's PLC time and drive the output image of the compiled cycle, in their
+//! order, a driver with MQTT mappings with the bytes that the tags bind past the program's own image
+//! (§13.3) after it. Each driver of `io.toml` runs its link (specification 42, §2): a link the program
+//! switched off is neither read nor written, and each read and write is timed (§4 items 6 and 8). The
+//! `Comm.Link` blocks reach the drivers at the access points as a scan starts, which switches the
+//! links, and after the inputs (§4 items 1 and 6), while the cycle holds the process I/O, through the
+//! drivers' shared list.
 
 use std::collections::TryReserveError;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -22,7 +22,7 @@ use super::tags::{lock, ExtraImages, HeldOutput, SharedExtraImages};
 use super::CompiledRuntime;
 use crate::error::RuntimeError;
 use crate::io::{IdentifyHandle, ImageBit, InputOverlap, IoAddress, IoDriver, IoDriverStatus};
-use crate::value::Value;
+use crate::value::{Duration, Value};
 
 /// The drivers of `io.toml`, in their order, which the process I/O reads and drives and the
 /// `Comm.Link` blocks switch off as a scan starts and test after its inputs (specification 42, §4
@@ -79,19 +79,18 @@ impl HostIo {
         lock_drivers(&self.drivers).push(IoDriverEntry::new(name.into(), None, driver));
     }
 
-    /// Adds the `io.toml` driver `driver` named `name`, which runs the link `link` (specification
-    /// 42, §2), after the others, switched on.
-    pub(crate) fn add_driver_with_link(
+    /// Adds the driver `driver` named `name`, which runs the link `link` (specification 42, §2) with
+    /// the settings that `io.toml` numbers `settings`, after the others, switched on.
+    pub(crate) fn add_configured_driver(
         &mut self,
         name: impl Into<SmolStr>,
-        link: impl Into<SmolStr>,
+        link: Option<SmolStr>,
+        settings: Option<u64>,
         driver: Box<dyn IoDriver>,
     ) {
-        lock_drivers(&self.drivers).push(IoDriverEntry::new(
-            name.into(),
-            Some(link.into()),
-            driver,
-        ));
+        let mut entry = IoDriverEntry::new(name.into(), link, driver);
+        entry.settings = settings;
+        lock_drivers(&self.drivers).push(entry);
     }
 
     /// Stops using every driver.
@@ -184,16 +183,20 @@ impl ProcessIo for HostIo {
     /// Each driver whose link is not switched off reads its inputs into the image, and the extra
     /// input bytes after it, in turn, timed; the first failure ends the read.
     fn read_inputs(&mut self, image: &mut [u8]) -> Result<(), RuntimeError> {
+        self.read_inputs_at(image, Duration::ZERO)
+    }
+
+    fn read_inputs_at(&mut self, image: &mut [u8], now: Duration) -> Result<(), RuntimeError> {
         let drivers = Arc::clone(&self.drivers);
         let mut drivers = lock_drivers(&drivers);
         let extra = Arc::clone(&self.extra);
         let mut extra = lock(&extra);
         let own = image.len();
         if extra.inputs.is_empty() {
-            return io_subsystem::read_inputs(&mut drivers, image, own);
+            return io_subsystem::read_inputs(&mut drivers, image, own, now);
         }
         join(&mut self.joined, image, own, &extra.inputs);
-        let result = io_subsystem::read_inputs(&mut drivers, &mut self.joined, own);
+        let result = io_subsystem::read_inputs(&mut drivers, &mut self.joined, own, now);
         let (own, past) = self.joined.split_at(own);
         image.copy_from_slice(own);
         extra.inputs.copy_from_slice(past);
@@ -227,10 +230,7 @@ impl ProcessIo for HostIo {
     fn driver_health(&self) -> Vec<IoDriverStatus> {
         lock_drivers(&self.drivers)
             .iter()
-            .map(|entry| IoDriverStatus {
-                name: entry.name.clone(),
-                health: entry.driver.health(),
-            })
+            .map(IoDriverEntry::status)
             .collect()
     }
 }

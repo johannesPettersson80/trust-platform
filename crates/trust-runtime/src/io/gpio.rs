@@ -97,8 +97,8 @@ impl GpioDriver {
     pub(crate) fn declared_input_bytes(
         params: &toml::Value,
     ) -> Result<Vec<std::ops::Range<usize>>, RuntimeError> {
-        let bytes = GpioConfig::parse(params)?
-            .inputs
+        let bytes = Self::configuration_lines(params)?
+            .0
             .iter()
             .map(|entry| map_bit(&entry.address).map(|(byte, _)| byte..byte + 1))
             .collect::<Result<Vec<_>, _>>()?;
@@ -178,6 +178,11 @@ impl IoDriver for GpioDriver {
         }
         self.health = IoDriverHealth::Ok;
         Ok(())
+    }
+
+    /// Without a channel there is nothing to read or write.
+    fn is_idle(&self) -> bool {
+        self.inputs.is_empty() && self.outputs.is_empty()
     }
 
     fn health(&self) -> IoDriverHealth {
@@ -263,27 +268,29 @@ fn map_bit(address: &IoAddress) -> Result<(usize, u8), RuntimeError> {
     Ok((address.byte as usize, address.bit))
 }
 
+/// The bit of the output image that a line drives. One past the image is off: no variable of the
+/// program uses it (specification 11 §6.5, "An address that the program does not use").
 fn read_bit(buffer: &[u8], byte: usize, bit: u8) -> Result<bool, RuntimeError> {
     if bit > 7 {
         return Err(invalid_gpio("gpio bit index must be between 0 and 7"));
     }
-    let Some(byte_val) = buffer.get(byte) else {
-        return Err(invalid_gpio("gpio mapping outside output buffer"));
-    };
-    Ok((byte_val & (1 << bit)) != 0)
+    Ok(buffer
+        .get(byte)
+        .is_some_and(|byte_val| byte_val & (1 << bit) != 0))
 }
 
+/// Writes what a line read to its bit of the input image. One past the image goes nowhere, as an
+/// output past it is off.
 fn write_bit(buffer: &mut [u8], byte: usize, bit: u8, value: bool) -> Result<(), RuntimeError> {
     if bit > 7 {
         return Err(invalid_gpio("gpio bit index must be between 0 and 7"));
     }
-    let Some(byte_val) = buffer.get_mut(byte) else {
-        return Err(invalid_gpio("gpio mapping outside input buffer"));
-    };
-    if value {
-        *byte_val |= 1 << bit;
-    } else {
-        *byte_val &= !(1 << bit);
+    if let Some(byte_val) = buffer.get_mut(byte) {
+        if value {
+            *byte_val |= 1 << bit;
+        } else {
+            *byte_val &= !(1 << bit);
+        }
     }
     Ok(())
 }

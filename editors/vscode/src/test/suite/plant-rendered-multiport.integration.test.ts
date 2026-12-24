@@ -481,24 +481,24 @@ async function toggleEngineeringDetails(
 }
 
 async function saveAndReopenPlant(session: RenderedPlantSession): Promise<void> {
-  const clicked = await session.inner("var panel=d.querySelector('aside[aria-label=\"Plant properties\"]');var save=panel&&[...panel.querySelectorAll('button')].find((candidate)=>(candidate.textContent||'').trim()==='Save');if(!save||save.disabled)return 'NOT_READY';save.click();return 'SAVED';");
+  const clicked = await session.inner("var panel=d.querySelector('.plant-window');var save=panel&&[...panel.querySelectorAll('button')].find((candidate)=>(candidate.textContent||'').trim()==='Save');if(!save||save.disabled)return 'NOT_READY';save.click();return 'SAVED';");
   assert.strictEqual(clicked, "SAVED", "the valid multiport plant should be ready for a real save");
   await pollValue(
     "saved plant draft to close",
-    async () => session.inner("var panel=d.querySelector('aside[aria-label=\"Plant properties\"]');return panel?'OPEN':'CLOSED';"),
+    async () => session.inner("var panel=d.querySelector('.plant-window');return panel?'OPEN':'CLOSED';"),
     (value) => value === "CLOSED",
     20_000
   );
   await pollValue(
     "persisted plant node to reopen",
-    async () => session.inner("var node=[...d.querySelectorAll('.react-flow__node')].find((candidate)=>(candidate.textContent||'').includes('New simulated plant')&&!(candidate.textContent||'').includes('DRAFT'));if(!node)return 'WAIT';node.dispatchEvent(new node.ownerDocument.defaultView.MouseEvent('click',{bubbles:true}));return 'CLICKED';"),
+    async () => session.inner("var node=[...d.querySelectorAll('.card .cover')].find((candidate)=>(candidate.closest('.card').textContent||'').includes('New simulated plant'));if(!node)return 'WAIT';node.dispatchEvent(new node.ownerDocument.defaultView.MouseEvent('click',{bubbles:true}));return 'CLICKED';"),
     (value) => value === "CLICKED",
     20_000
   );
   await pressConfigurePlant(session.inner);
   await pollValue(
     "persisted plant editor",
-    async () => session.inner("var panel=d.querySelector('aside[aria-label=\"Plant properties\"]');return (panel?.textContent||'').includes('Configure plant')?'OPEN':'WAIT';"),
+    async () => session.inner("var panel=d.querySelector('.plant-window');return panel&&panel.querySelector('select[name=plant-model]')?'OPEN':'WAIT';"),
     (value) => value === "OPEN",
     20_000
   );
@@ -515,13 +515,13 @@ async function captureMultiportEvidence(
   session: RenderedPlantSession,
   model: "robot_joint" | "state_space"
 ): Promise<void> {
-  const surface = JSON.parse(await session.inner("var panel=d.querySelector('[data-plant-layout=main-canvas]');var rect=panel?.getBoundingClientRect();return JSON.stringify({clientWidth:panel?.clientWidth,scrollWidth:panel?.scrollWidth,overflowX:Boolean(panel&&panel.scrollWidth>panel.clientWidth+1),left:rect&&Math.round(rect.left),right:rect&&Math.round(rect.right),portCount:d.querySelectorAll('select[data-plant-port-direction]').length});"));
+  const surface = JSON.parse(await session.inner("var panel=d.querySelector('.plant-window');var rect=panel?.getBoundingClientRect();return JSON.stringify({clientWidth:panel?.clientWidth,scrollWidth:panel?.scrollWidth,overflowX:Boolean(panel&&panel.scrollWidth>panel.clientWidth+1),left:rect&&Math.round(rect.left),right:rect&&Math.round(rect.right),portCount:d.querySelectorAll('select[data-plant-port-direction]').length});"));
   assert.strictEqual(surface.overflowX, false, `${model} multiport editor must not overflow horizontally: ${JSON.stringify(surface)}`);
   const screenshot = process.env.TRUST_PLANT_RENDERED_SCREENSHOT?.trim();
   if (!screenshot) return;
   const captureStartingConditions = model === "robot_joint"
     && process.env.TRUST_PLANT_RENDERED_CAPTURE_SECTION === "starting_conditions";
-  const capturePosition = JSON.parse(await session.inner(`var panel=d.querySelector('[data-plant-layout=main-canvas]');var target=d.querySelector('[data-plant-setup-section=${captureStartingConditions ? "starting-conditions" : "connections"}]');if(panel&&target)panel.scrollTop=Math.max(0,target.offsetTop-70);return JSON.stringify({scrollTop:panel?.scrollTop,targetTop:target?.getBoundingClientRect().top,panelTop:panel?.getBoundingClientRect().top});`));
+  const capturePosition = JSON.parse(await session.inner(`var panel=d.querySelector('.plant-window');var target=d.querySelector('[data-plant-setup-section=${captureStartingConditions ? "starting-conditions" : "connections"}]');if(panel&&target)panel.scrollTop=Math.max(0,target.offsetTop-70);return JSON.stringify({scrollTop:panel?.scrollTop,targetTop:target?.getBoundingClientRect().top,panelTop:panel?.getBoundingClientRect().top});`));
   await sleep(250);
   captureRenderedWorkbench(screenshot);
   const evidencePath = screenshot.toLowerCase().endsWith(".png")
@@ -544,9 +544,9 @@ async function captureStartingConditionsEvidence(
 ): Promise<void> {
   const screenshot = process.env.TRUST_PLANT_RENDERED_SCREENSHOT?.trim();
   if (!screenshot || process.env.TRUST_PLANT_RENDERED_CAPTURE_MODEL !== model) return;
-  const surface = JSON.parse(await session.inner("var panel=d.querySelector('[data-plant-layout=main-canvas]');var rect=panel?.getBoundingClientRect();return JSON.stringify({clientWidth:panel?.clientWidth,scrollWidth:panel?.scrollWidth,overflowX:Boolean(panel&&panel.scrollWidth>panel.clientWidth+1),left:rect&&Math.round(rect.left),right:rect&&Math.round(rect.right)});"));
+  const surface = JSON.parse(await session.inner("var panel=d.querySelector('.plant-window');var rect=panel?.getBoundingClientRect();return JSON.stringify({clientWidth:panel?.clientWidth,scrollWidth:panel?.scrollWidth,overflowX:Boolean(panel&&panel.scrollWidth>panel.clientWidth+1),left:rect&&Math.round(rect.left),right:rect&&Math.round(rect.right)});"));
   assert.strictEqual(surface.overflowX, false, `${model} Starting conditions must not overflow horizontally: ${JSON.stringify(surface)}`);
-  const capturePosition = JSON.parse(await session.inner("var panel=d.querySelector('[data-plant-layout=main-canvas]');var target=d.querySelector('[data-plant-setup-section=starting-conditions]');if(panel&&target)panel.scrollTop=Math.max(0,target.offsetTop-70);return JSON.stringify({scrollTop:panel?.scrollTop,targetTop:target?.getBoundingClientRect().top,panelTop:panel?.getBoundingClientRect().top});"));
+  const capturePosition = JSON.parse(await session.inner("var panel=d.querySelector('.plant-window');var target=d.querySelector('[data-plant-setup-section=starting-conditions]');if(panel&&target)panel.scrollTop=Math.max(0,target.offsetTop-70);return JSON.stringify({scrollTop:panel?.scrollTop,targetTop:target?.getBoundingClientRect().top,panelTop:panel?.getBoundingClientRect().top});"));
   await sleep(250);
   captureRenderedWorkbench(screenshot);
   const evidencePath = screenshot.toLowerCase().endsWith(".png")

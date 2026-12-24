@@ -150,6 +150,7 @@ fn connect(
             expr: format!("{area}.{}.{}", rust_field(instance), member.field()),
             ty: member.ty,
             is_ref: false,
+            shares: lowerer.model.program_shares(program, member),
         }
     };
     match &connection.end {
@@ -241,6 +242,7 @@ fn assign(
         } else {
             let copy = lowerer.whole_copy(target.ty, &target.reference(), &source.reference());
             lowerer.line(&copy);
+            lowerer.after_write(target);
         }
         return Ok(());
     }

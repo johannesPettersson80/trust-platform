@@ -1,3 +1,4 @@
+use crate::deployment::program_store::Payload;
 use crate::error::RuntimeError;
 use crate::scheduler::{ReloadClaim, ResourceCommand};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -55,7 +56,7 @@ fn keep_online_change(state: &ControlState, image: &[u8]) -> reload_rules::Kept 
     let Some(root) = state.project_root.as_deref() else {
         return reload_rules::Kept::InMemory;
     };
-    match crate::deployment::program_store::install(root, Vec::new(), image) {
+    match crate::deployment::program_store::install(root, Payload::default(), image) {
         Ok(identity) => reload_rules::Kept::Installed(identity),
         Err(error) => reload_rules::Kept::NotInstalled(error.to_string()),
     }

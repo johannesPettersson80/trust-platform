@@ -231,13 +231,12 @@ async function main(): Promise<void> {
       : {}),
   };
   const renderedTestFullTitles = [
-    "Hardware canvas renders hardware and protocol ownership without implying live cloud links",
     "Rendered example open recovery CPEX-009 retries the same copied destination from the real notification",
     "Rendered retained lesson projects CPEX-012 selected lesson detail offers Open existing project",
     "Rendered retained lesson projects CPEX-012 a lesson copy that the window could not open counts and reopening needs the language server answer",
     "Rendered one-click example open CPEX-014 Open lesson and Open example open their own copy in one click",
     "Rendered plant editor CPFIX-003 rendered full candidate preservation",
-    "Rendered plant editor G35 a saved plant opens in the shared inspector, and Configure plant opens its editor",
+    "Rendered plant editor G35 a saved plant opens in the panel beside the canvas, and Settings opens its window",
     "Rendered plant editor CPFIX-006 rendered robot optional defaults preserve blank parameters",
     "Rendered plant editor CPFIX-006 rendered omitted initial state remains editable and omission-preserving",
     "Control Studio three-page workflow opens recorded data from its visible button and stops for model review without starting a runtime",

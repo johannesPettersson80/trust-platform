@@ -1,432 +1,547 @@
-// The panel shell: the toolbar above the canvas or the list, the inspector of the selected item, a
-// runtime's right-click menu, the issues list, the Add dialog, and the form pane an action reply
-// opens, all drawn from the view model Rust returns (design §4.5 D1, D2 and D3). `App` holds only
-// view state — the open right-hand pane and whether the canvas or the list is shown — and computes
-// no label, state, enabled flag or count: every one of those is a field of the view, drawn as given.
-// Only one right-hand pane is open at a time, and Escape closes it (specification 25 §5.11). It
-// passes the host's saved item positions to the canvas and posts the positions a drag produces, so
-// the host keeps them for the project (specification 25 §5.11, D2), it opens the Add dialog from the
-// `ui` op that `+ Add`, a runtime's `Add connection` slot and its menu carry (§5.14), and it opens
-// and closes the form pane from the host's replies, so a result appears in the pane that started it
-// (§5.13, D3). It opens a browse pane from the `ui` op a browse carries and draws the ADS tag browser or
-// the browse tree that Rust's view says; every action goes through one handler, which carries out the
-// `ui` ops and posts the rest with the values their pane gives (design §4.5 D5 and D5b). It opens the
-// Discover pane from the toolbar's Discover action and draws the search that the host's `discover` view
-// gives (design §4.5 D4).
+// The Devices & Connections panel (specification 25 §5.11): the toolbar, the canvas or
+// the list, the panel of the chosen item, and the window that adds something. It keeps what the
+// user looks at and typed; everything that is shown or done comes from Rust.
 
 import React from "react";
 
-import { AddDialog as AddDialogPane } from "./AddDialog";
-import type { AddDialog } from "./addTypes";
-import { AdsTagBrowser } from "./AdsTagBrowser";
+import { Actions } from "./ActionButton";
+import { ActivityView } from "./ActivityView";
+import { AddWindow } from "./AddWindow";
+import type { Bridge, Memory } from "./bridge";
 import { BrowsePane } from "./BrowsePane";
-import { Canvas } from "./Canvas";
-import { ContextMenu } from "./ContextMenu";
-import { DiscoverPane } from "./DiscoverPane";
-import { FormView, formPaneName, type FormValues } from "./FormView";
-import type { ActReply, Form } from "./formTypes";
-import { Inspector } from "./Inspector";
-import { IssuesList } from "./IssuesList";
+import { Canvas, NO_MEMORY, type Reveal } from "./canvas/Canvas";
+import { type Looking, type Shell, useEngine } from "./engine";
+import { type Equipment, equipmentAfter, equipmentName, EquipmentPanel } from "./EquipmentPanel";
+import { type Drafts, FormView } from "./FormView";
+import type { Form } from "./formTypes";
+import { BottomBar, SidePanel, Waiting, WIDTH } from "./Frame";
+import { IssuesPanel } from "./IssuesPanel";
+import { chosenItem, ItemPanel, type Tab } from "./ItemPanel";
 import { ListView } from "./ListView";
-import type { Point } from "./layout";
-import { appStyle, bodyStyle, formPaneStyle } from "./styles";
-import { addPaneStyle } from "./styles/addDialog";
-import { browsePaneStyle } from "./styles/browse";
+import { ItemMenu, type MenuAt } from "./Menu";
+import { PlantWindow } from "./plant/PlantWindow";
+import { ProjectPanel } from "./ProjectPanel";
+import { SearchOptions } from "./SearchOptions";
+import type { SettingsDrafts } from "./settings";
+import { SettingsView } from "./SettingsView";
+import { Shelf } from "./Shelf";
+import type { TypedTargets } from "./shelfTypes";
 import { Toolbar } from "./Toolbar";
-import type {
-  Action,
-  BrowseView,
-  DevicesView,
-  DiscoverView,
-  Inspector as InspectorModel,
-  PanelView,
-  Runtime,
-} from "./types";
+import type { Action, PaneRequest } from "./types";
 
-/** The graph fields the canvas draws, taken from `Canvas`'s own props so the two always agree. */
-type CanvasGraph = Pick<
-  React.ComponentProps<typeof Canvas>,
-  "summary" | "banner" | "devices" | "links" | "mesh"
->;
-
-/**
- * The view the shell hands on: the fields it mirrors for the toolbar (`DevicesView`) plus the graph
- * the canvas draws and the Add dialog every view carries as `add` (specification 25 §5.14). The
- * graph fields are the canvas's own props, so the shell adds no shape of its own; each is present
- * only when Rust gives it.
- */
-type ShellView = DevicesView & CanvasGraph & { add?: AddDialog };
-
-/** The one open right-hand pane: the inspector of an item, a runtime's right-click menu, the issues
- * list, the Add dialog, a browse pane, the Discover pane, or the form a `form.open` reply opened. */
-type OpenPane =
-  | { kind: "inspector"; id: string }
-  | { kind: "menu"; id: string; x: number; y: number }
+/** What the right side shows. */
+type Side =
+  | { kind: "item"; id: string; tab: Tab; find?: string }
+  | { kind: "project" }
+  | { kind: "form"; form: Form; back?: string }
+  | { kind: "browse"; back?: string }
   | { kind: "issues" }
-  | { kind: "add" }
-  | { kind: "browse" }
-  | { kind: "discover" }
-  | { kind: "form"; form: Form };
+  | { kind: "equipment" }
+  | { kind: "search_options" };
 
-/** Whether an action's `ui` op opens the pane `pane` in the panel's own view (design §2.1). */
-function opensPane(action: Action, pane: string): boolean {
-  const op = action.op;
-  return op.kind === "ui" && op.ui.kind === "open" && op.ui.pane?.kind === pane;
+/** How many found things that were put aside the panel remembers. */
+const MOST_PUT_ASIDE = 200;
+
+/** The window that adds something, for one runtime when it was opened from that runtime. */
+interface Adding {
+  runtime?: string;
+  form?: Form;
 }
 
-/** Whether an action opens the Add dialog in the panel's own view (specification 25 §5.14). */
-function opensAddDialog(action: Action): boolean {
-  return opensPane(action, "add");
+/** The window that sets up a simulated plant; each opening reads the plant again. */
+interface Planting {
+  runtime: string;
+  plant?: string;
+  opening: number;
 }
 
-/** Whether an action closes the open pane in the panel's own view (`ui` op `close_inspector`). */
-function closesPane(action: Action): boolean {
-  return action.op.kind === "ui" && action.op.ui.kind === "close_inspector";
-}
+export function App({ bridge }: { bridge: Bridge }) {
+  const [memory, setMemory] = React.useState<Memory>({});
+  const [query, setQuery] = React.useState("");
+  const [side, setSide] = React.useState<Side | undefined>(undefined);
+  const [adding, setAdding] = React.useState<Adding | undefined>(undefined);
+  const [planting, setPlanting] = React.useState<Planting | undefined>(undefined);
+  /** The equipment of an HMI page whose connections are open beside the devices. */
+  const [equipment, setEquipment] = React.useState<Equipment | undefined>(undefined);
+  const [reveal, setReveal] = React.useState<Reveal | undefined>(undefined);
+  const [menu, setMenu] = React.useState<MenuAt | undefined>(undefined);
+  /** What the user typed into the forms, so that a look at another item loses nothing. */
+  const drafts = React.useRef<Drafts>(new Map()).current;
+  const settingsDrafts = React.useRef<SettingsDrafts>(new Map()).current;
+  /** The addresses that the user typed for a search. */
+  const [targets, setTargets] = React.useState<TypedTargets>({ hosts: "", cidr: "" });
+  const selected = side?.kind === "item" ? side.id : undefined;
+  const hidden = memory.hidden ?? [];
+  const looking: Looking = {
+    search: query,
+    hidden_protocols: hidden,
+    selected,
+    adding_to: adding?.runtime,
+    look_around: true,
+    dismissed: memory.dismissed ?? [],
+    search_options: side?.kind === "search_options",
+  };
 
-/**
- * The pane name Rust gives the pane that started an action, so a notice, a pending action and a
- * `close_pane` are routed to it (`actions/mod.rs` `pane`, specification 25 §5.13).
- */
-function paneName(pane: OpenPane, browseId: string | undefined): string {
-  switch (pane.kind) {
-    case "inspector":
-      return `inspector:${pane.id}`;
-    case "form":
-      return formPaneName(pane.form);
-    case "browse":
-      return browseId ?? pane.kind;
-    default:
-      return pane.kind;
-  }
-}
-
-/** The shell does not keep a form's values itself: a chosen button posts the values it holds. */
-function ignoreFormValues(): void {
-  // Nothing to do: `FormView` posts its own values with the chosen button.
-}
-
-/** Finds the inspector of the item with this identity, whichever kind of item it is. */
-function inspectorFor(view: ShellView, id: string): InspectorModel | undefined {
-  for (const computer of view.computers) {
-    if (computer.id === id) {
-      return computer.inspector;
+  const remember = (change: Memory) => {
+    const next = { ...memory, ...change };
+    setMemory(next);
+    bridge.remember(next);
+  };
+  const select = (id: string | undefined) =>
+    setSide((current) =>
+      id === undefined
+        ? undefined
+        : {
+            kind: "item",
+            id,
+            tab: current?.kind === "item" && current.id === id ? current.tab : "overview",
+          },
+    );
+  const show = (item: string, tab: Tab = "overview", find?: string) => {
+    setSide({ kind: "item", id: item, tab, find });
+    setReveal({ item });
+  };
+  const close = () =>
+    setSide((current) =>
+      current !== undefined && "back" in current && current.back !== undefined
+        ? { kind: "item", id: current.back, tab: "overview" }
+        : undefined,
+    );
+  const openPane = (pane: PaneRequest) => {
+    switch (pane.kind) {
+      case "add":
+        setAdding({ runtime: pane.runtime });
+        break;
+      case "search_options":
+        setAdding(undefined);
+        setSide({ kind: "search_options" });
+        break;
+      case "browse":
+        setAdding(undefined);
+        engine.openBrowse(pane.request);
+        setSide((current) => ({
+          kind: "browse",
+          back: current?.kind === "item" ? current.id : undefined,
+        }));
+        break;
+      case "issues":
+        setSide({ kind: "issues" });
+        break;
+      case "plant":
+        setAdding(undefined);
+        engine.leave("plant");
+        setPlanting((before) => ({
+          runtime: pane.runtime,
+          plant: pane.plant,
+          opening: (before?.opening ?? 0) + 1,
+        }));
+        break;
+      default:
+        break;
     }
-    for (const runtime of computer.runtimes) {
-      if (runtime.id === id) {
-        return runtime.inspector;
-      }
-      for (const connection of runtime.connections ?? []) {
-        if (connection.id === id) {
-          return connection.inspector;
-        }
-      }
-    }
-  }
-  for (const device of view.devices ?? []) {
-    if (device.id === id) {
-      return device.inspector;
-    }
-  }
-  return undefined;
-}
-
-/** The runtime with this identity, or `undefined` when the item is not a runtime (spec 25 §5.11). */
-function runtimeFor(view: ShellView, id: string): Runtime | undefined {
-  for (const computer of view.computers) {
-    for (const runtime of computer.runtimes) {
-      if (runtime.id === id) {
-        return runtime;
-      }
-    }
-  }
-  return undefined;
-}
-
-/** Draws the shell and posts the chosen action to the extension host. */
-export function App({
-  view,
-  post,
-  positions,
-  reply,
-  browse,
-  discover,
-}: {
-  /** The view model, as Rust returned it. */
-  view: ShellView;
-  /** Posts a message to the extension host; the host owns the transport (design §1.4.1). */
-  post: (message: unknown) => void;
-  /** The item positions the host kept for the project, drawn over the layout (design §4.5 D2). */
-  positions?: Record<string, Point>;
-  /**
-   * The browse view the host last answered for `trust-lsp.devicesBrowse` (design §1.4.1): the browse
-   * pane draws it once a browse is open (specification 25 §5.4, design §4.5 D5).
-   */
-  browse?: BrowseView;
-  /**
-   * The Discover view of the host's last search status (design §1.4.1): the Discover pane draws it once
-   * the pane is open (specification 25 §2, design §4.5 D4).
-   */
-  discover?: DiscoverView;
-  /**
-   * The latest reply to an action, which the host hands on unchanged (design §1.4.1): a `form`
-   * opens in the right-hand pane, a `notice` goes to the pane it names, `close_pane` closes the
-   * pane that started the action, and a `pending` action shows its text in that pane until a later
-   * reply (specification 25 §5.13). `effects` are the host's, ignored here.
-   */
-  reply?: ActReply;
-}) {
-  const [pane, setPane] = React.useState<OpenPane | undefined>(undefined);
-  const [panelView, setPanelView] = React.useState<PanelView>("topology");
-  // Whether a Rust or host action is awaiting its reply: the browse pane's ticks and `Add` wait for it.
-  const [awaiting, setAwaiting] = React.useState(false);
-  // The follow-up of the `followed` action that awaits its final reply (specification 25 §2).
-  const followUp = React.useRef<Action | undefined>(undefined);
-  // Every action the panel offers goes through here (specification 25 §5.13 and §5.14). The `ui` ops
-  // are carried out by the shell: the Add dialog and the browse pane open, and `close_inspector` closes
-  // the open pane and is never posted. A `ui` op posts no values. A Rust or host action posts with the
-  // values its pane gives it: a form's typed values (J07, §5.4), a browse's ticked keys or typed port.
-  const performAction = React.useCallback(
-    (action: Action, values?: FormValues) => {
-      if (opensAddDialog(action)) {
-        setPane({ kind: "add" });
-      }
-      if (opensPane(action, "browse")) {
-        setPane({ kind: "browse" });
-      }
-      if (opensPane(action, "discover")) {
-        setPane({ kind: "discover" });
-      }
-      if (closesPane(action)) {
-        setPane(undefined);
-        return;
-      }
-      if (action.op.kind === "ui" || values === undefined) {
-        post({ type: "action", action });
+  };
+  const shell: Shell = {
+    openForm(form) {
+      if (adding !== undefined) {
+        setAdding({ ...adding, form });
       } else {
-        post({ type: "action", action, values });
-      }
-      if (action.op.kind !== "ui") {
-        setAwaiting(true);
+        setSide((current) => ({
+          kind: "form",
+          form,
+          back:
+            current?.kind === "item"
+              ? current.id
+              : current?.kind === "form"
+                ? current.back
+                : undefined,
+        }));
       }
     },
-    [post],
-  );
-  // The follow-up that the view gives a `followed` action runs when that action's final reply is `ok`, so the
-  // reply handler reaches the latest `performAction` through this ref.
-  const performRef = React.useRef(performAction);
-  performRef.current = performAction;
-  const chooseAction = React.useCallback(
-    (action: Action, values?: FormValues) => {
-      if (action.op.kind === "followed") {
-        followUp.current = { ...action, op: action.op.then };
-        performAction({ ...action, op: action.op.first }, values);
-        return;
-      }
-      performAction(action, values);
-    },
-    [performAction],
-  );
-
-  const onPositions = React.useCallback(
-    (dragged: Record<string, Point>) => {
-      post({ type: "positions", positions: dragged });
-    },
-    [post],
-  );
-  const close = React.useCallback(() => {
-    setPane(undefined);
-  }, []);
-  const openInspector = React.useCallback((id: string | undefined) => {
-    setPane(id === undefined ? undefined : { kind: "inspector", id });
-  }, []);
-  const openIssues = React.useCallback(() => {
-    setPane({ kind: "issues" });
-  }, []);
-  const openMenu = React.useCallback(
-    (id: string, x: number, y: number) => {
-      // Only a runtime has a context menu; a right-click on anything else opens nothing (spec 25 §5.11).
-      if (runtimeFor(view, id) === undefined) {
-        return;
-      }
-      setPane({ kind: "menu", id, x, y });
-    },
-    [view],
-  );
-  const chooseFromMenu = React.useCallback(
-    (action: Action) => {
-      chooseAction(action);
-      // The menu's `Add device or connection…` opens its own pane; anything else closes the menu.
-      if (!opensAddDialog(action)) {
+    closePane() {
+      if (planting !== undefined) {
+        setPlanting(undefined);
+      } else if (adding !== undefined) {
+        setAdding(undefined);
+      } else {
         close();
       }
     },
-    [chooseAction, close],
+    ui(op) {
+      switch (op.kind) {
+        case "focus":
+          return show(op.item);
+        case "settings":
+          return show(op.item, "settings", op.find);
+        case "open":
+          return openPane(op.pane);
+        case "refresh":
+          return engine.refresh();
+        default:
+          return shell.closePane(undefined);
+      }
+    },
+    searching: () => remember({ dismissed: [] }),
+  };
+  const engine = useEngine(bridge, looking, shell);
+  const { view, closeBrowse, leave } = engine;
+  const choosing = side?.kind === "browse";
+  React.useEffect(() => {
+    if (!choosing) {
+      closeBrowse();
+      leave("browse");
+    }
+  }, [choosing, closeBrowse, leave]);
+  const filling = adding?.form?.id ?? (side?.kind === "form" ? side.form.id : undefined);
+  React.useEffect(
+    () => (filling === undefined ? undefined : () => leave(`form:${filling}`)),
+    [filling, leave],
+  );
+
+  /** The search that VS Code asked for before there was a panel to show it. */
+  const wanted = React.useRef(false);
+  const discover = () => {
+    wanted.current = view === undefined;
+    if (view !== undefined) {
+      engine.run(view.toolbar.discover);
+    }
+  };
+  React.useEffect(() => {
+    if (wanted.current) {
+      discover();
+    }
+  });
+  const heard = React.useRef({ show, openPane, discover });
+  heard.current = { show, openPane, discover };
+  React.useEffect(
+    () =>
+      bridge.listen((message) => {
+        if (message.type === "memory") {
+          setMemory(message.memory);
+        } else if (message.type === "refresh") {
+          engine.refresh();
+        } else if (message.type === "say") {
+          engine.say(message.notice);
+        } else if (message.type === "equipment") {
+          setEquipment((before) => equipmentAfter(before, message));
+          if (message.details === undefined && message.error === undefined && message.applied === undefined) {
+            setSide({ kind: "equipment" });
+          }
+        } else if (message.item !== undefined) {
+          heard.current.show(message.item, message.tab as Tab | undefined);
+        } else if (message.pane === "discover") {
+          heard.current.discover();
+        } else if (message.pane !== undefined) {
+          heard.current.openPane({ kind: message.pane });
+        }
+      }),
+    [bridge],
   );
   React.useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setPane(undefined);
+    const onKey = (event: KeyboardEvent) => {
+      // The window of a plant asks before it closes over something that is not saved.
+      if (event.key === "Escape" && !event.defaultPrevented && planting === undefined) {
+        if (adding !== undefined) {
+          setAdding(undefined);
+        } else {
+          close();
+        }
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
-  // A reply opens the form it carries, or closes the pane that started the action; a notice and a
-  // pending action are drawn by the pane they name (specification 25 §5.13, design §1.4.1). The
-  // effect runs once per reply, because the host hands each reply on as a new object.
-  // The browse pane is named by its view's own identity, which its actions name in their notices.
-  const browseId = browse?.id;
-  const browseIdRef = React.useRef(browseId);
-  browseIdRef.current = browseId;
-  React.useEffect(() => {
-    if (reply === undefined) {
-      return;
-    }
-    setAwaiting(false);
-    // A `pending` reply is not final: its follow-up waits for the final reply (specification 25 §5.13).
-    const final = reply.pending === undefined;
-    const next = final ? followUp.current : undefined;
-    if (final) {
-      followUp.current = undefined;
-    }
-    if (next !== undefined && reply.ok) {
-      performRef.current(next);
-    }
-    if (reply.form !== undefined) {
-      setPane({ kind: "form", form: reply.form });
-      return;
-    }
-    if (reply.close_pane) {
-      const started = reply.notice?.pane ?? reply.pending?.pane;
-      setPane((current) => {
-        if (current === undefined) {
-          return undefined;
-        }
-        // Close the pane the action started in; a reply that names none closes the open pane.
-        return started === undefined || paneName(current, browseIdRef.current) === started
-          ? undefined
-          : current;
-      });
-    }
-  }, [reply]);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [adding, planting]);
 
-  // The result of a browse action is drawn in the browse pane it names (specification 25 §5.13).
-  const browseNotice =
-    browse !== undefined && reply?.notice?.pane === browse.id ? reply.notice : undefined;
-  // The Discover pane is named `discover`: a result that names it, such as Adopt's, is drawn there (§5.13).
-  const discoverNotice =
-    discover !== undefined && reply?.notice?.pane === "discover" ? reply.notice : undefined;
-
-  const inspectorId = pane?.kind === "inspector" ? pane.id : undefined;
-  const inspector = inspectorId === undefined ? undefined : inspectorFor(view, inspectorId);
-  const menuId = pane?.kind === "menu" ? pane.id : undefined;
-  const menuRuntime = menuId === undefined ? undefined : runtimeFor(view, menuId);
-  const form = pane?.kind === "form" ? pane.form : undefined;
-  const hasList = view.list !== undefined;
+  if (view === undefined) {
+    return (
+      <main className="dc">
+        <Waiting trouble={engine.trouble} onAgain={engine.refresh} />
+      </main>
+    );
+  }
+  const chosen = chosenItem(view, selected);
+  const pane = paneOf(side);
+  const noticeOf = (name: string | undefined) =>
+    engine.notices.find((notice) => notice.pane === name);
+  const pendingOf = (name: string | undefined) =>
+    engine.pending.find((item) => item.pane === name);
+  /** The button that runs in a pane now. */
+  const runningIn = (name: string | undefined) => {
+    const working = pendingOf(name);
+    return working === undefined ? undefined : (working.action ?? "");
+  };
+  /** The buttons of a pane, whose results come back to it. */
+  const runIn = (name: string | undefined) => (action: Action, values?: Record<string, unknown>) =>
+    engine.run(action, values, name);
+  /** The buttons on the canvas, whose results go to the panel of the item that they are on. */
+  const runOn = (item: string | undefined) =>
+    runIn(item === undefined ? undefined : `inspector:${item}`);
+  const own = [
+    pane,
+    adding?.form === undefined ? "add" : `form:${adding.form.id}`,
+    planting === undefined ? undefined : "plant",
+  ];
+  const elsewhere = engine.notices.filter((notice) => !own.includes(notice.pane));
   return (
-    <div style={appStyle}>
+    <main className="dc">
       <Toolbar
-        toolbar={view.toolbar}
-        issues={view.issues?.button}
-        view={hasList ? panelView : undefined}
-        onSelectView={setPanelView}
-        onOpenIssues={openIssues}
-        onAction={chooseAction}
+        view={view}
+        query={query}
+        list={memory.list === true}
+        onQuery={setQuery}
+        onHidden={(protocols) => remember({ hidden: protocols })}
+        onList={(list) => remember({ list })}
+        onProject={(root) => {
+          settingsDrafts.clear();
+          setSide(undefined);
+          bridge.choose(root);
+        }}
+        onProjectSettings={() => setSide({ kind: "project" })}
+        onShow={(item) => show(item)}
+        onAction={engine.run}
       />
-      <div style={bodyStyle}>
-        {panelView === "list" && view.list !== undefined ? (
-          <ListView
-            columns={view.list.columns}
-            computers={view.computers}
-            devices={view.devices}
-            onSelectRow={openInspector}
-          />
-        ) : (
-          <Canvas
-            computers={view.computers}
-            summary={view.summary}
-            banner={view.banner}
-            devices={view.devices}
-            links={view.links}
-            mesh={view.mesh}
-            ghost={form?.ghost}
-            savedPositions={positions}
-            onPositions={onPositions}
-            hideSlots={pane !== undefined}
-            selectedRuntime={inspectorId}
-            onSelectRuntime={openInspector}
-            onSelect={openInspector}
-            onContextMenu={openMenu}
-            onOpenIssues={openIssues}
-            onAction={chooseAction}
-          />
-        )}
-        {inspectorId !== undefined && inspector !== undefined && (
-          <Inspector key={inspectorId} inspector={inspector} onAction={chooseAction} onClose={close} />
-        )}
-        {pane?.kind === "add" && view.add !== undefined && (
-          <aside key="add" data-role="add-pane" style={addPaneStyle}>
-            <AddDialogPane dialog={view.add} onAction={chooseAction} onClose={close} />
-          </aside>
-        )}
-        {pane?.kind === "browse" && browse !== undefined && (
-          <aside key="browse" data-role="browse-pane" style={browsePaneStyle}>
-            {browse.kind === "ads_tags" ? (
-              <AdsTagBrowser
-                browse={browse}
-                notice={browseNotice}
-                busy={awaiting}
-                onAction={chooseAction}
-                onClose={close}
-              />
+      {view.banner !== undefined && (
+        <section className="banner" data-tone={view.banner.tone} role="status">
+          <span>{view.banner.text}</span>
+          <Actions actions={view.banner.actions} className="row" onAction={engine.run} />
+        </section>
+      )}
+      <div className="body">
+        <div className="stage">
+          <div className="scene">
+            {view.no_project !== undefined ? (
+              <div className="waiting">
+                <strong>{view.no_project.text}</strong>
+                <Actions actions={view.no_project.actions} className="row" onAction={engine.run} />
+              </div>
+            ) : memory.list === true ? (
+              <ListView view={view} selected={selected} onSelect={select} />
             ) : (
-              <BrowsePane
-                browse={browse}
-                notice={browseNotice}
-                busy={awaiting}
-                onAction={chooseAction}
+              <Canvas
+                key={view.project.root}
+                view={view}
+                memory={memory.canvas ?? NO_MEMORY}
+                selected={selected}
+                reveal={reveal}
+                busy={(item) => runningIn(`inspector:${item}`)}
+                onMemory={(canvas) => remember({ canvas })}
+                onSelect={select}
+                onAction={(action, item, at) => {
+                  if (action.enabled && action.confirm === undefined) {
+                    runOn(item)(action);
+                  } else {
+                    setMenu({ ...at, item, title: action.label, actions: [action] });
+                  }
+                }}
+                onMenu={(item, at) => {
+                  const asked = chosenItem(view, item);
+                  if (asked !== undefined && asked.menu.length > 0) {
+                    setMenu({ ...at, item, title: asked.inspector.title, actions: asked.menu });
+                  }
+                }}
+                onAdd={(slot, item, at) => {
+                  const [only, ...others] = slot.actions;
+                  if (others.length > 0 || only?.enabled === false) {
+                    setMenu({ ...at, item, title: slot.label, actions: slot.actions });
+                  } else if (only !== undefined) {
+                    runOn(item)(only);
+                  }
+                }}
+              />
+            )}
+            {equipment !== undefined && side?.kind !== "equipment" && (
+              <button
+                type="button"
+                className="button equipment-back"
+                onClick={() => setSide({ kind: "equipment" })}
+              >
+                Connections of {equipmentName(equipment.instance)}
+              </button>
+            )}
+          </div>
+          {view.shelf.open && (
+            <Shelf
+              shelf={view.shelf}
+              onAction={runIn("shelf")}
+              onMenu={setMenu}
+              onPutAside={(cards) =>
+                remember({
+                  dismissed: [...(memory.dismissed ?? []), ...cards].slice(-MOST_PUT_ASIDE),
+                })
+              }
+            />
+          )}
+        </div>
+        {side !== undefined && (side.kind !== "item" || chosen !== undefined) && (
+          <SidePanel
+            width={memory.width ?? WIDTH.normal}
+            onWidth={(width) => remember({ width })}
+          >
+            {side.kind === "item" && chosen !== undefined && (
+              <ItemPanel
+                key={side.id}
+                item={chosen}
+                tab={side.tab}
+                settings={
+                  chosen.inspector.settings === true ? (
+                    <SettingsView
+                      key={side.id}
+                      bridge={bridge}
+                      item={side.id}
+                      drafts={settingsDrafts}
+                      find={side.find}
+                      onWritten={(renamed) => {
+                        if (renamed !== undefined) {
+                          setSide({ kind: "item", id: renamed, tab: "settings" });
+                        }
+                        engine.refresh();
+                      }}
+                      onAction={runIn(pane)}
+                    />
+                  ) : undefined
+                }
+                activity={
+                  chosen.inspector.activity === true ? (
+                    <ActivityView key={side.id} bridge={bridge} item={side.id} />
+                  ) : undefined
+                }
+                explanations={view.explanations}
+                notice={noticeOf(pane)}
+                pending={pendingOf(pane)}
+                onTab={(tab) => setSide({ ...side, tab })}
+                onShow={(item) => show(item)}
+                onAction={runIn(pane)}
+                onDismiss={engine.dismiss}
+                onClose={() => setSide(undefined)}
+              />
+            )}
+            {side.kind === "project" && (
+              <ProjectPanel name={view.project.name} onClose={() => setSide(undefined)}>
+                <SettingsView
+                  key={view.project.root}
+                  bridge={bridge}
+                  drafts={settingsDrafts}
+                  onWritten={() => engine.refresh()}
+                  onAction={runIn(pane)}
+                />
+              </ProjectPanel>
+            )}
+            {side.kind === "equipment" && equipment !== undefined && (
+              <EquipmentPanel
+                key={equipment.instance}
+                equipment={equipment}
+                bridge={bridge}
+                onClose={() => {
+                  bridge.equipment({ verb: "close" });
+                  setEquipment(undefined);
+                  setSide(undefined);
+                }}
+              />
+            )}
+            {side.kind === "issues" && (
+              <IssuesPanel
+                issues={view.issues}
+                onAction={runIn(pane)}
+                onClose={() => setSide(undefined)}
+              />
+            )}
+            {side.kind === "search_options" && view.search_options !== undefined && (
+              <SearchOptions
+                options={view.search_options}
+                typed={targets}
+                notice={noticeOf(pane)}
+                onTyped={setTargets}
+                onAction={runIn(pane)}
+                onDismiss={engine.dismiss}
                 onClose={close}
               />
             )}
-          </aside>
-        )}
-        {pane?.kind === "discover" && discover !== undefined && (
-          <aside key="discover" data-role="discover-pane" style={addPaneStyle}>
-            <DiscoverPane
-              title={view.toolbar.discover.label}
-              discover={discover}
-              notice={discoverNotice}
-              busy={awaiting}
-              onAction={chooseAction}
-              onClose={close}
-            />
-          </aside>
-        )}
-        {form !== undefined && (
-          <aside key={form.id} data-role="form-pane" style={formPaneStyle}>
-            <FormView
-              form={form}
-              notice={reply?.notice}
-              pending={reply?.pending}
-              onValues={ignoreFormValues}
-              onAction={chooseAction}
-            />
-          </aside>
-        )}
-        {menuId !== undefined && menuRuntime !== undefined && pane?.kind === "menu" && (
-          <ContextMenu
-            key={menuId}
-            actions={menuRuntime.context_menu ?? []}
-            x={pane.x}
-            y={pane.y}
-            onAction={chooseFromMenu}
-          />
-        )}
-        {pane?.kind === "issues" && view.issues !== undefined && (
-          <IssuesList key="issues" issues={view.issues} onAction={chooseAction} onClose={close} />
+            {side.kind === "form" && (
+              <FormView
+                key={side.form.id}
+                form={side.form}
+                notice={noticeOf(pane)}
+                pending={pendingOf(pane)}
+                drafts={drafts}
+                onAction={runIn(pane)}
+                onDismiss={engine.dismiss}
+                onClose={close}
+              />
+            )}
+            {side.kind === "browse" &&
+              (engine.browse === undefined ? (
+                <Waiting />
+              ) : (
+                <BrowsePane
+                  key={engine.browse.subtitle}
+                  browse={engine.browse}
+                  notice={noticeOf(pane)}
+                  busy={runningIn(pane)}
+                  onAction={runIn(pane)}
+                  onOpenGroup={engine.openGroup}
+                  onDismiss={engine.dismiss}
+                  onClose={close}
+                />
+              ))}
+          </SidePanel>
         )}
       </div>
-    </div>
+      <BottomBar
+        view={view}
+        notices={elsewhere}
+        trouble={engine.trouble}
+        onAction={engine.run}
+        onDismiss={engine.dismiss}
+      />
+      {adding !== undefined && (
+        <AddWindow
+          view={view}
+          runtime={adding.runtime}
+          form={adding.form}
+          notice={noticeOf(own[1]) ?? noticeOf("add")}
+          pending={pendingOf(own[1])}
+          drafts={drafts}
+          onForm={(form) => setAdding({ ...adding, form })}
+          onAction={runIn(own[1])}
+          onMenu={setMenu}
+          onDismiss={engine.dismiss}
+          onClose={() => setAdding(undefined)}
+        />
+      )}
+      {planting !== undefined && (
+        <PlantWindow
+          key={planting.opening}
+          bridge={bridge}
+          runtime={planting.runtime}
+          plant={planting.plant}
+          notice={noticeOf("plant")}
+          pending={pendingOf("plant")}
+          onAction={runIn("plant")}
+          onDismiss={engine.dismiss}
+          onClose={() => {
+            leave("plant");
+            setPlanting(undefined);
+          }}
+        />
+      )}
+      {menu !== undefined && (
+        <ItemMenu
+          menu={menu}
+          onAction={menu.item === undefined && adding !== undefined ? runIn(own[1]) : runOn(menu.item)}
+          onClose={() => setMenu(undefined)}
+        />
+      )}
+    </main>
   );
+}
+
+/** The name by which Rust addresses a result to the pane at the right. */
+function paneOf(side: Side | undefined): string | undefined {
+  switch (side?.kind) {
+    case "item":
+      return `inspector:${side.id}`;
+    case "form":
+      return `form:${side.form.id}`;
+    default:
+      return side?.kind;
+  }
 }

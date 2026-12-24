@@ -23,6 +23,9 @@ use serde_json::Value;
 use trust_runtime::control::endpoint::resolve_control_target;
 use trust_runtime::control::ControlEndpoint;
 
+#[path = "fixture_build.rs"]
+mod fixture_build;
+
 #[path = "project_copy.rs"]
 pub mod project_copy;
 use project_copy::{copy_tree, join_relative, replace_in_file, unique_root};
@@ -431,17 +434,7 @@ impl Runtime {
     /// copied sources, so the copy is built explicitly first. A test also builds the copy again
     /// after [`Runtime::edit_source`], for a `restart` to load.
     pub fn build(&self) {
-        let output = trust_runtime_command()
-            .arg("build")
-            .arg("--project")
-            .arg(&self.project)
-            .output()
-            .expect("run trust-runtime build");
-        assert!(
-            output.status.success(),
-            "trust-runtime build failed\n{}",
-            describe(&output)
-        );
+        fixture_build::build(&self.project);
     }
 
     /// Makes the built project the first bundle of a program store and the link `current` its
@@ -979,17 +972,7 @@ pub fn build_program(example: &str, edits: &[(&str, &str, &str)]) -> BuiltProgra
     for &(file, from, to) in edits {
         replace_in_file(&project.join(file), from, to);
     }
-    let output = trust_runtime_command()
-        .arg("build")
-        .arg("--project")
-        .arg(&project)
-        .output()
-        .expect("run trust-runtime build");
-    assert!(
-        output.status.success(),
-        "trust-runtime build failed\n{}",
-        describe(&output)
-    );
+    fixture_build::build(&project);
     let built = BuiltProgram {
         program: fs::read(project.join("program.tpi")).expect("read the built program.tpi"),
         record: fs::read(project.join("deployment-record.bin"))

@@ -1,0 +1,2709 @@
+{
+  "schema_version": 1,
+  "generated_ms": 1760692130112,
+  "toolbar": {
+    "add": {
+      "id": "add",
+      "label": "Add",
+      "enabled": true,
+      "emphasis": "primary",
+      "op": {
+        "kind": "ui",
+        "ui": {
+          "kind": "open",
+          "pane": {
+            "kind": "add"
+          }
+        }
+      }
+    },
+    "discover": {
+      "id": "discover",
+      "label": "Search for devices",
+      "enabled": true,
+      "emphasis": "secondary",
+      "op": {
+        "kind": "search",
+        "request": {
+          "origin": "this_host",
+          "verb": "start"
+        }
+      }
+    },
+    "view_switch": {
+      "topology": "Topology",
+      "list": "List"
+    }
+  },
+  "project": {
+    "name": "line1",
+    "root": "/home/u/plant/line1",
+    "choices": [
+      {
+        "name": "line1",
+        "root": "/home/u/plant/line1",
+        "selected": true
+      }
+    ]
+  },
+  "summary": {
+    "text": "2 of 5 runtimes running",
+    "computers": 6,
+    "runtimes": 5,
+    "connections": 2,
+    "running": 2,
+    "faults": 0,
+    "warnings": 2,
+    "problems": {
+      "word": "2 warnings",
+      "tone": "warning",
+      "live": false
+    },
+    "open_issues": {
+      "id": "open_issues",
+      "label": "Show problems",
+      "enabled": true,
+      "emphasis": "quiet",
+      "op": {
+        "kind": "ui",
+        "ui": {
+          "kind": "open",
+          "pane": {
+            "kind": "issues"
+          }
+        }
+      }
+    }
+  },
+  "issues": {
+    "button": {
+      "text": "2 problems",
+      "tone": "warning",
+      "faults": 0,
+      "warnings": 2
+    },
+    "groups": [
+      {
+        "item": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMzo5OTAyIl0",
+        "item_name": "Wrapping",
+        "issues": [
+          {
+            "id": "item:trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMzo5OTAyIl0",
+            "severity": "warning",
+            "severity_word": "Warning",
+            "severity_tone": "warning",
+            "text": "Nothing answers at 192.168.1.33:9902",
+            "detail": "Check that it is switched on, that its network cable or Wi-Fi works, and that the address is right. It is asked again by itself.",
+            "show": {
+              "id": "show",
+              "label": "Show",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "ui",
+                "ui": {
+                  "kind": "focus",
+                  "item": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMzo5OTAyIl0"
+                }
+              }
+            },
+            "recovery": {
+              "id": "try_again",
+              "label": "Try again",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "ui",
+                "ui": {
+                  "kind": "refresh"
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "item": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzEyNy4wLjAuMToxOTkwMSJd",
+        "item_name": "Recipes",
+        "issues": [
+          {
+            "id": "item:trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzEyNy4wLjAuMToxOTkwMSJd",
+            "severity": "warning",
+            "severity_word": "Warning",
+            "severity_tone": "warning",
+            "text": "This runtime asks for its access token",
+            "detail": "An access token is the password of a runtime. It stands on the device that the runtime runs on: in runtime.toml, as auth_token. VS Code keeps it safe on this computer.",
+            "show": {
+              "id": "show",
+              "label": "Show",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "ui",
+                "ui": {
+                  "kind": "focus",
+                  "item": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzEyNy4wLjAuMToxOTkwMSJd"
+                }
+              }
+            },
+            "recovery": {
+              "id": "set_auth_token",
+              "label": "Enter token",
+              "enabled": true,
+              "emphasis": "primary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "prompt_token",
+                  "endpoint": "tls://127.0.0.1:19901"
+                }
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "filter": {
+    "protocols": [
+      {
+        "id": "modbus_tcp",
+        "label": "Modbus TCP",
+        "count": 1,
+        "hidden": false
+      },
+      {
+        "id": "mqtt",
+        "label": "MQTT",
+        "count": 1,
+        "hidden": false
+      }
+    ],
+    "lines": [
+      {
+        "text": "Nothing is hidden.",
+        "tone": "neutral"
+      }
+    ]
+  },
+  "search": {
+    "query": "",
+    "placeholder": "Find a device, connection, signal or issue",
+    "hits": [],
+    "add_heading": "You can add",
+    "add": []
+  },
+  "networks": [
+    {
+      "id": "network:192.168.1.0/24",
+      "label": "Network · 192.168.1.0/24",
+      "computers": [
+        "trust-fleet-v1:WyJjb21wdXRlciIsIjE5Mi4xNjguMS4zMCJd",
+        "trust-fleet-v1:WyJjb21wdXRlciIsIjE5Mi4xNjguMS4zMSJd",
+        "trust-fleet-v1:WyJjb21wdXRlciIsIjE5Mi4xNjguMS4zMiJd",
+        "trust-fleet-v1:WyJjb21wdXRlciIsIjE5Mi4xNjguMS4zMyJd"
+      ]
+    }
+  ],
+  "computers": [
+    {
+      "id": "trust-fleet-v1:WyJob3N0IiwiaG9zdDp0aGlzLWNvbXB1dGVyIl0",
+      "kind": "computer",
+      "here": true,
+      "heading": "This computer",
+      "caption": [],
+      "add": {
+        "id": "add_runtime",
+        "label": "Add runtime",
+        "enabled": true,
+        "emphasis": "secondary",
+        "op": {
+          "kind": "rust",
+          "action": "form.open",
+          "payload": {
+            "prefill": {
+              "where": "here"
+            },
+            "setup": "runtime"
+          }
+        }
+      },
+      "runtimes": [
+        {
+          "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd",
+          "name": "Simulator",
+          "icon": "simulator",
+          "state": {
+            "word": "Stopped",
+            "tone": "neutral",
+            "live": false
+          },
+          "started": false,
+          "run_target": true,
+          "sub": "Try your program here",
+          "connections": [],
+          "branches": [],
+          "built_in": [],
+          "services": [],
+          "next": {
+            "id": "start",
+            "label": "Start",
+            "enabled": true,
+            "emphasis": "primary",
+            "op": {
+              "kind": "host",
+              "effect": {
+                "kind": "start_simulator"
+              }
+            }
+          },
+          "inspector": {
+            "kind": "truST runtime",
+            "title": "Simulator",
+            "health": {
+              "word": "Stopped",
+              "tone": "neutral",
+              "live": false
+            },
+            "about": "For trying out your program on this computer. It needs no hardware, and ends when VS Code closes.",
+            "tiles": [],
+            "primary": [
+              {
+                "id": "start",
+                "label": "Start",
+                "enabled": true,
+                "emphasis": "primary",
+                "op": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "start_simulator"
+                  }
+                }
+              },
+              {
+                "id": "live_values",
+                "label": "Live Values",
+                "enabled": false,
+                "reason": "Start the Simulator to see its live values.",
+                "emphasis": "quiet",
+                "op": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "open_live_values"
+                  }
+                }
+              }
+            ],
+            "secondary": [
+              {
+                "id": "logs",
+                "label": "Show log",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "open_debug_log"
+                  }
+                }
+              }
+            ],
+            "sections": [
+              {
+                "rows": [
+                  {
+                    "label": "Runs on",
+                    "value": "This computer",
+                    "wide": false,
+                    "link": "trust-fleet-v1:WyJob3N0IiwiaG9zdDp0aGlzLWNvbXB1dGVyIl0"
+                  }
+                ]
+              }
+            ]
+          },
+          "context_menu": [
+            {
+              "id": "add",
+              "label": "Add device",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "ui",
+                "ui": {
+                  "kind": "open",
+                  "pane": {
+                    "kind": "add",
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
+                  }
+                }
+              }
+            },
+            {
+              "id": "start",
+              "label": "Start",
+              "enabled": true,
+              "emphasis": "primary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "start_simulator"
+                }
+              }
+            },
+            {
+              "id": "live_values",
+              "label": "Live Values",
+              "enabled": false,
+              "reason": "Start the Simulator to see its live values.",
+              "emphasis": "quiet",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "open_live_values"
+                }
+              }
+            }
+          ],
+          "slot": {
+            "label": "Add a device to the Simulator",
+            "word": "Add device",
+            "actions": [
+              {
+                "id": "add_connection",
+                "label": "Add device",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "ui",
+                  "ui": {
+                    "kind": "open",
+                    "pane": {
+                      "kind": "add",
+                      "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "dimmed": false,
+          "hidden": false,
+          "list": {
+            "kind": "runtime",
+            "cells": {
+              "belongs_to": "This computer",
+              "detail": "For trying out your program on this computer. It needs no hardware, and ends when VS Code closes.",
+              "kind": "Runtime",
+              "name": "Simulator",
+              "state": "Stopped",
+              "type": "truST runtime"
+            }
+          }
+        }
+      ],
+      "inspector": {
+        "kind": "Computer",
+        "title": "This computer",
+        "health": {
+          "word": "Reachable",
+          "tone": "ok",
+          "live": true
+        },
+        "tiles": [],
+        "primary": [
+          {
+            "id": "add_runtime",
+            "label": "Add runtime",
+            "enabled": true,
+            "emphasis": "secondary",
+            "op": {
+              "kind": "rust",
+              "action": "form.open",
+              "payload": {
+                "prefill": {
+                  "where": "here"
+                },
+                "setup": "runtime"
+              }
+            }
+          }
+        ],
+        "secondary": [],
+        "sections": [
+          {
+            "heading": "Runtimes",
+            "rows": [
+              {
+                "label": "Simulator",
+                "value": "Stopped",
+                "tone": "neutral",
+                "wide": false,
+                "link": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
+              }
+            ]
+          }
+        ]
+      },
+      "dimmed": false,
+      "hidden": false,
+      "list": {
+        "kind": "computer",
+        "cells": {
+          "kind": "Computer",
+          "name": "This computer",
+          "state": "Reachable",
+          "type": "Computer"
+        }
+      }
+    },
+    {
+      "id": "trust-fleet-v1:WyJjb21wdXRlciIsIjE5Mi4xNjguMS4zMCJd",
+      "kind": "computer",
+      "here": false,
+      "heading": "Filling line",
+      "platform": "Linux",
+      "caption": [
+        "192.168.1.30",
+        "Linux"
+      ],
+      "add": {
+        "id": "add_runtime",
+        "label": "Add runtime",
+        "enabled": true,
+        "emphasis": "secondary",
+        "op": {
+          "kind": "rust",
+          "action": "runtime.add",
+          "payload": {
+            "computer": "192.168.1.30",
+            "endpoint": "192.168.1.30",
+            "form": "runtime.add@192.168.1.30~176ed458ad7c4226",
+            "system": "linux"
+          }
+        }
+      },
+      "runtimes": [
+        {
+          "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxIl0",
+          "name": "Filling",
+          "icon": "computer",
+          "state": {
+            "word": "Running",
+            "tone": "ok",
+            "live": true
+          },
+          "started": true,
+          "cycle": "4.2 ms",
+          "run_target": false,
+          "connections": [
+            {
+              "id": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0bHM6Ly8xOTIuMTY4LjEuMzA6OTkwMSIsImVuZHBvaW50OmF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxOm1vZGJ1c190Y3AiXQ",
+              "protocol": "modbus_tcp",
+              "name": "Level meter",
+              "state": {
+                "word": "Connected",
+                "tone": "ok",
+                "live": true
+              },
+              "dot": "ok",
+              "live": true,
+              "marks": [],
+              "inspector": {
+                "kind": "Modbus TCP",
+                "title": "Level meter",
+                "health": {
+                  "word": "Connected",
+                  "tone": "ok",
+                  "live": true
+                },
+                "tiles": [],
+                "primary": [
+                  {
+                    "id": "test",
+                    "label": "Test",
+                    "enabled": true,
+                    "emphasis": "secondary",
+                    "op": {
+                      "kind": "rust",
+                      "action": "connection.test",
+                      "payload": {
+                        "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0bHM6Ly8xOTIuMTY4LjEuMzA6OTkwMSIsImVuZHBvaW50OmF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxOm1vZGJ1c190Y3AiXQ",
+                        "protocol": "modbus_tcp",
+                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxIl0"
+                      }
+                    }
+                  }
+                ],
+                "secondary": [],
+                "sections": [
+                  {
+                    "rows": [
+                      {
+                        "label": "Runtime",
+                        "value": "Filling",
+                        "wide": false,
+                        "link": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxIl0"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "dimmed": false,
+              "hidden": false,
+              "list": {
+                "kind": "connection",
+                "cells": {
+                  "belongs_to": "Filling",
+                  "kind": "Connection",
+                  "name": "Level meter",
+                  "state": "Connected",
+                  "type": "Modbus TCP"
+                }
+              }
+            },
+            {
+              "id": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0bHM6Ly8xOTIuMTY4LjEuMzA6OTkwMSIsImVuZHBvaW50OmF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxOm1xdHQiXQ",
+              "protocol": "mqtt",
+              "name": "Plant broker",
+              "state": {
+                "word": "Connected",
+                "tone": "ok",
+                "live": true
+              },
+              "dot": "ok",
+              "live": true,
+              "marks": [],
+              "inspector": {
+                "kind": "MQTT",
+                "title": "Plant broker",
+                "health": {
+                  "word": "Connected",
+                  "tone": "ok",
+                  "live": true
+                },
+                "tiles": [],
+                "primary": [
+                  {
+                    "id": "test",
+                    "label": "Test",
+                    "enabled": true,
+                    "emphasis": "secondary",
+                    "op": {
+                      "kind": "rust",
+                      "action": "connection.test",
+                      "payload": {
+                        "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0bHM6Ly8xOTIuMTY4LjEuMzA6OTkwMSIsImVuZHBvaW50OmF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxOm1xdHQiXQ",
+                        "protocol": "mqtt",
+                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxIl0"
+                      }
+                    }
+                  }
+                ],
+                "secondary": [],
+                "sections": [
+                  {
+                    "rows": [
+                      {
+                        "label": "Runtime",
+                        "value": "Filling",
+                        "wide": false,
+                        "link": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxIl0"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "dimmed": false,
+              "hidden": false,
+              "list": {
+                "kind": "connection",
+                "cells": {
+                  "belongs_to": "Filling",
+                  "kind": "Connection",
+                  "name": "Plant broker",
+                  "state": "Connected",
+                  "type": "MQTT"
+                }
+              }
+            }
+          ],
+          "branches": [
+            {
+              "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxIl0#modbus_tcp",
+              "protocol": "modbus_tcp",
+              "label": "Modbus TCP",
+              "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0bHM6Ly8xOTIuMTY4LjEuMzA6OTkwMSIsImVuZHBvaW50OmF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxOm1vZGJ1c190Y3AiXQ",
+              "secure": false,
+              "cards": [
+                {
+                  "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0bHM6Ly8xOTIuMTY4LjEuMzA6OTkwMSIsImVuZHBvaW50OmF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxOm1vZGJ1c190Y3AiXQ",
+                  "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0bHM6Ly8xOTIuMTY4LjEuMzA6OTkwMSIsImVuZHBvaW50OmF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxOm1vZGJ1c190Y3AiXQ",
+                  "protocol": "modbus_tcp",
+                  "symbol": {
+                    "kind": "protocol",
+                    "protocol": "modbus_tcp"
+                  },
+                  "name": "Level meter",
+                  "state": {
+                    "word": "Connected",
+                    "tone": "ok",
+                    "live": true
+                  },
+                  "marks": [],
+                  "secure": false,
+                  "dimmed": false,
+                  "hidden": false
+                }
+              ],
+              "summary": {
+                "word": "1 connected",
+                "tone": "ok",
+                "live": true
+              },
+              "folded": false
+            },
+            {
+              "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxIl0#mqtt",
+              "protocol": "mqtt",
+              "label": "MQTT",
+              "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0bHM6Ly8xOTIuMTY4LjEuMzA6OTkwMSIsImVuZHBvaW50OmF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxOm1xdHQiXQ",
+              "secure": false,
+              "cards": [
+                {
+                  "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0bHM6Ly8xOTIuMTY4LjEuMzA6OTkwMSIsImVuZHBvaW50OmF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxOm1xdHQiXQ",
+                  "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0bHM6Ly8xOTIuMTY4LjEuMzA6OTkwMSIsImVuZHBvaW50OmF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxOm1xdHQiXQ",
+                  "protocol": "mqtt",
+                  "symbol": {
+                    "kind": "protocol",
+                    "protocol": "mqtt"
+                  },
+                  "name": "Plant broker",
+                  "state": {
+                    "word": "Connected",
+                    "tone": "ok",
+                    "live": true
+                  },
+                  "marks": [],
+                  "secure": false,
+                  "dimmed": false,
+                  "hidden": false
+                }
+              ],
+              "summary": {
+                "word": "1 connected",
+                "tone": "ok",
+                "live": true
+              },
+              "folded": false
+            }
+          ],
+          "built_in": [],
+          "services": [],
+          "next": {
+            "id": "program_stop",
+            "label": "Stop",
+            "enabled": false,
+            "reason": "If it stops, nothing can start it again from here.",
+            "emphasis": "quiet",
+            "op": {
+              "kind": "rust",
+              "action": "runtime.program_stop",
+              "payload": {
+                "endpoint": "tls://192.168.1.30:9901",
+                "expected": {
+                  "held": false,
+                  "state": "running"
+                },
+                "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxIl0"
+              }
+            }
+          },
+          "inspector": {
+            "kind": "truST runtime",
+            "title": "Filling",
+            "health": {
+              "word": "Running",
+              "tone": "ok",
+              "live": true
+            },
+            "tiles": [
+              {
+                "label": "Cycle",
+                "value": "4.2 ms",
+                "note": "Longest 4.9 ms"
+              },
+              {
+                "label": "Up for",
+                "value": "6 h 14 min",
+                "note": "No faults",
+                "tone": "ok"
+              }
+            ],
+            "primary": [
+              {
+                "id": "program_stop",
+                "label": "Stop",
+                "enabled": false,
+                "reason": "If it stops, nothing can start it again from here.",
+                "emphasis": "quiet",
+                "op": {
+                  "kind": "rust",
+                  "action": "runtime.program_stop",
+                  "payload": {
+                    "endpoint": "tls://192.168.1.30:9901",
+                    "expected": {
+                      "held": false,
+                      "state": "running"
+                    },
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxIl0"
+                  }
+                }
+              },
+              {
+                "id": "live_values",
+                "label": "Live Values",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "open_live_values"
+                  }
+                }
+              },
+              {
+                "id": "transfer",
+                "label": "Online Change",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "control",
+                    "target": {
+                      "id": "tls://192.168.1.30:9901",
+                      "endpoint": "tls://192.168.1.30:9901",
+                      "label": "Filling"
+                    },
+                    "control": "onlineChange"
+                  }
+                }
+              },
+              {
+                "id": "debug",
+                "label": "Debug",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "control",
+                    "target": {
+                      "id": "tls://192.168.1.30:9901",
+                      "endpoint": "tls://192.168.1.30:9901",
+                      "label": "Filling"
+                    },
+                    "control": "debug"
+                  }
+                }
+              }
+            ],
+            "secondary": [
+              {
+                "id": "set_run_target",
+                "label": "Set as run target",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "set_run_target",
+                    "target": {
+                      "id": "tls://192.168.1.30:9901",
+                      "endpoint": "tls://192.168.1.30:9901",
+                      "label": "Filling"
+                    }
+                  }
+                }
+              },
+              {
+                "id": "identify",
+                "label": "Identify",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "rust",
+                  "action": "runtime.identify",
+                  "payload": {
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxIl0"
+                  }
+                }
+              },
+              {
+                "id": "disconnect",
+                "label": "Disconnect",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "disconnect",
+                    "endpoint": "tls://192.168.1.30:9901"
+                  }
+                }
+              },
+              {
+                "id": "remove",
+                "label": "Remove from the canvas",
+                "enabled": true,
+                "emphasis": "danger",
+                "confirm": {
+                  "text": "Remove Filling from the canvas? It keeps running, and you can add it again.",
+                  "confirm": "Remove from the canvas",
+                  "cancel": "Cancel"
+                },
+                "op": {
+                  "kind": "rust",
+                  "action": "runtime.remove",
+                  "payload": {
+                    "endpoint": "tls://192.168.1.30:9901",
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxIl0"
+                  }
+                }
+              }
+            ],
+            "sections": [
+              {
+                "rows": [
+                  {
+                    "label": "Runs on",
+                    "value": "Filling line",
+                    "wide": false,
+                    "link": "trust-fleet-v1:WyJjb21wdXRlciIsIjE5Mi4xNjguMS4zMCJd"
+                  },
+                  {
+                    "label": "Address",
+                    "value": "192.168.1.30:9901",
+                    "wide": false,
+                    "copy": "192.168.1.30:9901"
+                  }
+                ]
+              }
+            ]
+          },
+          "context_menu": [
+            {
+              "id": "add",
+              "label": "Add device",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "ui",
+                "ui": {
+                  "kind": "open",
+                  "pane": {
+                    "kind": "add",
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxIl0"
+                  }
+                }
+              }
+            },
+            {
+              "id": "program_stop",
+              "label": "Stop",
+              "enabled": false,
+              "reason": "If it stops, nothing can start it again from here.",
+              "emphasis": "quiet",
+              "op": {
+                "kind": "rust",
+                "action": "runtime.program_stop",
+                "payload": {
+                  "endpoint": "tls://192.168.1.30:9901",
+                  "expected": {
+                    "held": false,
+                    "state": "running"
+                  },
+                  "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxIl0"
+                }
+              }
+            },
+            {
+              "id": "live_values",
+              "label": "Live Values",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "open_live_values"
+                }
+              }
+            },
+            {
+              "id": "transfer",
+              "label": "Online Change",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "control",
+                  "target": {
+                    "id": "tls://192.168.1.30:9901",
+                    "endpoint": "tls://192.168.1.30:9901",
+                    "label": "Filling"
+                  },
+                  "control": "onlineChange"
+                }
+              }
+            },
+            {
+              "id": "debug",
+              "label": "Debug",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "control",
+                  "target": {
+                    "id": "tls://192.168.1.30:9901",
+                    "endpoint": "tls://192.168.1.30:9901",
+                    "label": "Filling"
+                  },
+                  "control": "debug"
+                }
+              }
+            },
+            {
+              "id": "set_run_target",
+              "label": "Set as run target",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "set_run_target",
+                  "target": {
+                    "id": "tls://192.168.1.30:9901",
+                    "endpoint": "tls://192.168.1.30:9901",
+                    "label": "Filling"
+                  }
+                }
+              }
+            }
+          ],
+          "slot": {
+            "label": "Add a device to the runtime Filling",
+            "word": "Add device",
+            "actions": [
+              {
+                "id": "add_connection",
+                "label": "Add device",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "ui",
+                  "ui": {
+                    "kind": "open",
+                    "pane": {
+                      "kind": "add",
+                      "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxIl0"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "dimmed": false,
+          "hidden": false,
+          "list": {
+            "kind": "runtime",
+            "cells": {
+              "address": "192.168.1.30:9901",
+              "belongs_to": "Filling line",
+              "kind": "Runtime",
+              "name": "Filling",
+              "state": "Running",
+              "type": "truST runtime"
+            }
+          }
+        }
+      ],
+      "inspector": {
+        "kind": "Computer",
+        "title": "Filling line",
+        "health": {
+          "word": "Reachable",
+          "tone": "ok",
+          "live": true
+        },
+        "tiles": [],
+        "primary": [
+          {
+            "id": "add_runtime",
+            "label": "Add runtime",
+            "enabled": true,
+            "emphasis": "secondary",
+            "op": {
+              "kind": "rust",
+              "action": "runtime.add",
+              "payload": {
+                "computer": "192.168.1.30",
+                "endpoint": "192.168.1.30",
+                "form": "runtime.add@192.168.1.30~176ed458ad7c4226",
+                "system": "linux"
+              }
+            }
+          }
+        ],
+        "secondary": [
+          {
+            "id": "settings",
+            "label": "Settings",
+            "enabled": true,
+            "emphasis": "secondary",
+            "op": {
+              "kind": "rust",
+              "action": "form.open",
+              "payload": {
+                "computer": "192.168.1.30",
+                "setup": "computer"
+              }
+            }
+          },
+          {
+            "id": "remove",
+            "label": "Remove from the canvas",
+            "enabled": true,
+            "emphasis": "secondary",
+            "confirm": {
+              "text": "Take Filling line and its runtime off the canvas? Nothing changes on the computer itself.",
+              "confirm": "Remove from the canvas",
+              "cancel": "Cancel"
+            },
+            "op": {
+              "kind": "rust",
+              "action": "computer.remove",
+              "payload": {
+                "computer": "192.168.1.30",
+                "endpoints": [
+                  "tls://192.168.1.30:9901"
+                ],
+                "pane": "inspector:trust-fleet-v1:WyJjb21wdXRlciIsIjE5Mi4xNjguMS4zMCJd"
+              }
+            }
+          }
+        ],
+        "sections": [
+          {
+            "heading": "Runtimes",
+            "rows": [
+              {
+                "label": "Filling",
+                "value": "Running",
+                "tone": "ok",
+                "wide": false,
+                "link": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxIl0"
+              }
+            ]
+          },
+          {
+            "rows": [
+              {
+                "label": "Address",
+                "value": "192.168.1.30",
+                "wide": false
+              },
+              {
+                "label": "Connection",
+                "value": "Encrypted",
+                "wide": false
+              },
+              {
+                "label": "Host name",
+                "value": "raspberrypi",
+                "wide": false
+              },
+              {
+                "label": "System",
+                "value": "Linux aarch64",
+                "wide": false
+              }
+            ]
+          }
+        ]
+      },
+      "dimmed": false,
+      "hidden": false,
+      "list": {
+        "kind": "computer",
+        "cells": {
+          "address": "192.168.1.30",
+          "belongs_to": "Network · 192.168.1.0/24",
+          "identity": "raspberrypi",
+          "kind": "Computer",
+          "last_seen": "2 s ago",
+          "name": "Filling line",
+          "state": "Reachable",
+          "type": "Linux"
+        }
+      }
+    },
+    {
+      "id": "trust-fleet-v1:WyJjb21wdXRlciIsIjE5Mi4xNjguMS4zMSJd",
+      "kind": "computer",
+      "here": false,
+      "heading": "Capping",
+      "caption": [
+        "192.168.1.31"
+      ],
+      "add": {
+        "id": "add_runtime",
+        "label": "Add runtime",
+        "enabled": true,
+        "emphasis": "primary",
+        "op": {
+          "kind": "rust",
+          "action": "runtime.add",
+          "payload": {
+            "computer": "192.168.1.31",
+            "endpoint": "192.168.1.31",
+            "form": "runtime.add@192.168.1.31~bd0857da7c0f0471"
+          }
+        }
+      },
+      "runtimes": [],
+      "inspector": {
+        "kind": "Computer",
+        "title": "Capping",
+        "health": {
+          "word": "No runtime yet",
+          "tone": "neutral",
+          "live": false
+        },
+        "about": "Nothing here runs your program yet. Add a runtime: truST installs itself there when it has to.",
+        "tiles": [],
+        "primary": [
+          {
+            "id": "add_runtime",
+            "label": "Add runtime",
+            "enabled": true,
+            "emphasis": "primary",
+            "op": {
+              "kind": "rust",
+              "action": "runtime.add",
+              "payload": {
+                "computer": "192.168.1.31",
+                "endpoint": "192.168.1.31",
+                "form": "runtime.add@192.168.1.31~bd0857da7c0f0471"
+              }
+            }
+          }
+        ],
+        "secondary": [
+          {
+            "id": "settings",
+            "label": "Settings",
+            "enabled": true,
+            "emphasis": "secondary",
+            "op": {
+              "kind": "rust",
+              "action": "form.open",
+              "payload": {
+                "computer": "192.168.1.31",
+                "setup": "computer"
+              }
+            }
+          },
+          {
+            "id": "remove",
+            "label": "Remove from the canvas",
+            "enabled": true,
+            "emphasis": "secondary",
+            "op": {
+              "kind": "rust",
+              "action": "computer.remove",
+              "payload": {
+                "computer": "192.168.1.31",
+                "endpoints": [],
+                "pane": "inspector:trust-fleet-v1:WyJjb21wdXRlciIsIjE5Mi4xNjguMS4zMSJd"
+              }
+            }
+          }
+        ],
+        "sections": [
+          {
+            "rows": [
+              {
+                "label": "Address",
+                "value": "192.168.1.31",
+                "wide": false
+              }
+            ]
+          }
+        ]
+      },
+      "vacancy": {
+        "state": {
+          "word": "No runtime yet",
+          "tone": "neutral",
+          "live": false
+        },
+        "text": "Add one to run a program here."
+      },
+      "dimmed": false,
+      "hidden": false,
+      "list": {
+        "kind": "computer",
+        "cells": {
+          "address": "192.168.1.31",
+          "belongs_to": "Network · 192.168.1.0/24",
+          "kind": "Computer",
+          "name": "Capping",
+          "state": "No runtime yet",
+          "type": "Computer"
+        }
+      }
+    },
+    {
+      "id": "trust-fleet-v1:WyJjb21wdXRlciIsIjE5Mi4xNjguMS4zMiJd",
+      "kind": "computer",
+      "here": false,
+      "heading": "Labeller",
+      "caption": [
+        "192.168.1.32"
+      ],
+      "add": {
+        "id": "add_runtime",
+        "label": "Add runtime",
+        "enabled": false,
+        "reason": "truST is being installed here. Wait until that is done.",
+        "emphasis": "secondary",
+        "op": {
+          "kind": "rust",
+          "action": "runtime.add",
+          "payload": {
+            "computer": "192.168.1.32",
+            "endpoint": "192.168.1.32",
+            "form": "runtime.add@192.168.1.32~5022d5630decad6c"
+          }
+        }
+      },
+      "runtimes": [],
+      "inspector": {
+        "kind": "Computer",
+        "title": "Labeller",
+        "health": {
+          "word": "Installing truST",
+          "tone": "neutral",
+          "live": true
+        },
+        "about": "Copying truST to the computer…",
+        "tiles": [],
+        "primary": [
+          {
+            "id": "add_runtime",
+            "label": "Add runtime",
+            "enabled": false,
+            "reason": "truST is being installed here. Wait until that is done.",
+            "emphasis": "secondary",
+            "op": {
+              "kind": "rust",
+              "action": "runtime.add",
+              "payload": {
+                "computer": "192.168.1.32",
+                "endpoint": "192.168.1.32",
+                "form": "runtime.add@192.168.1.32~5022d5630decad6c"
+              }
+            }
+          }
+        ],
+        "secondary": [],
+        "sections": [
+          {
+            "rows": [
+              {
+                "label": "Address",
+                "value": "192.168.1.32",
+                "wide": false
+              }
+            ]
+          }
+        ]
+      },
+      "vacancy": {
+        "state": {
+          "word": "Installing truST",
+          "tone": "neutral",
+          "live": true
+        },
+        "text": "Copying truST to the computer…"
+      },
+      "dimmed": false,
+      "hidden": false,
+      "list": {
+        "kind": "computer",
+        "cells": {
+          "address": "192.168.1.32",
+          "belongs_to": "Network · 192.168.1.0/24",
+          "kind": "Computer",
+          "name": "Labeller",
+          "state": "Installing truST",
+          "type": "Computer"
+        }
+      }
+    },
+    {
+      "id": "trust-fleet-v1:WyJjb21wdXRlciIsIjE5Mi4xNjguMS4zMyJd",
+      "kind": "computer",
+      "here": false,
+      "heading": "Packer",
+      "platform": "Linux",
+      "caption": [
+        "192.168.1.33",
+        "Linux"
+      ],
+      "add": {
+        "id": "add_runtime",
+        "label": "Add runtime",
+        "enabled": true,
+        "emphasis": "secondary",
+        "op": {
+          "kind": "rust",
+          "action": "runtime.add",
+          "payload": {
+            "computer": "192.168.1.33",
+            "endpoint": "192.168.1.33",
+            "form": "runtime.add@192.168.1.33~b5471f29a4644baf",
+            "system": "linux"
+          }
+        }
+      },
+      "runtimes": [
+        {
+          "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMzo5OTAxIl0",
+          "name": "Packing",
+          "icon": "computer",
+          "state": {
+            "word": "Running",
+            "tone": "ok",
+            "live": true
+          },
+          "started": true,
+          "cycle": "4.2 ms",
+          "run_target": false,
+          "connections": [],
+          "branches": [],
+          "built_in": [],
+          "services": [],
+          "next": {
+            "id": "program_stop",
+            "label": "Stop",
+            "enabled": false,
+            "reason": "If it stops, nothing can start it again from here.",
+            "emphasis": "quiet",
+            "op": {
+              "kind": "rust",
+              "action": "runtime.program_stop",
+              "payload": {
+                "endpoint": "tls://192.168.1.33:9901",
+                "expected": {
+                  "held": false,
+                  "state": "running"
+                },
+                "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMzo5OTAxIl0"
+              }
+            }
+          },
+          "inspector": {
+            "kind": "truST runtime",
+            "title": "Packing",
+            "health": {
+              "word": "Running",
+              "tone": "ok",
+              "live": true
+            },
+            "tiles": [
+              {
+                "label": "Cycle",
+                "value": "4.2 ms",
+                "note": "Longest 4.9 ms"
+              },
+              {
+                "label": "Up for",
+                "value": "6 h 14 min",
+                "note": "No faults",
+                "tone": "ok"
+              }
+            ],
+            "primary": [
+              {
+                "id": "program_stop",
+                "label": "Stop",
+                "enabled": false,
+                "reason": "If it stops, nothing can start it again from here.",
+                "emphasis": "quiet",
+                "op": {
+                  "kind": "rust",
+                  "action": "runtime.program_stop",
+                  "payload": {
+                    "endpoint": "tls://192.168.1.33:9901",
+                    "expected": {
+                      "held": false,
+                      "state": "running"
+                    },
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMzo5OTAxIl0"
+                  }
+                }
+              },
+              {
+                "id": "live_values",
+                "label": "Live Values",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "open_live_values",
+                    "connect": {
+                      "endpoint": "tls://192.168.1.33:9901",
+                      "label": "Packing"
+                    }
+                  }
+                }
+              },
+              {
+                "id": "transfer",
+                "label": "Online Change",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "control",
+                    "target": {
+                      "id": "tls://192.168.1.33:9901",
+                      "endpoint": "tls://192.168.1.33:9901",
+                      "label": "Packing"
+                    },
+                    "control": "onlineChange"
+                  }
+                }
+              },
+              {
+                "id": "debug",
+                "label": "Debug",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "control",
+                    "target": {
+                      "id": "tls://192.168.1.33:9901",
+                      "endpoint": "tls://192.168.1.33:9901",
+                      "label": "Packing"
+                    },
+                    "control": "debug"
+                  }
+                }
+              }
+            ],
+            "secondary": [
+              {
+                "id": "set_run_target",
+                "label": "Set as run target",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "set_run_target",
+                    "target": {
+                      "id": "tls://192.168.1.33:9901",
+                      "endpoint": "tls://192.168.1.33:9901",
+                      "label": "Packing"
+                    }
+                  }
+                }
+              },
+              {
+                "id": "identify",
+                "label": "Identify",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "rust",
+                  "action": "runtime.identify",
+                  "payload": {
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMzo5OTAxIl0"
+                  }
+                }
+              },
+              {
+                "id": "connect",
+                "label": "Connect",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "connect",
+                    "endpoint": "tls://192.168.1.33:9901",
+                    "label": "Packing"
+                  }
+                }
+              },
+              {
+                "id": "remove",
+                "label": "Remove from the canvas",
+                "enabled": true,
+                "emphasis": "danger",
+                "confirm": {
+                  "text": "Remove Packing from the canvas? It keeps running, and you can add it again.",
+                  "confirm": "Remove from the canvas",
+                  "cancel": "Cancel"
+                },
+                "op": {
+                  "kind": "rust",
+                  "action": "runtime.remove",
+                  "payload": {
+                    "endpoint": "tls://192.168.1.33:9901",
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMzo5OTAxIl0"
+                  }
+                }
+              }
+            ],
+            "sections": [
+              {
+                "rows": [
+                  {
+                    "label": "Runs on",
+                    "value": "Packer",
+                    "wide": false,
+                    "link": "trust-fleet-v1:WyJjb21wdXRlciIsIjE5Mi4xNjguMS4zMyJd"
+                  },
+                  {
+                    "label": "Address",
+                    "value": "192.168.1.33:9901",
+                    "wide": false,
+                    "copy": "192.168.1.33:9901"
+                  }
+                ]
+              }
+            ]
+          },
+          "context_menu": [
+            {
+              "id": "add",
+              "label": "Add device",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "ui",
+                "ui": {
+                  "kind": "open",
+                  "pane": {
+                    "kind": "add",
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMzo5OTAxIl0"
+                  }
+                }
+              }
+            },
+            {
+              "id": "program_stop",
+              "label": "Stop",
+              "enabled": false,
+              "reason": "If it stops, nothing can start it again from here.",
+              "emphasis": "quiet",
+              "op": {
+                "kind": "rust",
+                "action": "runtime.program_stop",
+                "payload": {
+                  "endpoint": "tls://192.168.1.33:9901",
+                  "expected": {
+                    "held": false,
+                    "state": "running"
+                  },
+                  "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMzo5OTAxIl0"
+                }
+              }
+            },
+            {
+              "id": "live_values",
+              "label": "Live Values",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "open_live_values",
+                  "connect": {
+                    "endpoint": "tls://192.168.1.33:9901",
+                    "label": "Packing"
+                  }
+                }
+              }
+            },
+            {
+              "id": "transfer",
+              "label": "Online Change",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "control",
+                  "target": {
+                    "id": "tls://192.168.1.33:9901",
+                    "endpoint": "tls://192.168.1.33:9901",
+                    "label": "Packing"
+                  },
+                  "control": "onlineChange"
+                }
+              }
+            },
+            {
+              "id": "debug",
+              "label": "Debug",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "control",
+                  "target": {
+                    "id": "tls://192.168.1.33:9901",
+                    "endpoint": "tls://192.168.1.33:9901",
+                    "label": "Packing"
+                  },
+                  "control": "debug"
+                }
+              }
+            },
+            {
+              "id": "set_run_target",
+              "label": "Set as run target",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "set_run_target",
+                  "target": {
+                    "id": "tls://192.168.1.33:9901",
+                    "endpoint": "tls://192.168.1.33:9901",
+                    "label": "Packing"
+                  }
+                }
+              }
+            }
+          ],
+          "slot": {
+            "label": "Add a device to the runtime Packing",
+            "word": "Add device",
+            "actions": [
+              {
+                "id": "add_connection",
+                "label": "Add device",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "ui",
+                  "ui": {
+                    "kind": "open",
+                    "pane": {
+                      "kind": "add",
+                      "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMzo5OTAxIl0"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "dimmed": false,
+          "hidden": false,
+          "list": {
+            "kind": "runtime",
+            "cells": {
+              "address": "192.168.1.33:9901",
+              "belongs_to": "Packer",
+              "kind": "Runtime",
+              "name": "Packing",
+              "state": "Running",
+              "type": "truST runtime"
+            }
+          }
+        },
+        {
+          "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMzo5OTAyIl0",
+          "name": "Wrapping",
+          "icon": "computer",
+          "state": {
+            "word": "Not reachable",
+            "tone": "warning",
+            "live": false
+          },
+          "started": false,
+          "run_target": false,
+          "connections": [],
+          "branches": [],
+          "built_in": [],
+          "services": [],
+          "inspector": {
+            "kind": "truST runtime",
+            "title": "Wrapping",
+            "health": {
+              "word": "Not reachable",
+              "tone": "warning",
+              "live": false
+            },
+            "problem": {
+              "tone": "warning",
+              "title": "Nothing answers at 192.168.1.33:9902",
+              "text": "Check that it is switched on, that its network cable or Wi-Fi works, and that the address is right. It is asked again by itself.",
+              "fix": [
+                {
+                  "id": "try_again",
+                  "label": "Try again",
+                  "enabled": true,
+                  "emphasis": "primary",
+                  "op": {
+                    "kind": "ui",
+                    "ui": {
+                      "kind": "refresh"
+                    }
+                  }
+                }
+              ]
+            },
+            "tiles": [],
+            "primary": [],
+            "secondary": [
+              {
+                "id": "set_run_target",
+                "label": "Set as run target",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "set_run_target",
+                    "target": {
+                      "id": "tls://192.168.1.33:9902",
+                      "endpoint": "tls://192.168.1.33:9902",
+                      "label": "Wrapping"
+                    }
+                  }
+                }
+              },
+              {
+                "id": "remove",
+                "label": "Remove from the canvas",
+                "enabled": true,
+                "emphasis": "danger",
+                "confirm": {
+                  "text": "Remove Wrapping from the canvas? It keeps running, and you can add it again.",
+                  "confirm": "Remove from the canvas",
+                  "cancel": "Cancel"
+                },
+                "op": {
+                  "kind": "rust",
+                  "action": "runtime.remove",
+                  "payload": {
+                    "endpoint": "tls://192.168.1.33:9902",
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMzo5OTAyIl0"
+                  }
+                }
+              }
+            ],
+            "sections": [
+              {
+                "rows": [
+                  {
+                    "label": "Runs on",
+                    "value": "Packer",
+                    "wide": false,
+                    "link": "trust-fleet-v1:WyJjb21wdXRlciIsIjE5Mi4xNjguMS4zMyJd"
+                  },
+                  {
+                    "label": "Address",
+                    "value": "192.168.1.33:9902",
+                    "wide": false,
+                    "copy": "192.168.1.33:9902"
+                  }
+                ]
+              }
+            ]
+          },
+          "context_menu": [
+            {
+              "id": "add",
+              "label": "Add device",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "ui",
+                "ui": {
+                  "kind": "open",
+                  "pane": {
+                    "kind": "add",
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMzo5OTAyIl0"
+                  }
+                }
+              }
+            },
+            {
+              "id": "try_again",
+              "label": "Try again",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "ui",
+                "ui": {
+                  "kind": "refresh"
+                }
+              }
+            },
+            {
+              "id": "set_run_target",
+              "label": "Set as run target",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "set_run_target",
+                  "target": {
+                    "id": "tls://192.168.1.33:9902",
+                    "endpoint": "tls://192.168.1.33:9902",
+                    "label": "Wrapping"
+                  }
+                }
+              }
+            }
+          ],
+          "slot": {
+            "label": "Add a device to the runtime Wrapping",
+            "word": "Add device",
+            "actions": [
+              {
+                "id": "add_connection",
+                "label": "Add device",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "ui",
+                  "ui": {
+                    "kind": "open",
+                    "pane": {
+                      "kind": "add",
+                      "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMzo5OTAyIl0"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "dimmed": false,
+          "hidden": false,
+          "list": {
+            "kind": "runtime",
+            "cells": {
+              "address": "192.168.1.33:9902",
+              "belongs_to": "Packer",
+              "detail": "Nothing answers at 192.168.1.33:9902",
+              "kind": "Runtime",
+              "name": "Wrapping",
+              "state": "Not reachable",
+              "type": "truST runtime"
+            }
+          }
+        }
+      ],
+      "inspector": {
+        "kind": "Computer",
+        "title": "Packer",
+        "health": {
+          "word": "Reachable",
+          "tone": "ok",
+          "live": true
+        },
+        "tiles": [],
+        "primary": [
+          {
+            "id": "add_runtime",
+            "label": "Add runtime",
+            "enabled": true,
+            "emphasis": "secondary",
+            "op": {
+              "kind": "rust",
+              "action": "runtime.add",
+              "payload": {
+                "computer": "192.168.1.33",
+                "endpoint": "192.168.1.33",
+                "form": "runtime.add@192.168.1.33~b5471f29a4644baf",
+                "system": "linux"
+              }
+            }
+          }
+        ],
+        "secondary": [
+          {
+            "id": "settings",
+            "label": "Settings",
+            "enabled": true,
+            "emphasis": "secondary",
+            "op": {
+              "kind": "rust",
+              "action": "form.open",
+              "payload": {
+                "computer": "192.168.1.33",
+                "setup": "computer"
+              }
+            }
+          },
+          {
+            "id": "remove",
+            "label": "Remove from the canvas",
+            "enabled": true,
+            "emphasis": "secondary",
+            "confirm": {
+              "text": "Take Packer and its 2 runtimes off the canvas? Nothing changes on the computer itself.",
+              "confirm": "Remove from the canvas",
+              "cancel": "Cancel"
+            },
+            "op": {
+              "kind": "rust",
+              "action": "computer.remove",
+              "payload": {
+                "computer": "192.168.1.33",
+                "endpoints": [
+                  "tls://192.168.1.33:9901",
+                  "tls://192.168.1.33:9902"
+                ],
+                "pane": "inspector:trust-fleet-v1:WyJjb21wdXRlciIsIjE5Mi4xNjguMS4zMyJd"
+              }
+            }
+          }
+        ],
+        "sections": [
+          {
+            "heading": "Runtimes",
+            "rows": [
+              {
+                "label": "Packing",
+                "value": "Running",
+                "tone": "ok",
+                "wide": false,
+                "link": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMzo5OTAxIl0"
+              },
+              {
+                "label": "Wrapping",
+                "value": "Not reachable",
+                "tone": "warning",
+                "wide": false,
+                "link": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMzo5OTAyIl0"
+              }
+            ]
+          },
+          {
+            "rows": [
+              {
+                "label": "Address",
+                "value": "192.168.1.33",
+                "wide": false
+              },
+              {
+                "label": "Connection",
+                "value": "Encrypted",
+                "wide": false
+              },
+              {
+                "label": "Host name",
+                "value": "packer",
+                "wide": false
+              },
+              {
+                "label": "System",
+                "value": "Linux aarch64",
+                "wide": false
+              }
+            ]
+          }
+        ]
+      },
+      "dimmed": false,
+      "hidden": false,
+      "list": {
+        "kind": "computer",
+        "cells": {
+          "address": "192.168.1.33",
+          "belongs_to": "Network · 192.168.1.0/24",
+          "identity": "packer",
+          "kind": "Computer",
+          "last_seen": "2 s ago",
+          "name": "Packer",
+          "state": "Reachable",
+          "type": "Linux"
+        }
+      }
+    },
+    {
+      "id": "trust-fleet-v1:WyJjb21wdXRlciIsInJlY2lwZXMuZXhhbXBsZSJd",
+      "kind": "computer",
+      "here": false,
+      "heading": "Recipe server",
+      "caption": [
+        "recipes.example"
+      ],
+      "add": {
+        "id": "add_runtime",
+        "label": "Add runtime",
+        "enabled": true,
+        "emphasis": "secondary",
+        "op": {
+          "kind": "rust",
+          "action": "runtime.add",
+          "payload": {
+            "computer": "recipes.example",
+            "endpoint": "recipes.example",
+            "form": "runtime.add@recipes.example~c9e94415a8c15e54"
+          }
+        }
+      },
+      "runtimes": [
+        {
+          "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzEyNy4wLjAuMToxOTkwMSJd",
+          "name": "Recipes",
+          "icon": "computer",
+          "state": {
+            "word": "Login required",
+            "tone": "warning",
+            "live": false
+          },
+          "started": false,
+          "run_target": false,
+          "connections": [],
+          "branches": [],
+          "built_in": [],
+          "services": [],
+          "next": {
+            "id": "set_auth_token",
+            "label": "Enter token",
+            "enabled": true,
+            "emphasis": "primary",
+            "op": {
+              "kind": "host",
+              "effect": {
+                "kind": "prompt_token",
+                "endpoint": "tls://127.0.0.1:19901"
+              }
+            }
+          },
+          "inspector": {
+            "kind": "truST runtime",
+            "title": "Recipes",
+            "health": {
+              "word": "Login required",
+              "tone": "warning",
+              "live": false
+            },
+            "problem": {
+              "tone": "warning",
+              "title": "This runtime asks for its access token",
+              "text": "An access token is the password of a runtime. It stands on the device that the runtime runs on: in runtime.toml, as auth_token. VS Code keeps it safe on this computer.",
+              "fix": [
+                {
+                  "id": "set_auth_token",
+                  "label": "Enter token",
+                  "enabled": true,
+                  "emphasis": "primary",
+                  "op": {
+                    "kind": "host",
+                    "effect": {
+                      "kind": "prompt_token",
+                      "endpoint": "tls://127.0.0.1:19901"
+                    }
+                  }
+                }
+              ]
+            },
+            "tiles": [],
+            "primary": [],
+            "secondary": [
+              {
+                "id": "set_run_target",
+                "label": "Set as run target",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "set_run_target",
+                    "target": {
+                      "id": "tls://127.0.0.1:19901",
+                      "endpoint": "tls://127.0.0.1:19901",
+                      "label": "Recipes"
+                    }
+                  }
+                }
+              },
+              {
+                "id": "remove",
+                "label": "Remove from the canvas",
+                "enabled": true,
+                "emphasis": "danger",
+                "confirm": {
+                  "text": "Remove Recipes from the canvas? It keeps running, and you can add it again.",
+                  "confirm": "Remove from the canvas",
+                  "cancel": "Cancel"
+                },
+                "op": {
+                  "kind": "rust",
+                  "action": "runtime.remove",
+                  "payload": {
+                    "endpoint": "tls://127.0.0.1:19901",
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzEyNy4wLjAuMToxOTkwMSJd"
+                  }
+                }
+              }
+            ],
+            "sections": [
+              {
+                "rows": [
+                  {
+                    "label": "Runs on",
+                    "value": "Recipe server",
+                    "wide": false,
+                    "link": "trust-fleet-v1:WyJjb21wdXRlciIsInJlY2lwZXMuZXhhbXBsZSJd"
+                  },
+                  {
+                    "label": "Address",
+                    "value": "127.0.0.1:19901",
+                    "wide": false,
+                    "copy": "127.0.0.1:19901"
+                  }
+                ]
+              }
+            ]
+          },
+          "context_menu": [
+            {
+              "id": "add",
+              "label": "Add device",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "ui",
+                "ui": {
+                  "kind": "open",
+                  "pane": {
+                    "kind": "add",
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzEyNy4wLjAuMToxOTkwMSJd"
+                  }
+                }
+              }
+            },
+            {
+              "id": "set_auth_token",
+              "label": "Enter token",
+              "enabled": true,
+              "emphasis": "primary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "prompt_token",
+                  "endpoint": "tls://127.0.0.1:19901"
+                }
+              }
+            },
+            {
+              "id": "set_run_target",
+              "label": "Set as run target",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "set_run_target",
+                  "target": {
+                    "id": "tls://127.0.0.1:19901",
+                    "endpoint": "tls://127.0.0.1:19901",
+                    "label": "Recipes"
+                  }
+                }
+              }
+            }
+          ],
+          "slot": {
+            "label": "Add a device to the runtime Recipes",
+            "word": "Add device",
+            "actions": [
+              {
+                "id": "add_connection",
+                "label": "Add device",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "ui",
+                  "ui": {
+                    "kind": "open",
+                    "pane": {
+                      "kind": "add",
+                      "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzEyNy4wLjAuMToxOTkwMSJd"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "dimmed": false,
+          "hidden": false,
+          "list": {
+            "kind": "runtime",
+            "cells": {
+              "address": "127.0.0.1:19901",
+              "belongs_to": "Recipe server",
+              "detail": "This runtime asks for its access token",
+              "kind": "Runtime",
+              "name": "Recipes",
+              "state": "Login required",
+              "type": "truST runtime"
+            }
+          }
+        }
+      ],
+      "inspector": {
+        "kind": "Computer",
+        "title": "Recipe server",
+        "health": {
+          "word": "Login required",
+          "tone": "warning",
+          "live": false
+        },
+        "tiles": [],
+        "primary": [
+          {
+            "id": "add_runtime",
+            "label": "Add runtime",
+            "enabled": true,
+            "emphasis": "secondary",
+            "op": {
+              "kind": "rust",
+              "action": "runtime.add",
+              "payload": {
+                "computer": "recipes.example",
+                "endpoint": "recipes.example",
+                "form": "runtime.add@recipes.example~c9e94415a8c15e54"
+              }
+            }
+          }
+        ],
+        "secondary": [
+          {
+            "id": "settings",
+            "label": "Settings",
+            "enabled": true,
+            "emphasis": "secondary",
+            "op": {
+              "kind": "rust",
+              "action": "form.open",
+              "payload": {
+                "computer": "recipes.example",
+                "setup": "computer"
+              }
+            }
+          },
+          {
+            "id": "remove",
+            "label": "Remove from the canvas",
+            "enabled": true,
+            "emphasis": "secondary",
+            "confirm": {
+              "text": "Take Recipe server and its runtime off the canvas? Nothing changes on the computer itself.",
+              "confirm": "Remove from the canvas",
+              "cancel": "Cancel"
+            },
+            "op": {
+              "kind": "rust",
+              "action": "computer.remove",
+              "payload": {
+                "computer": "recipes.example",
+                "endpoints": [
+                  "tls://127.0.0.1:19901"
+                ],
+                "pane": "inspector:trust-fleet-v1:WyJjb21wdXRlciIsInJlY2lwZXMuZXhhbXBsZSJd"
+              }
+            }
+          }
+        ],
+        "sections": [
+          {
+            "heading": "Runtimes",
+            "rows": [
+              {
+                "label": "Recipes",
+                "value": "Login required",
+                "tone": "warning",
+                "wide": false,
+                "link": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzEyNy4wLjAuMToxOTkwMSJd"
+              }
+            ]
+          },
+          {
+            "rows": [
+              {
+                "label": "Address",
+                "value": "recipes.example",
+                "wide": false
+              },
+              {
+                "label": "Connection",
+                "value": "Encrypted, over a forwarded port",
+                "wide": false
+              }
+            ]
+          }
+        ]
+      },
+      "dimmed": false,
+      "hidden": false,
+      "list": {
+        "kind": "computer",
+        "cells": {
+          "address": "recipes.example",
+          "kind": "Computer",
+          "name": "Recipe server",
+          "state": "Login required",
+          "type": "Computer"
+        }
+      }
+    }
+  ],
+  "devices": [],
+  "shared": [],
+  "peers": [],
+  "shelf": {
+    "open": false,
+    "title": "Found around this computer",
+    "cards": [],
+    "known_heading": "On the canvas already",
+    "actions": [
+      {
+        "id": "options",
+        "label": "Options",
+        "enabled": true,
+        "emphasis": "quiet",
+        "op": {
+          "kind": "ui",
+          "ui": {
+            "kind": "open",
+            "pane": {
+              "kind": "search_options"
+            }
+          }
+        }
+      }
+    ],
+    "close": {
+      "id": "close",
+      "label": "Close",
+      "enabled": true,
+      "emphasis": "quiet",
+      "op": {
+        "kind": "search",
+        "request": {
+          "verb": "close"
+        }
+      }
+    },
+    "put_aside": "Not now"
+  },
+  "add": {
+    "title": "Add",
+    "found_heading": "Found around this computer",
+    "runtimes": {
+      "label": "Controller",
+      "entries": [
+        {
+          "protocol": "runtime.add",
+          "title": "truST runtime",
+          "badge": "PLC",
+          "purpose": "It runs your program.",
+          "action": {
+            "id": "runtime.add",
+            "label": "Add",
+            "enabled": true,
+            "emphasis": "secondary",
+            "op": {
+              "kind": "rust",
+              "action": "form.open",
+              "payload": {
+                "setup": "runtime"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "groups": [],
+    "catalog_state": "truST cannot tell which devices this runtime can use. Update truST, then try again.",
+    "close_label": "Close"
+  },
+  "list": {
+    "columns": [
+      {
+        "id": "name",
+        "label": "Name"
+      },
+      {
+        "id": "state",
+        "label": "State"
+      },
+      {
+        "id": "address",
+        "label": "Address"
+      },
+      {
+        "id": "type",
+        "label": "Type"
+      },
+      {
+        "id": "belongs_to",
+        "label": "Belongs to"
+      },
+      {
+        "id": "detail",
+        "label": "Detail"
+      },
+      {
+        "id": "values",
+        "label": "Live values"
+      },
+      {
+        "id": "last_seen",
+        "label": "Last seen"
+      },
+      {
+        "id": "response_time",
+        "label": "Response time"
+      },
+      {
+        "id": "identity",
+        "label": "Identity"
+      }
+    ],
+    "rows": [
+      {
+        "item": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd",
+        "symbol": {
+          "kind": "runtime",
+          "icon": "simulator"
+        },
+        "state": {
+          "word": "Stopped",
+          "tone": "neutral",
+          "live": false
+        },
+        "cells": {
+          "belongs_to": "This computer",
+          "detail": "For trying out your program on this computer. It needs no hardware, and ends when VS Code closes.",
+          "kind": "Runtime",
+          "name": "Simulator",
+          "state": "Stopped",
+          "type": "truST runtime"
+        },
+        "dimmed": false
+      },
+      {
+        "item": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxIl0",
+        "symbol": {
+          "kind": "runtime",
+          "icon": "computer"
+        },
+        "state": {
+          "word": "Running",
+          "tone": "ok",
+          "live": true
+        },
+        "cells": {
+          "address": "192.168.1.30:9901",
+          "belongs_to": "Filling line",
+          "kind": "Runtime",
+          "name": "Filling",
+          "state": "Running",
+          "type": "truST runtime"
+        },
+        "dimmed": false
+      },
+      {
+        "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0bHM6Ly8xOTIuMTY4LjEuMzA6OTkwMSIsImVuZHBvaW50OmF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxOm1vZGJ1c190Y3AiXQ",
+        "symbol": {
+          "kind": "protocol",
+          "protocol": "modbus_tcp"
+        },
+        "state": {
+          "word": "Connected",
+          "tone": "ok",
+          "live": true
+        },
+        "cells": {
+          "belongs_to": "Filling",
+          "kind": "Connection",
+          "name": "Level meter",
+          "state": "Connected",
+          "type": "Modbus TCP"
+        },
+        "dimmed": false
+      },
+      {
+        "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0bHM6Ly8xOTIuMTY4LjEuMzA6OTkwMSIsImVuZHBvaW50OmF0OnRsczovLzE5Mi4xNjguMS4zMDo5OTAxOm1xdHQiXQ",
+        "symbol": {
+          "kind": "protocol",
+          "protocol": "mqtt"
+        },
+        "state": {
+          "word": "Connected",
+          "tone": "ok",
+          "live": true
+        },
+        "cells": {
+          "belongs_to": "Filling",
+          "kind": "Connection",
+          "name": "Plant broker",
+          "state": "Connected",
+          "type": "MQTT"
+        },
+        "dimmed": false
+      },
+      {
+        "item": "trust-fleet-v1:WyJjb21wdXRlciIsIjE5Mi4xNjguMS4zMSJd",
+        "symbol": {
+          "kind": "computer",
+          "chip": false
+        },
+        "state": {
+          "word": "No runtime yet",
+          "tone": "neutral",
+          "live": false
+        },
+        "cells": {
+          "address": "192.168.1.31",
+          "belongs_to": "Network · 192.168.1.0/24",
+          "kind": "Computer",
+          "name": "Capping",
+          "state": "No runtime yet",
+          "type": "Computer"
+        },
+        "dimmed": false
+      },
+      {
+        "item": "trust-fleet-v1:WyJjb21wdXRlciIsIjE5Mi4xNjguMS4zMiJd",
+        "symbol": {
+          "kind": "computer",
+          "chip": false
+        },
+        "state": {
+          "word": "Installing truST",
+          "tone": "neutral",
+          "live": true
+        },
+        "cells": {
+          "address": "192.168.1.32",
+          "belongs_to": "Network · 192.168.1.0/24",
+          "kind": "Computer",
+          "name": "Labeller",
+          "state": "Installing truST",
+          "type": "Computer"
+        },
+        "dimmed": false
+      },
+      {
+        "item": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMzo5OTAxIl0",
+        "symbol": {
+          "kind": "runtime",
+          "icon": "computer"
+        },
+        "state": {
+          "word": "Running",
+          "tone": "ok",
+          "live": true
+        },
+        "cells": {
+          "address": "192.168.1.33:9901",
+          "belongs_to": "Packer",
+          "kind": "Runtime",
+          "name": "Packing",
+          "state": "Running",
+          "type": "truST runtime"
+        },
+        "dimmed": false
+      },
+      {
+        "item": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzE5Mi4xNjguMS4zMzo5OTAyIl0",
+        "symbol": {
+          "kind": "runtime",
+          "icon": "computer"
+        },
+        "state": {
+          "word": "Not reachable",
+          "tone": "warning",
+          "live": false
+        },
+        "cells": {
+          "address": "192.168.1.33:9902",
+          "belongs_to": "Packer",
+          "detail": "Nothing answers at 192.168.1.33:9902",
+          "kind": "Runtime",
+          "name": "Wrapping",
+          "state": "Not reachable",
+          "type": "truST runtime"
+        },
+        "dimmed": false
+      },
+      {
+        "item": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRsczovLzEyNy4wLjAuMToxOTkwMSJd",
+        "symbol": {
+          "kind": "runtime",
+          "icon": "computer"
+        },
+        "state": {
+          "word": "Login required",
+          "tone": "warning",
+          "live": false
+        },
+        "cells": {
+          "address": "127.0.0.1:19901",
+          "belongs_to": "Recipe server",
+          "detail": "This runtime asks for its access token",
+          "kind": "Runtime",
+          "name": "Recipes",
+          "state": "Login required",
+          "type": "truST runtime"
+        },
+        "dimmed": false
+      }
+    ]
+  },
+  "explanations": {
+    "Turn off all": "They stay in the project, and the program runs without them.",
+    "Turn on all": "The program uses them again.",
+    "add_runtime": "Puts one more runtime on this computer.",
+    "chip_settings": "What the chip keeps itself: its name, its Wi-Fi and its access token.",
+    "connect": "Connects VS Code to it, for live values and debugging.",
+    "control_studio": "Shows its values as curves and tunes its controller.",
+    "disable": "It stays in the project, and the program runs without it.",
+    "disconnect": "VS Code lets go of it. The program runs on.",
+    "enable": "The program uses it again.",
+    "identify": "Its light blinks for 10 seconds, so that you can find it.",
+    "logs": "Opens what the runtime wrote about itself.",
+    "open_program": "Opens the program that this runtime runs, to change it.",
+    "restart": "Stops the program and starts it again with the saved settings.",
+    "set_run_target": "Run and Debug in the side panel then work on this runtime.",
+    "settings": "Changes its name or its address.",
+    "update": "Brings its truST to the version of this VS Code."
+  },
+  "notices": []
+}

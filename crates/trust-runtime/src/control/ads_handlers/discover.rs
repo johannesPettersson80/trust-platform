@@ -1,4 +1,4 @@
-use crate::ads::onboarding::{discover_targets, DiscoveryRequest};
+use crate::ads::onboarding::{discover_targets_at_once, DiscoveryRequest};
 
 use super::super::{ControlResponse, ControlState};
 
@@ -28,8 +28,10 @@ pub(in crate::control) fn handle_ads_discover(
         {
             return ControlResponse::error(id, error);
         }
-        let mut wire = crate::ads::onboarding::AdsRsOnboardingWire::default();
-        match discover_targets(&mut wire, &request) {
+        match discover_targets_at_once(
+            crate::ads::onboarding::AdsRsOnboardingWire::default,
+            &request,
+        ) {
             Ok(results) => serialize_results(id, results),
             Err(error) => ControlResponse::error(id, error.to_string()),
         }
@@ -44,8 +46,10 @@ pub(in crate::control) fn handle_ads_discover(
                     .to_string(),
             );
         }
-        let mut wire = crate::ads::onboarding::MockAdsOnboardingWire::default();
-        match discover_targets(&mut wire, &request) {
+        match discover_targets_at_once(
+            crate::ads::onboarding::MockAdsOnboardingWire::default,
+            &request,
+        ) {
             Ok(results) => serialize_results(id, results),
             Err(error) => ControlResponse::error(id, error.to_string()),
         }

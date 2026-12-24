@@ -1913,6 +1913,28 @@ rationale = "Every release platform writes the toolchain bundle that building a 
 
 [[surfaces]]
 schema_version = 1
+id = "GATE_JOB_RELEASE_CHIP_FIRMWARE"
+discovery_id = "DISC_19557AFFFCE711D9312B"
+source_kind = "github_workflow_job"
+path = ".github/workflows/release.yml"
+name = "Release / chip-firmware"
+command = "workflow job .github/workflows/release.yml#chip-firmware"
+variant = "the firmware of each chip that truST installs"
+command_role = "entrypoint"
+disposition = "assigned"
+suite_ids = ["release"]
+owner = "release"
+duration_class = "medium"
+environment = "github_ubuntu"
+artifact_kind = "ci_artifact"
+artifact_paths = ["chip-firmware-${{ matrix.chip }}"]
+artifact_retention = "repository_default"
+enforcement = "required"
+required_env = []
+rationale = "Every runtime package and every extension carries the firmware that it installs on a chip (specification 34 TARGET-04 and TARGET-09); the release builds it once for all of them."
+
+[[surfaces]]
+schema_version = 1
 id = "GATE_JOB_CHIP_BENCH_ESP32C6"
 discovery_id = "DISC_7BE89E90AD38E15A6674"
 source_kind = "github_workflow_job"

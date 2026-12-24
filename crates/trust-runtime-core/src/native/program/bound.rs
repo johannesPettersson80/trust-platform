@@ -18,6 +18,7 @@ use crate::io_image::{
 use crate::memory::IoArea;
 use crate::native::image::BIND_TIME_MILLIS;
 use crate::native::memory::ProgramMemory;
+use crate::native::shared::{Overlaps, Storage};
 use crate::value::Value;
 
 /// A variable bound to a process image address.
@@ -34,6 +35,8 @@ pub(in crate::native) struct Binding {
     pub(in crate::native) offset: u32,
     /// The codec: `BIND_RAW` or [`BIND_TIME_MILLIS`].
     pub(in crate::native) codec: u32,
+    /// Whether the declaration gives the variable an initial value (specification 44 §7.7).
+    pub(in crate::native) initial: bool,
     /// Whether the address is hierarchical: then `byte` is the binding's slot in the hierarchical
     /// image and `bit` is 0 (specification 44 §5.6).
     pub(in crate::native) hierarchical: bool,
@@ -132,7 +135,7 @@ impl Binding {
     /// the image, even when the program has written different values to them.
     pub(in crate::native) fn encoded(
         &self,
-        memory: &impl ProgramMemory,
+        storage: &(impl Storage + ?Sized),
         previous: u8,
         bit: Option<u8>,
     ) -> Result<([u8; 8], usize), RuntimeError> {
@@ -142,7 +145,7 @@ impl Binding {
         } else {
             self.image_bytes()
         };
-        memory.read_area(self.area, self.offset as usize, &mut value[..length]);
+        storage.read(self.area, self.offset as usize, &mut value[..length]);
         if self.width == 0 {
             let mask = 1u8 << self.bit;
             value[0] = if value[0] != 0 {
@@ -189,6 +192,25 @@ impl FlatWrite {
         }))
     }
 
+    /// What the write gives the variable of `binding`, whose address's bytes `image` holds now: the
+    /// bits that it wrote, from which byte of the image on and which of each byte.
+    pub(in crate::native) fn given<'b>(
+        &self,
+        binding: &Binding,
+        image: &'b [u8; 8],
+    ) -> (u32, &'b [u8], u8) {
+        let first = binding.byte as usize;
+        let start = self.bytes.start.max(first);
+        let end = self.bytes.end.min(first + binding.image_bytes());
+        let bytes = image.get(start - first..end.saturating_sub(first));
+        let mask = self.bit.map_or(u8::MAX, |bit| 1 << bit);
+        (
+            u32::try_from(start).unwrap_or(u32::MAX),
+            bytes.unwrap_or(&[]),
+            mask,
+        )
+    }
+
     /// Whether the variable of `binding` lies at a byte, or at the bit, that the write reached.
     pub(in crate::native) fn reaches(&self, binding: &Binding) -> bool {
         let start = binding.byte as usize;
@@ -206,7 +228,7 @@ impl FlatWrite {
 /// hierarchical image. The hold writes through a shared reference, so the images are cells.
 #[derive(Clone, Copy)]
 pub(in crate::native) struct HeldImages<'s> {
-    pub(in crate::native) bindings: &'s [Binding],
+    pub(in crate::native) overlaps: Overlaps<'s>,
     pub(in crate::native) enum_values: &'s [i64],
     pub(in crate::native) inputs: &'s [Cell<u8>],
     pub(in crate::native) hierarchical: &'s [Cell<u8>],
@@ -252,10 +274,10 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
     }
 
     /// Carries a write at the flat output or marker `address`, which its image already holds, into
-    /// the program: an output's bytes into the output area, and every variable bound to the bytes,
-    /// or to the bit, that it wrote. The program and the runtime's links then read the written
-    /// value, and each scan's publication carries it on, an output's to the drivers, until the
-    /// program writes the variable itself (specification 44 §13.3).
+    /// the program: an output's bytes into the output area, and what it wrote into every variable
+    /// bound there, which keeps its other bits. The program and the runtime's links then read the
+    /// written value, and each scan's publication carries it on, an output's to the drivers, until
+    /// the program writes the variable itself (specification 44 §13.3).
     pub(in crate::native) fn take_write(
         &mut self,
         address: &IoAddress,
@@ -271,7 +293,10 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
         for index in 0..self.bindings.len() {
             let binding = self.bindings[index];
             if write.reaches(&binding) {
-                self.sample_binding(binding);
+                let mut image = [0; 8];
+                self.image_read(&binding, &mut image[..binding.image_bytes()]);
+                let (start, bytes, mask) = write.given(&binding, &image);
+                binding.take_bits(&mut self.areas, start, bytes, mask);
             }
         }
         Ok(())
@@ -357,7 +382,7 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
         if binding.width == 0 || bit.is_some() {
             self.sampled_read(&binding, &mut byte);
         }
-        let (bytes, length) = binding.encoded(self, byte[0], bit)?;
+        let (bytes, length) = binding.encoded(&self.areas, byte[0], bit)?;
         self.sampled_write(&binding, &bytes[..length]);
         Ok(())
     }

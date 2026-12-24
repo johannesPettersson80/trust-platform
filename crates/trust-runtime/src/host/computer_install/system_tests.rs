@@ -75,9 +75,10 @@ fn an_installed_runtime_is_recorded_in_the_known_runtimes_and_its_computer_forgo
 }
 
 #[test]
-fn a_known_runtimes_file_that_cannot_be_written_is_a_warning_with_the_sum_to_give_ctl() {
+fn a_known_runtimes_file_that_cannot_be_written_is_a_warning_with_the_sum_to_compare() {
     // Catches an install that fails, or that says nothing, when the record cannot be written: the
-    // runtime runs, and ctl needs the sum given by hand.
+    // runtime runs, and the first connection asks about its certificate, which the user has to
+    // compare with something.
     let folder = Folder::new("trust-computer-install-unwritable");
     std::fs::write(folder.0.join("tls"), "a file where the folder belongs").expect("a file");
     let mut tools = SystemTools::in_folder(folder.0.clone(), None, None);
@@ -86,7 +87,8 @@ fn a_known_runtimes_file_that_cannot_be_written_is_a_warning_with_the_sum_to_giv
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(
         warnings[0].ends_with(&format!(
-            "give trust-runtime ctl --cert-sha256 {SUM} for tls://192.168.7.2:9901"
+            "The first connection to tls://192.168.7.2:9901 asks whether you trust its certificate; \
+             its SHA-256 is {SUM}."
         )),
         "{}",
         warnings[0]
@@ -106,7 +108,8 @@ fn a_package_given_with_from_is_taken_from_that_file_and_never_downloaded() {
     assert_eq!(
         tools.package(Platform::LinuxArmhf, "192.168.7.2", &mut progress),
         Err(String::from(
-            "192.168.7.2 needs trust-runtime-linux-armhf.tar.gz, not trust-runtime-linux-x64.tar.gz"
+            "192.168.7.2 needs the package trust-runtime-linux-armhf.tar.gz, not \
+             trust-runtime-linux-x64.tar.gz."
         ))
     );
     assert!(

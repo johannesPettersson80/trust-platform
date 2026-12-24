@@ -21,6 +21,7 @@ use super::super::lower::{Lowerer, Place};
 use super::super::rust_pous::{MethodLink, RustLink};
 use super::super::types::{Kind, Ty, Types};
 use super::super::NativeError;
+use super::rust_shared;
 use crate::program_model::Param;
 use trust_hir::symbols::ParamDirection;
 use trust_runtime_core::native::image::SYMBOL_IN_OUT;
@@ -43,6 +44,7 @@ pub(super) fn block(
         lowerer,
         link.number,
         |cx| format!("{}::__trust_call({cx}{arguments})", link.call),
+        &[],
         true,
     );
     lowerer.line(&format!("{called}?;"));
@@ -75,6 +77,7 @@ pub(super) fn program(
             expr: format!("{owner}.{}", member.field()),
             ty: member.ty,
             is_ref: false,
+            shares: lowerer.model.program_shares(index, member),
         });
     }
     let in_outs = vec![false; places.len()];
@@ -88,6 +91,7 @@ pub(super) fn program(
         lowerer,
         link.number,
         |cx| format!("{}::__trust_call({cx}{arguments})", link.call),
+        &[],
         false,
     );
     lowerer.line(&format!("{called}?;"));
@@ -107,10 +111,12 @@ pub(super) fn function(
         let param = parameter_named(params, name, &link.call)?;
         arguments.push_str(&format!(", {}", argument(lowerer, param, structures)?));
     }
+    let in_outs = shared_in_outs(lowerer, params)?;
     let (called, eno) = call_rust(
         lowerer,
         link.number,
         |cx| format!("{}({cx}{arguments})", link.call),
+        &in_outs,
         true,
     );
     store_result(lowerer, &format!("{called}?"), structures)?;
@@ -162,6 +168,7 @@ pub(super) fn method(
         .iter()
         .map(|value| format!(", &mut {value}"))
         .collect();
+    let in_outs = shared_in_outs(lowerer, params)?;
     let (called, _) = call_rust(
         lowerer,
         method.number,
@@ -171,6 +178,7 @@ pub(super) fn method(
                 link.call, method.item
             )
         },
+        &in_outs,
         false,
     );
     store_result(lowerer, &format!("{called}?"), structures)?;
@@ -182,12 +190,15 @@ pub(super) fn method(
 }
 
 /// The variables of a Rust function block's instance as a call of it reads them (specification
-/// 48 RU-28): their places, the locals they are loaded into, and which of them are in-outs, whose
-/// references the call reads but never rebinds (RU-29).
+/// 48 RU-28): their places, the locals they are loaded into, which of them are in-outs, whose
+/// references the call reads but never rebinds (RU-29), and the values that the body got of those
+/// whose addresses overlap another variable's, of which it writes back what it changed
+/// ([`rust_shared`]).
 struct Instance {
     places: Vec<Place>,
     values: Vec<String>,
     in_outs: Vec<bool>,
+    given: Vec<Option<String>>,
 }
 
 /// Loads the variables of the instance of type `ty` that `link` names into locals.
@@ -214,6 +225,7 @@ fn instance(
             expr: format!("me.{}", member.field()),
             ty: member.ty,
             is_ref: false,
+            shares: lowerer.model.types.member_shares(member),
         });
         in_outs.push(member.flags & SYMBOL_IN_OUT != 0);
     }
@@ -230,35 +242,81 @@ fn loaded(
     let values: Vec<String> = (0..places.len())
         .map(|index| format!("rv{index}"))
         .collect();
-    for (place, value) in places.iter().zip(&values) {
+    let mut given = Vec::with_capacity(places.len());
+    for (index, (place, value)) in places.iter().zip(&values).enumerate() {
         let loaded = load_in(lowerer, place.ty, &place.expr, structures)?;
         lowerer.line(&format!("let mut {value} = {loaded};"));
+        let kept = (place.shares && rust_shared::by_value(&lowerer.model.types, place.ty))
+            .then(|| format!("rg{index}"));
+        if let Some(kept) = &kept {
+            lowerer.line(&format!("let {kept} = {value};"));
+        }
+        given.push(kept);
     }
     Ok(Instance {
         places,
         values,
         in_outs,
+        given,
     })
 }
 
 /// Writes the instance's variables back but its in-outs: a string's length and the 0 after its
-/// text as Structured Text's writes leave them (DEV-039).
+/// text as Structured Text's writes leave them (DEV-039), and of a variable whose address another
+/// one's overlaps what the body changed ([`rust_shared`]).
 fn store_instance(
     lowerer: &mut Lowerer<'_, '_>,
     instance: &Instance,
     structures: &HashMap<String, String>,
 ) -> Result<(), NativeError> {
-    for ((place, value), in_out) in instance
+    for (((place, value), in_out), given) in instance
         .places
         .iter()
         .zip(&instance.values)
         .zip(&instance.in_outs)
+        .zip(&instance.given)
     {
-        if !in_out {
-            store_in(lowerer, place.ty, &place.expr, value, structures)?;
+        if *in_out {
+            continue;
         }
+        let Some(given) = given else {
+            store_in(lowerer, place.ty, &place.expr, value, structures)?;
+            continue;
+        };
+        let model = &mut *lowerer.model;
+        let (types, places) = (&model.types, &mut model.rust_places);
+        let text = rust_shared::store_changed(
+            types,
+            place.ty,
+            &place.expr,
+            [given, value],
+            "blank",
+            |cells, value| store(types, place.ty, cells, value, structures, places, 0),
+        )?;
+        lowerer.line(&text);
     }
     Ok(())
+}
+
+/// The places of the in-outs of `params` that may name a variable whose address another one's
+/// overlaps: an `InOut` writes the variable without the call's context, so its caller shares it
+/// once the call has ended (specification 48 RU-29). A string has no address.
+fn shared_in_outs(
+    lowerer: &mut Lowerer<'_, '_>,
+    params: &[Param],
+) -> Result<Vec<String>, NativeError> {
+    let mut places = Vec::new();
+    for param in params {
+        if param.direction != ParamDirection::InOut {
+            continue;
+        }
+        let ty = lowerer.model.ty(param.type_id)?;
+        let types = &lowerer.model.types;
+        if types.reference_shares(ty) && rust_shared::by_value(types, ty) {
+            places.push(crate::native::lower::parameter(&param.name));
+        }
+    }
+    Ok(places)
 }
 
 /// The place and type of the output `ENO` of the instance of type `ty` (RU-30).
@@ -354,13 +412,15 @@ fn store_result(
 
 /// Calls a Rust POU or method with `call`, which writes the call given the expression of its
 /// context: the SDK's context, made from a clone of the generated code's `cx`, from which only the
-/// record of the fault the call returns goes back (specification 48 RU-11). Returns the temporary
+/// record of the fault the call returns goes back (specification 48 RU-11). Directly after the call
+/// what it wrote through `in_outs` is shared ([`shared_in_outs`]). Returns the temporary
 /// that holds the call's `Result` and, when `eno` asks for it, the one that holds the POU's `ENO`
 /// (RU-30), which a method has not.
 fn call_rust(
     lowerer: &mut Lowerer<'_, '_>,
     number: u32,
     call: impl FnOnce(&str) -> String,
+    in_outs: &[String],
     eno: bool,
 ) -> (String, Option<String>) {
     // A debug image times the call on the kernel's clock and notes it in the record of the POU's
@@ -374,6 +434,9 @@ fn call_rust(
         "let mut {context} = ::trust_plc::__private::enter(cx);"
     ));
     let called = lowerer.bind(&call(&format!("&mut {context}")));
+    for place in in_outs {
+        lowerer.line(&format!("w.areas.share(cx, {place});"));
+    }
     let leave = format!("::trust_plc::__private::leave({context}, cx)");
     let eno = if eno {
         Some(lowerer.bind(&leave))
@@ -394,6 +457,7 @@ fn store_eno(lowerer: &mut Lowerer<'_, '_>, place: String, ty: Ty, eno: &str) {
         expr: place,
         ty,
         is_ref: false,
+        shares: false,
     };
     lowerer.store_scalar(&target, eno);
 }
@@ -672,19 +736,19 @@ pub(super) fn store(
         // (specification 48 RU-39).
         Kind::Fb { .. } => {
             let (inputs, _) = held(types, ty)?;
-            Ok(inputs
+            let stores: Result<Vec<String>, NativeError> = inputs
                 .iter()
                 .map(|member| {
-                    super::st_bindings::store(
+                    super::st_blocks::member_store(
                         types,
-                        member.ty,
-                        &format!("{place}.{}", member.cells),
-                        &format!("{value}.input.{}", member.field),
+                        member,
+                        place,
+                        [&format!("{value}.__given"), &format!("{value}.input")],
                         super::st_bindings::Scope::Generated,
                     )
                 })
-                .collect::<Vec<_>>()
-                .join(" "))
+                .collect();
+            Ok(stores?.join(" "))
         }
         _ => Err(not_carried(&info.name)),
     }

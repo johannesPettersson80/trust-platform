@@ -57,7 +57,10 @@ fn no_driver(place: usize) -> RuntimeError {
 /// The item of the driver at `place`: `[io]` itself where it names one `driver`, and otherwise the
 /// entry at `place` of `io.drivers`, a table of `[[io.drivers]]` or an inline table of a
 /// `drivers = [ … ]` list.
-fn driver_item(document: &mut DocumentMut, place: usize) -> Result<&mut Item, RuntimeError> {
+pub(super) fn driver_item(
+    document: &mut DocumentMut,
+    place: usize,
+) -> Result<&mut Item, RuntimeError> {
     // `Item::get_mut` inserts a missing key, so missing keys are looked up through the table.
     let io = document
         .as_table_mut()

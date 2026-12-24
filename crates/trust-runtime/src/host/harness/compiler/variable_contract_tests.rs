@@ -793,51 +793,44 @@ END_PROGRAM
 fn variable_contract_parameter_addresses_retain_area_size_and_bit_path() {
     let runtime = runtime(
         r#"
-FUNCTION Ports : BOOL
+FUNCTION_BLOCK Ports
 VAR_INPUT
     InputBit AT %IX2.3 : BOOL;
 END_VAR
 VAR_OUTPUT
     OutputWord AT %QW5.7.1 : WORD;
-END_VAR
-VAR_IN_OUT
     MemoryLong AT %ML4 : LWORD;
 END_VAR
-Ports := InputBit;
-END_FUNCTION
+END_FUNCTION_BLOCK
 PROGRAM Main
 END_PROGRAM
 "#,
     );
-    let function = runtime
-        .functions()
+    let block = runtime
+        .function_blocks()
         .values()
-        .find(|function| function.name == "Ports")
+        .find(|block| block.name == "Ports")
         .expect("Ports");
     assert_eq!(
-        function
+        block
             .params
             .iter()
             .map(|param| param.direction)
             .collect::<Vec<_>>(),
-        [
-            ParamDirection::In,
-            ParamDirection::Out,
-            ParamDirection::InOut
-        ]
+        [ParamDirection::In, ParamDirection::Out, ParamDirection::Out]
     );
-    let input = function.params[0].address.as_ref().expect("InputBit");
+    let input = block.params[0].address.as_ref().expect("InputBit");
     assert_eq!(input.area, IoArea::Input);
     assert_eq!(input.size, IoSize::Bit);
     assert_eq!((input.byte, input.bit), (2, 3));
     assert_eq!(input.path.as_slice(), [2]);
 
-    let output = function.params[1].address.as_ref().expect("OutputWord");
+    let output = block.params[1].address.as_ref().expect("OutputWord");
     assert_eq!(output.area, IoArea::Output);
     assert_eq!(output.size, IoSize::Word);
     assert_eq!(output.path.as_slice(), [5, 7, 1]);
 
-    let memory = function.params[2].address.as_ref().expect("MemoryLong");
+    let memory = block.params[2].address.as_ref().expect("MemoryLong");
     assert_eq!(memory.area, IoArea::Memory);
     assert_eq!(memory.size, IoSize::LWord);
     assert_eq!(memory.path.as_slice(), [4]);

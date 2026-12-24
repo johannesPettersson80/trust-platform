@@ -109,6 +109,9 @@ pub(super) struct Managed {
     pub(super) control_endpoint: String,
     #[serde(default)]
     pub(super) state: Option<String>,
+    /// The folder of its own project.
+    #[serde(default)]
+    pub(super) project_path: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -295,7 +298,8 @@ pub(super) fn answer(argument: Value, names: &[(String, String)]) -> Result<Valu
 /// What the controller bar reads the selected target from (specification 25 §6.1, `controller`):
 /// who owns its process, its control endpoint, and the state of the process that the extension
 /// owns, by `status` (`simulator`, `managed` or `session`; `null` for a runtime that the extension
-/// does not launch); the project's own runtime has `projectRuntime`. A runtime known not to
+/// does not launch); the project's own runtime has `projectRuntime`, and a managed runtime
+/// `folder`, that of its own project, whatever project is open. A runtime known not to
 /// answer also has `absent`, `{ state, reason }`, and a stopped Simulator whose last start failed
 /// has `failure`, the lifecycle's message. The Simulator's endpoint is the one that the language
 /// server named for its folder (§6.8), which the bar finds itself; the project's own runtime is at
@@ -321,11 +325,14 @@ fn controller(chosen: &Target, managed: &[Managed], snapshot: &Snapshot, status:
             controller
         }
         Kind::Local => {
-            let endpoint = managed
-                .iter()
-                .find(|local| local.name == chosen.id)
-                .and_then(|local| non_blank(Some(local.control_endpoint.as_str())));
-            json!({ "owner": "managed", "endpoint": endpoint, "process": status })
+            let local = managed.iter().find(|local| local.name == chosen.id);
+            let endpoint = local.and_then(|local| non_blank(Some(local.control_endpoint.as_str())));
+            let mut controller =
+                json!({ "owner": "managed", "endpoint": endpoint, "process": status });
+            if let Some(folder) = local.and_then(|local| non_blank(local.project_path.as_deref())) {
+                controller["folder"] = json!(folder);
+            }
+            controller
         }
         Kind::Remote => {
             let endpoint = if chosen.project {

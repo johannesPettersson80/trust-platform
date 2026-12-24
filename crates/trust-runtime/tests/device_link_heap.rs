@@ -224,8 +224,8 @@ impl ResourcePort for FullStore {
 }
 
 impl StatusPort for FullStore {
-    fn resource_name(&self) -> &str {
-        "RESOURCE"
+    fn resource_name(&self) -> SmolStr {
+        SmolStr::new_static("RESOURCE")
     }
 
     fn platform(&self) -> &str {

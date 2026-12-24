@@ -31,10 +31,7 @@ fn action_kind(status: &RuntimeCapabilityStatus) -> String {
 }
 
 fn driver(name: &str, health: IoDriverHealth) -> IoDriverStatus {
-    IoDriverStatus {
-        name: SmolStr::new(name),
-        health,
-    }
+    IoDriverStatus::new(name, health)
 }
 
 fn io_status(name: &str, health: &[IoDriverStatus]) -> RuntimeCapabilityStatus {
@@ -185,8 +182,14 @@ fn capability_contract_serializes_exact_protocol_id_vocabulary_and_order() {
         CommId::RuntimeCloud,
         CommId::Ethercat,
         CommId::Gpio,
+        CommId::Analog,
+        CommId::Pwm,
+        CommId::Counter,
+        CommId::Can,
         CommId::Simulated,
         CommId::Loopback,
+        CommId::S7,
+        CommId::Enip,
     ];
     assert_eq!(
         ids.map(serialized_string),
@@ -204,8 +207,14 @@ fn capability_contract_serializes_exact_protocol_id_vocabulary_and_order() {
             "runtime_cloud",
             "ethercat",
             "gpio",
+            "analog",
+            "pwm",
+            "counter",
+            "can",
             "simulated",
             "loopback",
+            "s7",
+            "enip",
         ]
     );
 }

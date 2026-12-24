@@ -1,4 +1,4 @@
-//! The gather against scripted runtimes on local ports (design §1.5 and §3.3): parallel targets
+//! The gather against scripted runtimes on local ports: parallel targets
 //! within the deadline, the late answer kept for the next view, the target without an answer,
 //! the project's endpoint in simulate mode and when it is disabled, and the simulator's adoption.
 
@@ -7,6 +7,7 @@ use std::net::TcpListener;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use serde_json::json;
 use trust_runtime_client::{AuthFailure, TargetProbe};
 
 use super::{gather, Budget, Cache, Gathered, ManagedState, Reach, TargetReport};
@@ -56,6 +57,7 @@ fn with_simulator(mut host: HostFacts, endpoint: &str) -> HostFacts {
     host.simulator = Some(SimulatorFacts {
         endpoint: endpoint.to_string(),
         token: Some(Token::new("simulator-token")),
+        program: None,
     });
     host
 }
@@ -231,7 +233,7 @@ fn unanswered_target_is_status_unavailable_never_stopped() {
 fn simulate_mode_does_not_probe_the_primary() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local port");
     let endpoint = format!("tcp://{}", listener.local_addr().expect("local address"));
-    let host = host(RunMode::Simulate, &endpoint, &[endpoint.as_str()]);
+    let host = host(RunMode::Simulate, &endpoint, &[]);
 
     let gathered = gather(
         &view(host, GatherMode::Now),
@@ -355,4 +357,124 @@ fn simulator_adopted_only_when_its_probe_answers() {
     let mut idle = with_simulator(host(RunMode::Simulate, "", &[]), &answering.endpoint);
     idle.debug_session = None;
     assert_eq!(primary(idle), None);
+}
+
+/// Specification 25 §5.6: a runtime that does not answer keeps what it was, and a chip gives no picture of
+/// itself, only its `status`. Wrong behaviour caught: a chip that is a computer from the moment it is switched
+/// off, and one that never answered and has a past nevertheless.
+#[test]
+fn what_a_chip_said_last_is_kept_while_it_is_silent() {
+    let said = json!({ "state": "running", "platform": "esp32c6" });
+    let chip = FakeRuntime::start(
+        Script::default()
+            .answer_in_turn("status", vec![Reply::Result(said), Reply::Silent])
+            .answer("fleet.topology", Reply::Refuse("unsupported")),
+    );
+    let mut cache = Cache::default();
+    let budget = Budget::default();
+    let mut ask = || {
+        let request = view(
+            host(RunMode::Simulate, "", &[chip.endpoint.as_str()]),
+            GatherMode::Now,
+        );
+        let gathered = gather(&request, None, &mut cache, &budget);
+        let report = report(&gathered, TargetOrigin::Configured);
+        (
+            report.reach.answered(),
+            report.live.platform.clone(),
+            report.live.silent_for.is_some(),
+        )
+    };
+    assert_eq!(ask(), (true, None, false), "its answer says it");
+    assert_eq!(ask(), (false, Some("esp32c6".to_owned()), true));
+}
+
+/// A chip took the address of another runtime, and is switched off then. Wrong behaviour caught: the devices of
+/// the runtime that stood there before, at a chip that never named them.
+#[test]
+fn a_chip_has_no_picture_of_the_runtime_before_it() {
+    let status =
+        |platform: &str| Reply::Result(json!({ "state": "running", "platform": platform }));
+    let looks = vec![status("linux-aarch64"), status("esp32c6"), Reply::Silent];
+    let picture =
+        json!({ "schema_version": 4, "hosts": [], "links": [], "shared": [], "external": [] });
+    let pictures = vec![
+        Reply::Result(picture.clone()),
+        Reply::Refuse("unsupported_request"),
+    ];
+    let runtime = FakeRuntime::start(
+        Script::running()
+            .answer_in_turn("status", looks)
+            .answer_in_turn("fleet.topology", pictures),
+    );
+    let mut cache = Cache::default();
+    let mut look = || {
+        let request = view(
+            host(RunMode::Simulate, "", &[runtime.endpoint.as_str()]),
+            GatherMode::Now,
+        );
+        let gathered = gather(&request, None, &mut cache, &Budget::default());
+        report(&gathered, TargetOrigin::Configured).live.clone()
+    };
+    assert_eq!(look().topology.and_then(Result::ok), Some(picture));
+    let refused = look().topology.expect("a reply").expect_err("no picture");
+    assert!(refused.is_unsupported(), "{refused}");
+    let silent = look();
+    assert_eq!(silent.platform.as_deref(), Some("esp32c6"));
+    assert!(silent.topology.is_none(), "{:?}", silent.topology);
+}
+
+/// Specification 25 §5.6: a runtime that goes down between its `status` and the next question keeps its devices
+/// for that look, and has no problem; one that does not answer in time has one. Wrong behaviour caught: the red
+/// bar of 24 December 2026 at a restart, `The devices of this project cannot be read: the runtime closed the
+/// connection`; devices that go for a moment, also because an answer that says no more than what the runtime
+/// runs on replaced them; and a runtime that never says how they are, without a word.
+#[test]
+fn a_runtime_that_goes_down_while_it_is_asked_keeps_its_devices() {
+    let picture =
+        json!({ "schema_version": 4, "hosts": [], "links": [], "shared": [], "external": [] });
+    let states = json!({ "schema_version": 1, "connectors": [] });
+    let budget = Budget {
+        request: Duration::from_millis(150),
+        ..Budget::default()
+    };
+    let second_look = |then: &Reply| {
+        let runs = json!({ "state": "running", "platform": "linux-aarch64" });
+        let runtime = FakeRuntime::start(
+            Script::running()
+                .answer("status", Reply::Result(runs))
+                .answer_in_turn(
+                    "fleet.topology",
+                    vec![Reply::Result(picture.clone()), then.clone()],
+                )
+                .answer_in_turn(
+                    "connectors.status",
+                    vec![Reply::Result(states.clone()), then.clone()],
+                ),
+        );
+        let request = view(
+            host(RunMode::Simulate, "", &[runtime.endpoint.as_str()]),
+            GatherMode::Now,
+        );
+        let mut cache = Cache::default();
+        gather(&request, None, &mut cache, &budget);
+        let second = gather(&request, None, &mut cache, &budget);
+        report(&second, TargetOrigin::Configured).clone()
+    };
+
+    let gone = second_look(&Reply::Close);
+    assert!(gone.reach.answered(), "its status came first");
+    assert_eq!(
+        gone.live.topology.and_then(Result::ok),
+        Some(picture.clone())
+    );
+    assert!(gone.live.connectors.is_none(), "{:?}", gone.live.connectors);
+    assert_eq!(gone.live.silent_for, None);
+
+    let slow = second_look(&Reply::Silent);
+    assert!(slow.reach.answered());
+    for reply in [slow.live.topology, slow.live.connectors] {
+        let error = reply.expect("a reply").expect_err("a wait that ran out");
+        assert_eq!(error.io_kind(), Some(ErrorKind::TimedOut), "{error}");
+    }
 }

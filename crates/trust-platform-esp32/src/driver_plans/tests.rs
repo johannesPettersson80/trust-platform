@@ -111,54 +111,6 @@ fn a_refusal_names_the_driver_the_key_and_the_reason() {
     );
 }
 
-/// Bytes land from their byte offset: [0xAA, 0xBB] at byte 2 of a 4-byte image fill bytes 2 and 3.
-/// At byte 3 they would need bytes 3 and 4, and the image ends at 3, so nothing is written; at
-/// `usize::MAX` the end overflows. Catches a write that keeps its first byte when the second does
-/// not fit, an end check off by one, and an overflow that panics or wraps to byte 0.
-#[test]
-fn an_image_write_lands_at_its_byte_and_one_outside_writes_nothing() {
-    let mut image = [0_u8; 4];
-    assert_eq!(write_image(&mut image, 2, &[0xAA, 0xBB], "%IW2"), Ok(()));
-    assert_eq!(image, [0, 0, 0xAA, 0xBB]);
-
-    let mut image = [0_u8; 4];
-    assert_eq!(
-        write_image(&mut image, 3, &[0xAA, 0xBB], "%IW3"),
-        Err(String::from(
-            "%IW3 lies outside the process image of 4 bytes"
-        ))
-    );
-    assert_eq!(image, [0; 4]);
-    assert_eq!(
-        write_image(&mut image, usize::MAX, &[1], "%IW9"),
-        Err(String::from(
-            "%IW9 lies outside the process image of 4 bytes"
-        ))
-    );
-    assert_eq!(image, [0; 4]);
-}
-
-/// The word at byte 2 of [1, 2, 3, 4] is [3, 4]; at byte 3 it would need byte 4, which the image
-/// lacks. Catches a read that pads a short word with zeros, which would drive an output from bytes
-/// the program never wrote.
-#[test]
-fn an_image_read_takes_its_bytes_or_names_its_address() {
-    let image = [1_u8, 2, 3, 4];
-    assert_eq!(read_image::<2>(&image, 2, "%QW2"), Ok([3, 4]));
-    assert_eq!(
-        read_image::<2>(&image, 3, "%QW3"),
-        Err(String::from(
-            "%QW3 lies outside the process image of 4 bytes"
-        ))
-    );
-    assert_eq!(
-        read_image::<2>(&image, usize::MAX, "%QW9"),
-        Err(String::from(
-            "%QW9 lies outside the process image of 4 bytes"
-        ))
-    );
-}
-
 /// A path is ok after an exchange that succeeds and faulted with the error of one that fails
 /// (`ChipDriver::health`). Catches a health that stays faulted after the fault went away.
 #[test]
@@ -166,9 +118,9 @@ fn a_path_takes_the_health_of_its_last_exchange() {
     assert_eq!(health_of(&Ok(())), IoDriverHealth::Ok);
     assert_eq!(
         health_of(&Err(String::from(
-            "%IW8 lies outside the process image of 4 bytes"
+            "GPIO2: the conversion did not finish within 1 ms"
         ))),
-        faulted("%IW8 lies outside the process image of 4 bytes")
+        faulted("GPIO2: the conversion did not finish within 1 ms")
     );
 }
 

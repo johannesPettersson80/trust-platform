@@ -353,12 +353,77 @@ fn one_shot_service_vectors_require_exact_cardinality() {
     validate_opcua_result_cardinality("write", 2, 2).expect("exact write vector");
 }
 
+/// Specification 11, "OPC UA client configuration, trust, and one-shot operation integrity": a
+/// connection that fails has the reason in the words of the operating system. Catches the library's
+/// `BadNotConnected`, which it gives of each connection that it did not get, whatever the reason,
+/// and with which the canvas could not say what happened to a lost server.
+#[cfg(feature = "opcua-wire")]
+#[test]
+fn a_connection_that_fails_names_the_reason() {
+    let pki = trust_test_support::unique_temp_path("opcua-no-connection");
+    let failure = |port: u16| {
+        connect_opcua_client_session(
+            &pki,
+            &format!("opc.tcp://127.0.0.1:{port}/plant"),
+            OpcUaSecurityProfile {
+                policy: OpcUaSecurityPolicy::None,
+                mode: OpcUaMessageSecurityMode::None,
+                allow_anonymous: true,
+            },
+            &OpcUaClientAuthConfig::Anonymous,
+            false,
+        )
+        .err()
+        .expect("no OPC UA server is there")
+        .to_string()
+    };
+
+    // Linux, macOS and Windows each have a number of their own for a refused connection.
+    let nobody = trust_test_support::refused_loopback_port();
+    let refused = failure(nobody.port());
+    assert!(
+        ["(os error 111)", "(os error 61)", "(os error 10061)"]
+            .iter()
+            .any(|number| refused.contains(number)),
+        "{refused}"
+    );
+
+    // A server that takes each connection and hangs up at once.
+    let hangs_up = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("listen");
+    let port = hangs_up.local_addr().expect("its port").port();
+    std::thread::spawn(move || hangs_up.incoming().for_each(drop));
+    let closed = failure(port);
+    assert!(
+        closed.contains("the server closed the connection"),
+        "{closed}"
+    );
+
+    // A server that hangs: its system still takes each connection, and nobody says a word there.
+    // The library waits for such a server without an end, so the reason is asked for directly.
+    let hangs = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("listen");
+    let url = format!(
+        "opc.tcp://{}/plant",
+        hangs.local_addr().expect("its address")
+    );
+    let silent = no_connection(&url, ::opcua::types::StatusCode::BadNotConnected).to_string();
+    assert!(silent.contains("the server does not answer"), "{silent}");
+
+    assert!(!format!("{refused}{closed}{silent}").contains("BadNotConnected"));
+    let _ = std::fs::remove_dir_all(&pki);
+}
+
 #[test]
 fn client_error_classification_is_stable() {
     let cases = [
         (
             "BadCertificateUntrusted",
             OpcUaClientErrorCode::CertUntrusted,
+        ),
+        // Whose certificate it is decides who has to act: the user here, or the server's
+        // administrator.
+        (
+            "the server does not accept truST's certificate yet (BadSecurityChecksFailed)",
+            OpcUaClientErrorCode::ClientCertRefused,
         ),
         (
             "BadIdentityTokenRejected",

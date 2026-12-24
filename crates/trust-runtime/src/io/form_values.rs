@@ -4,7 +4,8 @@
 //! §3).
 
 /// The optional parameters that a form leaves out where their value is a blank string.
-const EMPTY_OPTIONAL_KEYS: [&str; 12] = [
+const EMPTY_OPTIONAL_KEYS: [&str; 15] = [
+    "ams_net_id",
     "client_id",
     "username",
     "password",
@@ -17,6 +18,8 @@ const EMPTY_OPTIONAL_KEYS: [&str; 12] = [
     "vendor_name",
     "product_code",
     "revision",
+    "tx",
+    "rx",
 ];
 
 /// Whether a form leaves out the parameter `key` whose value is `value`, among parameters whose

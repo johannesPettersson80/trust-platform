@@ -53,6 +53,29 @@ pub struct IoDriverStatus {
     pub name: SmolStr,
     /// Driver health.
     pub health: IoDriverHealth,
+    /// Whether the driver has nothing to read or write, so that it has not asked its device and its
+    /// health says nothing about it (specification 11, fleet topology).
+    pub idle: bool,
+    /// Whether the program switched its link off (specification 42, §4 item 6), so that it is neither
+    /// read nor written and its health says how it was before.
+    pub switched_off: bool,
+    /// The number of the settings that the driver runs with, which tells them from the settings
+    /// that a file holds by now; `None` where no file can change under a running program.
+    pub settings: Option<u64>,
+}
+
+impl IoDriverStatus {
+    /// The status of the driver `name` that asks its device.
+    #[must_use]
+    pub fn new(name: impl Into<SmolStr>, health: IoDriverHealth) -> Self {
+        Self {
+            name: name.into(),
+            health,
+            idle: false,
+            switched_off: false,
+            settings: None,
+        }
+    }
 }
 
 /// The runtime settings that `status` reports.
@@ -150,6 +173,7 @@ where
         settings.simulation_time_scale,
         achieved,
     );
+    let resource_name = host.resource_name();
     ControlResponse::ok_serialized_within(
         id,
         &Status {
@@ -166,10 +190,10 @@ where
             metrics: Metrics::of(&metrics, settings.execution_backend),
             openot_persistence,
             platform: host.platform(),
-            plc_name: host.resource_name(),
+            plc_name: &resource_name,
             program_control: host.program_control().as_str(),
             realtime,
-            resource: host.resource_name(),
+            resource: &resource_name,
             runtime_id: host.runtime_id(),
             signature: host.signature(),
             simulated: speed.simulated,

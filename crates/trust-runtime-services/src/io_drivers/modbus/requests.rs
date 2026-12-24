@@ -128,7 +128,7 @@ pub(super) enum Step {
 /// The requests of an input refresh of an image of `len` bytes: the raw image's, or one for each
 /// point, which must all lie in the image.
 pub(super) fn input_plan(params: &ModbusTcpParams, len: usize) -> Result<InputPlan, Failure> {
-    if params.input_points.is_empty() {
+    if params.whole_input {
         RawPlan::new(
             params.input_function.code(),
             params.input_start,
@@ -143,12 +143,13 @@ pub(super) fn input_plan(params: &ModbusTcpParams, len: usize) -> Result<InputPl
     }
 }
 
-/// What an output handoff of `image` writes; `None` for an empty raw image, which writes nothing.
+/// What an output handoff of `image` writes; `None` for an empty raw image and for a list without a
+/// point, which write nothing.
 pub(super) fn output_data(
     params: &ModbusTcpParams,
     image: &[u8],
 ) -> Result<Option<OutputData>, Failure> {
-    if params.output_points.is_empty() {
+    if params.whole_output {
         let function = params.output_function.code();
         let plan = RawPlan::new(function, params.output_start, image.len(), "output")
             .map_err(Failure::data)?;
@@ -162,6 +163,9 @@ pub(super) fn output_data(
             bytes.push(0);
         }
         return Ok(Some(OutputData::Raw { plan, bytes }));
+    }
+    if params.output_points.is_empty() {
+        return Ok(None);
     }
     params
         .output_points

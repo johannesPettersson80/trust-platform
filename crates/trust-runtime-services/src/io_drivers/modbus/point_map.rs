@@ -20,13 +20,14 @@ use super::{word, Failure};
 use crate::io_drivers::{ParamsError, Table};
 
 /// The keys of a point.
-pub(super) const POINT_KEYS: [&str; 9] = [
+pub(super) const POINT_KEYS: [&str; 10] = [
     "address",
     "byte_order",
     "data_type",
     "function",
     "image_bit",
     "image_offset",
+    "name",
     "offset",
     "scale",
     "word_order",
@@ -306,12 +307,20 @@ pub(super) fn points<F: Direction>(
     default: F,
 ) -> Result<Vec<Point<F>>, ParamsError> {
     let mut points: Vec<Point<F>> = Vec::new();
-    let mut keys: Vec<String> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
     for entry in root.list(F::POINTS)? {
         entry.only(&POINT_KEYS, "a point")?;
+        // The program's variable at the point's place, which its declaration binds and not the driver.
+        let given = entry
+            .get("name")
+            .map(|name| name.as_str().unwrap_or_default().trim());
+        if given == Some("") {
+            return Err(entry.refuse("name", "must be the name of a variable of the program"));
+        }
+        let name = given.map_or_else(|| entry.path.clone(), String::from);
         let point = point(&entry, default)?;
-        claim(&entry, &point, &points, &keys)?;
-        keys.push(entry.path.clone());
+        claim(&entry, &point, &points, &names)?;
+        names.push(name);
         points.push(point);
     }
     Ok(points)
@@ -391,13 +400,13 @@ fn number(entry: &Table<'_>, key: &str, default: f64, non_zero: bool) -> Result<
 }
 
 /// Refuses `point` when its addresses run past 65535, or when it shares an address of its table
-/// or a bit of the image with one of `earlier`, the list's points before it, whose keys are
-/// `keys`.
+/// or a bit of the image with one of `earlier`, the list's points before it, which the user knows as
+/// `names`.
 fn claim<F: Direction>(
     entry: &Table<'_>,
     point: &Point<F>,
     earlier: &[Point<F>],
-    keys: &[String],
+    names: &[String],
 ) -> Result<(), ParamsError> {
     let ours = point.addresses();
     if ours.end > ADDRESS_END {
@@ -411,7 +420,7 @@ fn claim<F: Direction>(
         ));
     }
     let our_bits = point.image_bits();
-    for (other, key) in earlier.iter().zip(keys) {
+    for (other, name) in earlier.iter().zip(names) {
         let theirs = other.addresses();
         if other.function.table() == point.function.table()
             && theirs.start < ours.end
@@ -425,8 +434,7 @@ fn claim<F: Direction>(
             return Err(entry.refuse(
                 "address",
                 format!(
-                    "{} {verb} {} of {key}; duplicate or overlapping Modbus address ranges are \
-                     refused",
+                    "{} {verb} {} of {name}",
                     addresses_text(point),
                     addresses_text(other)
                 ),
@@ -437,7 +445,7 @@ fn claim<F: Direction>(
             return Err(entry.refuse(
                 "image_offset",
                 format!(
-                    "{} overlaps {} of {key}; overlapping process-image ranges are refused",
+                    "{} overlaps {} of {name}",
                     image_text(point),
                     image_text(other)
                 ),

@@ -438,7 +438,7 @@ impl HmiColors {
 }
 
 /// Runtime theme (§4.1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum HmiTheme {
     /// Light theme.
@@ -449,7 +449,7 @@ pub enum HmiTheme {
 
 /// Symbol style of a project (§4.1, §14.2): the two-dimensional symbols based on P&ID symbols.
 /// A three-dimensional style may follow (§20, decision 7).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum HmiSymbolStyle {
     /// Two-dimensional symbols with named parts and a moving part.
@@ -491,7 +491,7 @@ pub struct HmiNavigation {
 }
 
 /// How pages are offered (§4.1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum HmiNavigationStyle {
     /// A side bar.
@@ -503,7 +503,7 @@ pub enum HmiNavigationStyle {
 }
 
 /// Side of the side bar (§4.1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum HmiNavigationPosition {
     /// Left side.

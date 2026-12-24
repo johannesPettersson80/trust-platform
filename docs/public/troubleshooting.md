@@ -25,7 +25,8 @@ surfaces that do not match the expected state. For product questions, use
 | --- | --- | --- |
 | no `truST:` commands in VS Code | extension enabled and command palette opened with `Ctrl/Cmd+Shift+P` | [Installation](start/installation.md) |
 | build fails before runtime starts | diagnostics and config files | [Build, Validate, Test](operate/build-validate-test.md) |
-| Live Values shows no live data, or Connect fails | control endpoint, local process, and port | [Run & Compile](operate/debugging-and-runtime-panel.md) |
+| Login required | Select the runtime and choose **Enter token** | [Devices & Connections](connect/communication-panel.md#when-something-is-wrong) |
+| Live Values shows no live data, or the controller does not answer | control endpoint, local process, and port | [Run & Compile](operate/debugging-and-runtime-panel.md) |
 | values stay stale | I/O mapping and driver choice | [I/O Binding](connect/devices-and-fieldbus/io-binding.md) |
 | remote node cannot pair | discovery, pairing, and firewall boundary | [Discovery And Pairing](connect/runtime-to-runtime/discovery-and-pairing.md) |
 

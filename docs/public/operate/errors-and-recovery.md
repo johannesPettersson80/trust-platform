@@ -15,7 +15,7 @@ references; the Run card reflects that there are errors.
 ## A broken or hand-edited config
 
 **What you see:** After editing a `*.toml` by hand and breaking it, Check fails ("Project check failed"),
-and Devices & Connections still renders a fallback node — never a fake-green runtime.
+and Devices & Connections still shows the runtime, with what is wrong on its card.
 
 **Recover:** Prefer the UI over hand-editing TOML — add devices from [Add A Device](../connect/add-a-device.md),
 which writes valid config. If you did edit by hand, fix the reported syntax/section error and re-check.
@@ -23,7 +23,7 @@ which writes valid config. If you did edit by hand, fix the reported syntax/sect
 ## A runtime that isn't reachable
 
 **What you see:** A remote target shows **Not reachable** and its Connect action is disabled, with a hint:
-*"Open Devices & Connections to start or diagnose this runtime."* The node stays grey — not green.
+*"Open Devices & Connections to start or diagnose this runtime."* Its card on the canvas stays grey, not green.
 
 **Recover:** Open [Devices & Connections](../connect/communication-panel.md), confirm the host is reachable
 and the runtime is running, then Connect. *Discovered* means *seen*, not connected.

@@ -31,6 +31,7 @@ use trust_runtime_core::native::steps::is_step;
 use trust_runtime_core::native::tool::TOOL_SYMBOL_PREFIX;
 
 mod library_tables;
+mod located_elements;
 mod run_tables;
 
 use run_tables::{bindings, entries, statements, tasks};
@@ -565,6 +566,7 @@ pub(super) fn symbols(
         owners,
     };
     symbols.collect();
+    symbols.located_elements();
     symbols.pous(pous);
     symbols.tools(tools);
     let Symbols { mut pending, .. } = symbols;

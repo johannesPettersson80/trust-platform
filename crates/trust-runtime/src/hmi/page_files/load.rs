@@ -589,17 +589,26 @@ impl<'de> Deserialize<'de> for RawClick {
     }
 }
 
-#[derive(Deserialize)]
+/// Configuration controls for the shared display settings, using the
+/// actual screen reader. Page and popup content have their own editors.
+#[must_use]
+pub fn screen_settings_schema() -> serde_json::Value {
+    schemars::schema_for!(RawScreen).into()
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RawScreen {
     #[serde(default)]
     start_page: Option<String>,
     #[allow(dead_code)]
     format: i64,
+    #[schemars(with = "[u32; 2]")]
     size: Spanned<[u32; 2]>,
     theme: HmiTheme,
     symbols: HmiSymbolStyle,
     #[serde(default)]
+    #[schemars(with = "Option<Vec<String>>")]
     languages: Option<Spanned<Vec<String>>>,
     #[serde(default)]
     top_bar: Option<RawTopBar>,
@@ -609,12 +618,14 @@ struct RawScreen {
     colors: Option<RawColors>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RawColors {
     #[serde(default)]
+    #[schemars(with = "BTreeMap<String, String>")]
     dark: BTreeMap<String, Spanned<String>>,
     #[serde(default)]
+    #[schemars(with = "BTreeMap<String, String>")]
     light: BTreeMap<String, Spanned<String>>,
 }
 
@@ -664,7 +675,7 @@ fn check_colors(
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RawTopBar {
     title: String,
@@ -680,11 +691,12 @@ struct RawTopBar {
     page_title: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RawNavigation {
     style: HmiNavigationStyle,
     #[serde(default)]
+    #[schemars(with = "Option<HmiNavigationPosition>")]
     position: Option<Spanned<HmiNavigationPosition>>,
 }
 

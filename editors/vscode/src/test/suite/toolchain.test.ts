@@ -9,6 +9,9 @@ import {
   ensureToolchain,
   INSTALL_TOOLCHAIN_COMMAND,
   INSTALL_TOOLCHAIN_FROM_FILE_COMMAND,
+  installingToolchain,
+  onDidChangeToolchainInstall,
+  prepareToolchain,
 } from "../../toolchain";
 
 // Specification 44 §4.6: before a debug launch the extension asks `trust-runtime toolchain status`
@@ -128,7 +131,61 @@ suite("Toolchain install (VS Code)", function () {
     ]);
   });
 
-  // Catches a failed install reported as installed, and a warning without trust-runtime's reason.
+  // §4.6: the package's bundle is installed when a project opens, and a Start in the meantime waits for that installation.
+  // Catches a second installation beside the first, a Start that goes on without the compiler, and a card that never
+  // learns that the compiler is being prepared.
+  test("a Start waits for the installation that the opened project has begun", async () => {
+    const script = path.join(folder, "trust-runtime");
+    const status = (installed: boolean) =>
+      JSON.stringify({ installed, folder: null, source: null, trust: null });
+    fs.writeFileSync(
+      script,
+      [
+        "#!/bin/sh",
+        `cd '${folder}' && echo "$*" >> calls.log`,
+        'if [ "$2" = status ]; then',
+        `  if [ -f done ]; then echo '${status(true)}'; else echo '${status(false)}'; fi`,
+        "else",
+        `  echo '{"event": "unpack", "bytes": 0, "total": 100}'`,
+        "  sleep 1",
+        `  echo '{"event": "unpack", "bytes": 100, "total": 100}'`,
+        `  echo '{"event": "verify"}'`,
+        "  touch done",
+        `  echo '{"event": "installed", "folder": "/toolchains/0.24.75"}'`,
+        "fi",
+        "",
+      ].join("\n"),
+      { mode: 0o755 }
+    );
+    await useRuntime(script);
+    const told: boolean[] = [];
+    const listener = onDidChangeToolchainInstall(() => told.push(installingToolchain()));
+    try {
+      const preparing = prepareToolchain(context);
+      assert.strictEqual(await ensureToolchain(context), true);
+      await preparing;
+    } finally {
+      listener.dispose();
+    }
+    assert.deepStrictEqual(calls(folder), ["toolchain install --json --carried", "toolchain status --json"]);
+    assert.deepStrictEqual(told, [true, false]);
+  });
+
+  // Catches a window that reads "preparing the compiler" each time it opens, although nothing is to be done.
+  test("an opened project whose package has nothing to install is told nothing", async () => {
+    await useRuntime(standIn(folder, true, ['{"event": "installed", "folder": "/toolchains/0.24.75"}']));
+    let told = 0;
+    const listener = onDidChangeToolchainInstall(() => told++);
+    try {
+      await prepareToolchain(context);
+    } finally {
+      listener.dispose();
+    }
+    assert.deepStrictEqual([told, installingToolchain()], [0, false]);
+  });
+
+  // Catches a failed install reported as installed, a warning without trust-runtime's reason, and a
+  // Start that hangs because nobody answered the message.
   test("a failed install says why and offers the install from a file", async () => {
     await useRuntime(
       standIn(
@@ -143,9 +200,10 @@ suite("Toolchain install (VS Code)", function () {
     };
     const original = windowLike.showWarningMessage;
     const warnings: unknown[][] = [];
-    windowLike.showWarningMessage = (async (...args: unknown[]) => {
+    // Nobody answers the message, as when VS Code hid it: the Start must not wait for it.
+    windowLike.showWarningMessage = ((...args: unknown[]) => {
       warnings.push(args);
-      return undefined;
+      return new Promise(() => {});
     }) as (...args: unknown[]) => Thenable<unknown>;
     try {
       assert.strictEqual(await ensureToolchain(context), false);

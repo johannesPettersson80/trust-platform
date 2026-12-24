@@ -53,8 +53,9 @@ pub use strings::{Str, StrView, WStr, WStrView};
 /// pointer's target lies in its object ([`RefValue::position`], specification 44 §7.3); version 10
 /// the numbers of a call's own variables, by which a reference names one ([`Cx::next_number`],
 /// [`AREA_CALL`], specification 44 §7.3); version 11 library code: its entries, their context
-/// [`library::LibCx`] and the kernel's functions for them, [`library::LibApi`] (specification 44 §8.11).
-pub const INTERFACE_VERSION: u32 = 11;
+/// [`library::LibCx`] and the kernel's functions for them, [`library::LibApi`] (specification 44 §8.11);
+/// version 12 variables at overlapping addresses, [`KernelApi::share`] (specification 44 §7.7).
+pub const INTERFACE_VERSION: u32 = 12;
 
 /// The id of the input area, `%I` (specification 44 §7.1).
 pub const AREA_INPUTS: u8 = 1;
@@ -133,6 +134,11 @@ pub type WallClockFn = abi_fn!(*mut Cx, *mut i64 => u32);
 /// kernel chooses, which no change of the wall clock moves, go to `out`. It returns 0.
 pub type ClockFn = abi_fn!(*mut Cx, *mut i64 => u32);
 
+/// The kernel's function that gives what a statement wrote to the variables whose addresses overlap
+/// the written one's (specification 44 §7.7, §8.2): the written bytes are `length` from `offset` of
+/// the area of id `area`. It gives no fault, as nothing that it does can fail.
+pub type ShareFn = abi_fn!(*mut Cx, u32, u32, u32 => ());
+
 // After `abi_fn!`, which its function types use.
 pub mod library;
 
@@ -151,6 +157,8 @@ pub struct KernelApi {
     pub wall_clock: WallClockFn,
     /// Reads the kernel's monotonic clock.
     pub clock: ClockFn,
+    /// Gives the variables at the written one's address its value.
+    pub share: ShareFn,
 }
 
 /// What the kernel gives an entry point: the areas, the task's logical time and interval, the

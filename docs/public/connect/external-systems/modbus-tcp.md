@@ -8,6 +8,16 @@
 | gateways, drives, legacy equipment | highly dynamic topic-style systems |
 | explicit polling and deterministic offsets | loosely structured payloads |
 
+## In VS Code
+
+In [Devices & Connections](../communication-panel.md), choose **Add device** on the runtime that
+will talk to the device, then **Modbus TCP**. Type the address and the unit ID, and add each value
+that the program reads or writes: a name, the kind and number of its register, and its type. truST
+declares the values for the program under those names and finds a place for them in the process
+image by itself. [Add A Device](../add-a-device.md) shows each step.
+
+The rest of this page is about the settings behind it, in `io.toml`.
+
 ## First things to decide
 
 - what server endpoint will the runtime talk to?

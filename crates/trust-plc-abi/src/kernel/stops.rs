@@ -1,11 +1,13 @@
-//! What a kernel with a debugger does when a statement of a debug image stops (specification 44
-//! §8.2, §13.2): it hands the stop to its sink, walks the call frames the module linked into the
-//! context, and reads and writes the program's memory while the module waits in the stop.
+//! What a kernel does for a call while the module waits in one of its functions: with a debugger,
+//! when a statement of a debug image stops (specification 44 §8.2, §13.2), and after a write of a
+//! variable whose address another one's overlaps (§7.7). It hands both to the call's sink, walks the
+//! call frames the module linked into the context, and reads and writes the program's memory.
 //!
-//! The kernel itself has no `unsafe` code. The pointers it needs at a stop (the context's sink, the
+//! The kernel itself has no `unsafe` code. The pointers it needs there (the context's sink, the
 //! frames on the module's stack, the areas the module views as cells) are read here, behind safe
-//! functions whose contract is the stop's: they are called while the module waits inside the
-//! kernel's `stop`, when every frame of the chain is live and nothing else touches the memory.
+//! functions whose contract is that of `stop` and `share`: they are called while the module waits
+//! inside the kernel's function, when every frame of the chain is live and nothing else touches the
+//! memory.
 
 use core::cell::Cell;
 use core::ffi::c_void;
@@ -14,18 +16,23 @@ use core::marker::PhantomData;
 use super::Entry;
 use crate::{Cx, Frame, AREA_COUNT};
 
-/// What a kernel does when a statement of a debug image stops: its debugger decides whether the
-/// scan holds there, before the statement runs.
-pub trait StopSink {
-    /// Statement `stmt` stops, with the module's context `cx`; returns 0 for the statement to run,
+/// What a kernel does for the module during one call of an entry point.
+pub trait CallSink {
+    /// Statement `stmt` of a debug image stops, with the module's context `cx`: the debugger decides
+    /// whether the scan holds there, before the statement runs. Returns 0 for the statement to run,
     /// else the code of the fault the module ends its call with.
     fn stop(&mut self, cx: &mut Cx, stmt: u32) -> u32;
+
+    /// The program wrote `length` bytes from `offset` of area `area`: the variables whose addresses
+    /// overlap those of the variables there take what they share (specification 44 §7.7).
+    fn share(&mut self, cx: &Cx, area: u8, offset: u32, length: u32);
 }
 
 /// Calls `entry` with `sink` behind `cx.kernel` for the length of the call, where the kernel
-/// function [`stop_to_sink`] finds it, and returns 0 or the code of the fault the call ended with.
-pub fn call_with_sink(entry: Entry, cx: &mut Cx, sink: &mut dyn StopSink) -> u32 {
-    let mut sink: &mut dyn StopSink = sink;
+/// functions [`stop_to_sink`] and [`share_with_sink`] find it, and returns 0 or the code of the
+/// fault the call ended with.
+pub fn call_with_sink(entry: Entry, cx: &mut Cx, sink: &mut dyn CallSink) -> u32 {
+    let mut sink: &mut dyn CallSink = sink;
     cx.kernel = (&raw mut sink).cast::<c_void>();
     let code = entry.call(cx);
     cx.kernel = core::ptr::null_mut();
@@ -46,21 +53,50 @@ pub extern "C" fn stop_to_sink(cx: *mut Cx, stmt: u32) -> u32 {
     stop_with(cx, stmt)
 }
 
-#[allow(unsafe_code)]
 fn stop_with(cx: *mut Cx, stmt: u32) -> u32 {
-    // SAFETY: a module calls `stop` with the context the kernel gave its entry point, which is
-    // valid for the call and which the module does not touch until `stop` returns.
-    let Some(cx) = (unsafe { cx.as_mut() }) else {
-        return 0;
-    };
-    let sink = cx.kernel.cast::<&mut dyn StopSink>();
+    with_sink(cx, |sink, cx| sink.stop(cx, stmt)).unwrap_or(0)
+}
+
+/// The kernel function `share` of every kernel (specification 44 §7.7): what the module wrote goes
+/// to the sink that [`call_with_sink`] put behind `cx.kernel`. A call without one is of a program
+/// whose addresses do not overlap, and nothing happens.
+#[cfg(target_arch = "x86_64")]
+pub extern "sysv64" fn share_with_sink(cx: *mut Cx, area: u32, offset: u32, length: u32) {
+    share_with(cx, area, offset, length);
+}
+
+/// The kernel function `share` of every kernel (specification 44 §7.7): what the module wrote goes
+/// to the sink that [`call_with_sink`] put behind `cx.kernel`. A call without one is of a program
+/// whose addresses do not overlap, and nothing happens.
+#[cfg(not(target_arch = "x86_64"))]
+pub extern "C" fn share_with_sink(cx: *mut Cx, area: u32, offset: u32, length: u32) {
+    share_with(cx, area, offset, length);
+}
+
+fn share_with(cx: *mut Cx, area: u32, offset: u32, length: u32) {
+    // An id that is none names no area, and nothing lies there.
+    let area = u8::try_from(area).unwrap_or(0);
+    with_sink(cx, |sink, cx| sink.share(cx, area, offset, length));
+}
+
+/// Runs `body` with the sink of the call whose context the module gave a kernel function; `None`
+/// for a call without a sink.
+#[allow(unsafe_code)]
+fn with_sink<T>(cx: *mut Cx, body: impl FnOnce(&mut dyn CallSink, &mut Cx) -> T) -> Option<T> {
+    // SAFETY: a module calls the kernel's functions with the context the kernel gave its entry
+    // point, or with a clone of it that lives as long as the call of a Rust POU, and it does not
+    // touch the context until the function returns.
+    let cx = unsafe { cx.as_mut() }?;
+    let sink = cx.kernel.cast::<&mut dyn CallSink>();
     if sink.is_null() {
-        return 0;
+        return None;
     }
-    // SAFETY: `call_with_sink` put a pointer to its own `&mut dyn StopSink` behind `cx.kernel` for
-    // the length of the entry's call, which this stop is inside, and nothing else reads it.
-    let sink = unsafe { &mut *sink };
-    sink.stop(cx, stmt)
+    // SAFETY: `call_with_sink` put a pointer to its own `&mut dyn CallSink` behind `cx.kernel` for
+    // the length of the entry's call, which this call of a kernel function is inside. The module
+    // waits in one kernel function at a time, and no sink calls the module, so nothing else holds
+    // the sink meanwhile.
+    let sink = unsafe { &mut **sink };
+    Some(body(sink, cx))
 }
 
 /// The most frames a walk reads, so that a damaged chain cannot hold the kernel in a loop.
@@ -235,5 +271,10 @@ pub const fn with_debugger(read_real: crate::ReadRealFn) -> crate::KernelApi {
         read_real,
         wall_clock: super::wall_clock::<super::NoWallClock>,
         clock: super::clock::<super::NoClock>,
+        share: share_with_sink,
     }
 }
+
+#[cfg(test)]
+#[path = "stops_tests.rs"]
+mod tests;

@@ -436,6 +436,7 @@ impl<'a> Lowerer<'_, 'a> {
                         expr: temp,
                         ty,
                         is_ref: false,
+                        shares: false,
                     };
                     let copy = self.output_copy(slot, output, arg.value.clone())?;
                     outputs.copies.push(copy);
@@ -551,6 +552,7 @@ impl<'a> Lowerer<'_, 'a> {
             expr: temp,
             ty: ret,
             is_ref: false,
+            shares: false,
         }))
     }
 
@@ -644,13 +646,14 @@ impl<'a> Lowerer<'_, 'a> {
             }
         };
         use trust_runtime_core::native::image::{SYMBOL_INPUT, SYMBOL_IN_OUT, SYMBOL_OUTPUT};
-        let member_place = |name: &str| {
-            nearest_member(&members, name).map(|member| Place {
-                expr: format!("{}.{}", instance.expr, member.field()),
-                ty: member.ty,
-                is_ref: false,
-            })
+        let place_of = |lowerer: &Self, member: &super::super::types::Member| Place {
+            expr: format!("{}.{}", instance.expr, member.field()),
+            ty: member.ty,
+            is_ref: false,
+            shares: lowerer.member_shares(instance, member),
         };
+        let member_place =
+            |name: &str| nearest_member(&members, name).map(|member| place_of(self, member));
         let (en_member, eno_member) = (member_place("EN"), member_place("ENO"));
         // `EN`, when the call names it, is evaluated before every other actual, and a call it
         // disables writes no input, runs no body and keeps the instance; a connected `ENO` gets
@@ -704,11 +707,7 @@ impl<'a> Lowerer<'_, 'a> {
                     "an argument that names no variable of the function block",
                 ));
             };
-            let place = Place {
-                expr: format!("{}.{}", instance.expr, member.field()),
-                ty: member.ty,
-                is_ref: false,
-            };
+            let place = place_of(self, member);
             let in_out = member.flags & SYMBOL_IN_OUT != 0;
             if !in_out && (arg.output || member.flags & SYMBOL_OUTPUT != 0) {
                 let position = members
@@ -838,7 +837,8 @@ impl Lowerer<'_, '_> {
     /// name or in declaration order, its body run on the instance, and its outputs copied after.
     fn program_call(&mut self, instance: usize, args: Vec<Arg>) -> Result<(), NativeError> {
         let field = rust_field(&self.model.instances[instance].name);
-        let program = &self.model.program_types[self.model.instances[instance].program];
+        let index = self.model.instances[instance].program;
+        let program = &self.model.program_types[index];
         let body = program.body.clone();
         // The program's inputs, outputs and in-outs in declaration order, as trust-hir declares
         // them, each with the area that holds it.
@@ -876,6 +876,7 @@ impl Lowerer<'_, '_> {
                 expr: format!("w.{area}.{field}.{}", member.field()),
                 ty: member.ty,
                 is_ref: false,
+                shares: self.model.program_shares(index, &member),
             };
             if direction == ParamDirection::Out || (direction == ParamDirection::In && arg.output) {
                 let position = parameters

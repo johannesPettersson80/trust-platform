@@ -28,6 +28,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -35,7 +36,9 @@ use serde_json::Value;
 
 mod connection;
 mod data_folder;
+mod lent_link;
 mod long_reply;
+mod serial_access;
 mod serial_port;
 mod target_status;
 mod tls;
@@ -45,11 +48,13 @@ pub use connection::{
     ConnectFailed, LOCAL_CONNECT_WAIT, LOCAL_REPLY_WAIT, RELOAD_REPLY_WAIT, REMOTE_WAIT,
 };
 pub use data_folder::data_folder;
+pub use lent_link::Lender;
 pub use serial_port::{SerialLine, SerialStream, SERIAL_FRAME_BYTES};
-pub use target_status::{probe, ProbeTimeouts, TargetProbe};
+pub use target_status::{probe, ProbeTimeouts, TargetProbe, UnknownCertificate};
 pub use tls::{certificate_sha256, parse_certificate_sha256};
 pub use transport::ByteStream;
 
+pub mod device;
 pub mod diagnose;
 pub mod known_runtimes;
 pub mod project_files;
@@ -64,6 +69,8 @@ mod client_tests;
 #[cfg(test)]
 mod connection_tests;
 #[cfg(test)]
+mod device_tests;
+#[cfg(test)]
 mod diagnose_tests;
 #[cfg(test)]
 mod fake_chip;
@@ -71,6 +78,8 @@ mod fake_chip;
 mod fake_runtime;
 #[cfg(test)]
 mod framed_link_tests;
+#[cfg(test)]
+mod lent_link_tests;
 #[cfg(test)]
 mod project_files_tests;
 #[cfg(test)]
@@ -177,6 +186,9 @@ pub enum ControlError {
         error: String,
         /// The refusal code; absent for a refused `config.set`.
         code: Option<String>,
+        /// What the refusal names for a tool, such as the points of `links_unfit`
+        /// (specification 11 §6.7.1).
+        result: Option<Value>,
     },
     /// The answer is not a control response.
     #[error("the runtime's answer is not a control response: {0}")]
@@ -209,6 +221,37 @@ impl ControlError {
             Self::Transport { kind, .. } => *kind,
             Self::Refused { .. } | Self::Malformed(_) => None,
         }
+    }
+
+    /// Whether the connection broke off, or nobody takes a new one, as when the runtime stops or starts at
+    /// that moment. A wait that ran out does not say so: the runtime can be there and need longer.
+    #[must_use]
+    pub fn broke_off(&self) -> bool {
+        use std::io::ErrorKind::{
+            BrokenPipe, ConnectionAborted, ConnectionRefused, ConnectionReset, NotConnected,
+            NotFound, UnexpectedEof,
+        };
+        // A local socket is a file, which goes with its runtime.
+        matches!(
+            self.io_kind(),
+            Some(
+                BrokenPipe
+                    | ConnectionAborted
+                    | ConnectionRefused
+                    | ConnectionReset
+                    | NotConnected
+                    | NotFound
+                    | UnexpectedEof
+            )
+        )
+    }
+
+    /// Whether the runtime does not know the request, as a chip or one with an older truST does not
+    /// know them all: it refuses an `unsupported request`, some with the request's name behind these
+    /// words. Every other refusal says that something is wrong with this one.
+    #[must_use]
+    pub fn is_unsupported(&self) -> bool {
+        matches!(self, Self::Refused { error, .. } if error.trim_start().starts_with("unsupported request"))
     }
 
     /// The credential failure that a refusal names by its code (specification 11, 6.9.6):
@@ -244,6 +287,8 @@ pub enum AuthFailure {
 pub struct ControlClient {
     seq: u64,
     reader: BufReader<Box<dyn ByteStream>>,
+    // Drop after the reader closes its OS handle, including on a failed request.
+    _serial_access: Option<serial_access::Access>,
     auth: Option<String>,
     response_limit: Option<usize>,
     /// Where the client connected and how long it waits, so that it connects again when a device
@@ -254,6 +299,9 @@ pub struct ControlClient {
     /// lowercase hexadecimal digits; none for a client that verifies the certificate against the
     /// computer's roots, and for every other endpoint.
     pinned_certificate: Option<String>,
+    /// The folder with the files of the links that other programs lend ([`Lender`]), where the
+    /// client asks when another program has the device; none for a client that never borrows one.
+    links: Option<PathBuf>,
     /// The endpoint as the client's errors name it: the one it connected to, or the one that the
     /// caller who connected the stream gave ([`Self::with_endpoint_name`]).
     endpoint_name: Option<String>,
@@ -316,23 +364,10 @@ impl ControlClient {
         endpoint: &ControlEndpoint,
         auth: Option<&str>,
         timeout: Duration,
-        known: Option<&std::path::Path>,
+        known: Option<&Path>,
     ) -> Result<Self, ControlError> {
-        // The sum that known runtimes record for the endpoint as it was given; for a runtime on
-        // every interface, which is reached at loopback, else the sum that they record for the
-        // loopback endpoint (specification 11, 6.8.0b).
-        let pinned = match (endpoint, known) {
-            (ControlEndpoint::Tls(_), Some(file)) => {
-                known_runtimes::recorded_in(file, &endpoint.to_string()).or_else(|| {
-                    let reached = endpoint.reached_from_this_computer();
-                    (reached != *endpoint)
-                        .then(|| known_runtimes::recorded_in(file, &reached.to_string()))
-                        .flatten()
-                })
-            }
-            _ => None,
-        };
-        Self::connect_trusting(endpoint, auth, timeout, pinned)
+        let pinned = recorded_sum(endpoint, known);
+        Self::connect_through(endpoint, auth, timeout, pinned, Lender::folder())
     }
 
     /// Connects to a `tls://` endpoint and trusts exactly the certificate whose DER bytes have the
@@ -352,26 +387,33 @@ impl ControlClient {
         timeout: Duration,
         cert_sha256: &str,
     ) -> Result<Self, ControlError> {
-        let sum = parse_certificate_sha256(cert_sha256)
-            .ok_or_else(|| ControlError::transport("a certificate sum is 64 hexadecimal digits"))?;
-        if !matches!(endpoint, ControlEndpoint::Tls(_)) {
-            return Err(ControlError::transport(format!(
-                "a certificate sum pins the certificate of a tls:// endpoint, and {endpoint} has none"
-            )));
-        }
-        Self::connect_trusting(endpoint, auth, timeout, Some(sum))
+        let sum = certificate_sum(endpoint, cert_sha256)?;
+        Self::connect_through(endpoint, auth, timeout, Some(sum), Lender::folder())
     }
 
-    fn connect_trusting(
+    /// Connects to `endpoint`, trusting exactly the certificate with the sum `pinned_certificate`
+    /// when there is one, and borrowing the connection of a program that lends it through a file in
+    /// the folder `links` when another program has the device.
+    fn connect_through(
         endpoint: &ControlEndpoint,
         auth: Option<&str>,
         timeout: Duration,
         pinned_certificate: Option<String>,
+        links: Option<PathBuf>,
     ) -> Result<Self, ControlError> {
-        let stream = open_stream(endpoint, timeout, pinned_certificate.as_deref())?;
-        let mut client = Self::with_stream(stream, auth);
+        let access = match endpoint {
+            ControlEndpoint::Serial(name) => Some(
+                serial_access::Access::acquire(name, timeout)
+                    .map_err(|error| ControlError::io(&error))?,
+            ),
+            _ => None,
+        };
+        let pin = pinned_certificate.as_deref();
+        let stream = open_stream(endpoint, timeout, pin, links.as_deref())?;
+        let mut client = Self::with_stream(stream, auth, access);
         client.endpoint = Some((endpoint.clone(), timeout));
         client.pinned_certificate = pinned_certificate;
+        client.links = links;
         client.endpoint_name = Some(endpoint.to_string());
         client.timeout.set(Some(timeout));
         Ok(client)
@@ -382,13 +424,18 @@ impl ControlClient {
     /// credential.
     #[must_use]
     pub fn from_stream(stream: impl ByteStream + 'static, auth: Option<&str>) -> Self {
-        Self::with_stream(Box::new(stream), auth)
+        Self::with_stream(Box::new(stream), auth, None)
     }
 
-    fn with_stream(stream: Box<dyn ByteStream>, auth: Option<&str>) -> Self {
+    fn with_stream(
+        stream: Box<dyn ByteStream>,
+        auth: Option<&str>,
+        access: Option<serial_access::Access>,
+    ) -> Self {
         Self {
             seq: 1,
             reader: BufReader::new(stream),
+            _serial_access: access,
             auth: auth
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
@@ -396,6 +443,7 @@ impl ControlClient {
             response_limit: None,
             endpoint: None,
             pinned_certificate: None,
+            links: None,
             endpoint_name: None,
             sent: false,
             checking_version: false,
@@ -499,9 +547,9 @@ impl ControlClient {
 
     /// Writes one request and reads the line that answers it, and checks that the answer is this
     /// request's. One request is in flight at a time. A device that another client holds answers a
-    /// connection's first request [`SERVER_BUSY`] and closes the connection: the client connects
-    /// again after each of the [`BUSY_WAITS`] and sends the request again, and returns the busy
-    /// answer when the device stays busy.
+    /// connection's first request [`SERVER_BUSY`] and closes the connection: the client sends the
+    /// request again on the connection of a program that lends it, else on a new one after each of
+    /// the [`BUSY_WAITS`], and returns the busy answer when the device stays busy.
     fn round_trip(&mut self, kind: &str, params: Option<Value>) -> Result<Value, ControlError> {
         let id = self.request_id();
         let line = self.request_line(id, kind, params)?;
@@ -517,9 +565,15 @@ impl ControlClient {
                 if !refused_as_busy(&response) {
                     break;
                 }
-                std::thread::sleep(wait);
-                let pin = self.pinned_certificate.as_deref();
-                self.reader = BufReader::new(open_stream(&endpoint, timeout, pin)?);
+                let links = self.links.as_deref();
+                let stream = if let Some(lent) = lent_link::borrowed(links, &endpoint, timeout) {
+                    lent
+                } else {
+                    std::thread::sleep(wait);
+                    let pin = self.pinned_certificate.as_deref();
+                    open_stream(&endpoint, timeout, pin, links)?
+                };
+                self.reader = BufReader::new(stream);
                 // The new connection waits as long as the one that it replaces, for a reply that
                 // is awaited longer than the connection is opened (specification 11, 6.8.1).
                 if let Some(wait) = self.timeout.get() {
@@ -599,6 +653,7 @@ impl ControlClient {
             return Err(ControlError::Refused {
                 error: format!("invalid request: request longer than {frame} bytes"),
                 code: None,
+                result: None,
             });
         }
         line.push('\n');
@@ -704,13 +759,41 @@ fn response_in(line: &[u8]) -> Option<Value> {
     })
 }
 
+/// The sum that the known runtimes of the file `known` record for a `tls://` `endpoint` as it was
+/// given; for a runtime on every interface, which is reached at loopback, else the sum that they
+/// record for the loopback endpoint (specification 11, 6.8.0b).
+fn recorded_sum(endpoint: &ControlEndpoint, known: Option<&Path>) -> Option<String> {
+    let (ControlEndpoint::Tls(_), Some(file)) = (endpoint, known) else {
+        return None;
+    };
+    known_runtimes::recorded_in(file, &endpoint.to_string()).or_else(|| {
+        let reached = endpoint.reached_from_this_computer();
+        (reached != *endpoint)
+            .then(|| known_runtimes::recorded_in(file, &reached.to_string()))
+            .flatten()
+    })
+}
+
+/// `cert_sha256` as the sum that pins the certificate of `endpoint`, a `tls://` one.
+fn certificate_sum(endpoint: &ControlEndpoint, cert_sha256: &str) -> Result<String, ControlError> {
+    let sum = parse_certificate_sha256(cert_sha256)
+        .ok_or_else(|| ControlError::transport("a certificate sum is 64 hexadecimal digits"))?;
+    if !matches!(endpoint, ControlEndpoint::Tls(_)) {
+        return Err(ControlError::transport(format!(
+            "a certificate sum pins the certificate of a tls:// endpoint, and {endpoint} has none"
+        )));
+    }
+    Ok(sum)
+}
+
 /// The stream of a new connection to `endpoint`, whose reads and writes wait at most `timeout`.
 /// `pinned_certificate` is the sum that a `tls://` endpoint's certificate must have, when the
-/// caller pinned one.
+/// caller pinned one, and `links` the folder with the files of the links that other programs lend.
 fn open_stream(
     endpoint: &ControlEndpoint,
     timeout: Duration,
     pinned_certificate: Option<&str>,
+    links: Option<&Path>,
 ) -> Result<Box<dyn ByteStream>, ControlError> {
     let transport = |error: std::io::Error| ControlError::io(&error);
     Ok(match endpoint {
@@ -729,12 +812,13 @@ fn open_stream(
             stream.set_timeout(timeout).map_err(transport)?;
             Box::new(stream)
         }
-        ControlEndpoint::Serial(name) => {
-            serial_port::open(name, timeout).map_err(|error| ControlError::Transport {
-                message: format!("cannot open the serial port {name}: {error}"),
-                kind: Some(error.kind()),
-            })?
-        }
+        ControlEndpoint::Serial(name) => lent_link::opened(links, endpoint, timeout, || {
+            serial_port::open(name, timeout)
+        })
+        .map_err(|error| ControlError::Transport {
+            message: format!("cannot open the serial port {name}: {error}"),
+            kind: Some(error.kind()),
+        })?,
     })
 }
 
@@ -770,6 +854,7 @@ fn result_of(response: Value, kind: &str) -> Result<Value, ControlError> {
                 .error
                 .unwrap_or_else(|| format!("the runtime refused {kind}")),
             code: response.error_code,
+            result: response.result,
         });
     }
     response
@@ -871,7 +956,8 @@ mod tests {
             refusal,
             ControlError::Refused {
                 error: "Recording channels are limited to 32.".into(),
-                code: Some("recording_unavailable".into())
+                code: Some("recording_unavailable".into()),
+                result: None,
             }
         );
         let request = server.join().expect("server");

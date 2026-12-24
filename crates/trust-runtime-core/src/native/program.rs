@@ -24,6 +24,7 @@ use super::image::{
 use super::library_code::LibraryCode;
 use super::memory::{read_place, retained_place, symbol_place, write_by_symbol, write_place};
 use super::retain;
+use super::shared::{Overlaps, SharedAddresses};
 use super::stop::{arm_bits, HeldScan, Stop};
 use super::values::{AreaBytes, Types};
 use super::variables::CompiledVariables;
@@ -97,7 +98,7 @@ impl Memory {
         true
     }
 
-    fn read(&self, offset: usize, out: &mut [u8]) -> bool {
+    pub(super) fn read(&self, offset: usize, out: &mut [u8]) -> bool {
         if offset
             .checked_add(out.len())
             .is_none_or(|end| end > self.len)
@@ -270,6 +271,8 @@ pub struct NativeProgram<'i, C> {
     /// (specification 10 §4.1.1, [`NativeProgram::reset_task_timing`]).
     pub(super) live: bool,
     pub(super) bindings: Vec<Binding>,
+    /// Those of them whose addresses overlap (specification 44 §7.7).
+    pub(super) shared: SharedAddresses,
     pub(super) ready: Vec<ReadyTask>,
     pub(super) cx: Cx,
     pub(super) budget: u32,
@@ -712,6 +715,10 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
         self.cx.breakpoints = self.breakpoints.as_ptr().cast::<u8>();
         self.cx.breakpoint_bytes = u32::try_from(self.breakpoints.len()).unwrap_or(0);
         self.cx.armed = u32::from(self.armed);
+        let mut overlaps = Overlaps {
+            bindings: &self.bindings,
+            shared: &self.shared,
+        };
         let (code, held) = match hooks {
             Some(hooks) if self.armed => {
                 let mut sink = HeldScan {
@@ -719,7 +726,7 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
                     image: Image::over(self.bytes.as_slice(), &self.shape),
                     bits: &self.breakpoints,
                     images: HeldImages {
-                        bindings: &self.bindings,
+                        overlaps,
                         enum_values: &self.enum_values,
                         inputs: Cell::from_mut(self.inputs.as_mut_slice()).as_slice_of_cells(),
                         hierarchical: Cell::from_mut(self.hierarchical.as_mut_slice())
@@ -730,6 +737,10 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
                 };
                 let code = call_with_sink(function, &mut self.cx, &mut sink);
                 (code, sink.error)
+            }
+            _ if !self.shared.is_empty() => {
+                let code = call_with_sink(function, &mut self.cx, &mut overlaps);
+                (code, None)
             }
             _ => (function.call(&mut self.cx), None),
         };

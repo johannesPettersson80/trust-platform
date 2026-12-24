@@ -4,7 +4,7 @@
   "toolbar": {
     "add": {
       "id": "add",
-      "label": "+ Add",
+      "label": "Add",
       "enabled": true,
       "emphasis": "primary",
       "op": {
@@ -19,31 +19,14 @@
     },
     "discover": {
       "id": "discover",
-      "label": "Discover",
+      "label": "Search for devices",
       "enabled": true,
       "emphasis": "secondary",
       "op": {
-        "kind": "ui",
-        "ui": {
-          "kind": "open",
-          "pane": {
-            "kind": "discover"
-          }
-        }
-      }
-    },
-    "add_host_slot": {
-      "id": "add_host",
-      "label": "Add host",
-      "enabled": true,
-      "emphasis": "secondary",
-      "op": {
-        "kind": "ui",
-        "ui": {
-          "kind": "open",
-          "pane": {
-            "kind": "add"
-          }
+        "kind": "search",
+        "request": {
+          "origin": "this_host",
+          "verb": "start"
         }
       }
     },
@@ -53,21 +36,32 @@
     }
   },
   "project": {
-    "name": "No truST project",
-    "root": "",
-    "choices": []
+    "name": "line1",
+    "root": "/home/u/plant/line1",
+    "choices": [
+      {
+        "name": "line1",
+        "root": "/home/u/plant/line1",
+        "selected": true
+      }
+    ]
   },
   "summary": {
-    "text": "2 computers · 2 runtimes · 1 connection · 1 running · 0 faults · 0 warnings",
+    "text": "1 of 2 runtimes running",
     "computers": 2,
     "runtimes": 2,
     "connections": 1,
     "running": 1,
     "faults": 0,
     "warnings": 0,
+    "problems": {
+      "word": "No problems",
+      "tone": "neutral",
+      "live": false
+    },
     "open_issues": {
       "id": "open_issues",
-      "label": "Issues",
+      "label": "Show problems",
       "enabled": true,
       "emphasis": "quiet",
       "op": {
@@ -81,27 +75,9 @@
       }
     }
   },
-  "banner": {
-    "tone": "neutral",
-    "text": "Simulator is stopped.",
-    "actions": [
-      {
-        "id": "start_simulator",
-        "label": "Start simulator",
-        "enabled": true,
-        "emphasis": "primary",
-        "op": {
-          "kind": "host",
-          "effect": {
-            "kind": "start_simulator"
-          }
-        }
-      }
-    ]
-  },
   "issues": {
     "button": {
-      "text": "No issues",
+      "text": "No problems",
       "tone": "neutral",
       "faults": 0,
       "warnings": 0
@@ -119,44 +95,45 @@
     ],
     "lines": [
       {
-        "text": "All protocols are visible.",
+        "text": "Nothing is hidden.",
         "tone": "neutral"
       }
-    ],
-    "hidden_connections": 0,
-    "hidden_attention": 0,
-    "hidden_errors": 0,
-    "hidden_warnings": 0
+    ]
   },
   "search": {
     "query": "",
-    "placeholder": "Search devices, connections, signals, issues",
-    "matches": 0
+    "placeholder": "Find a device, connection, signal or issue",
+    "hits": [],
+    "add_heading": "You can add",
+    "add": []
   },
-  "networks": [
-    {
-      "id": "network:192.168.10.0/24",
-      "label": "Network · 192.168.10.0/24",
-      "computers": [
-        "trust-fleet-v1:WyJob3N0IiwiaG9zdDpwbGMtZ2F0ZXdheSJd"
-      ]
-    }
-  ],
+  "networks": [],
   "computers": [
     {
       "id": "trust-fleet-v1:WyJob3N0IiwiaG9zdDp0aGlzLWNvbXB1dGVyIl0",
       "kind": "computer",
+      "here": true,
       "heading": "This computer",
-      "reachability": {
-        "word": "Reachable",
-        "tone": "ok",
-        "live": true
+      "caption": [],
+      "add": {
+        "id": "add_runtime",
+        "label": "Add runtime",
+        "enabled": true,
+        "emphasis": "secondary",
+        "op": {
+          "kind": "rust",
+          "action": "form.open",
+          "payload": {
+            "prefill": {
+              "where": "here"
+            },
+            "setup": "runtime"
+          }
+        }
       },
-      "look": "normal",
-      "containers": [],
       "runtimes": [
         {
-          "id": "runtime:local",
+          "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd",
           "name": "Simulator",
           "icon": "simulator",
           "state": {
@@ -164,47 +141,35 @@
             "tone": "neutral",
             "live": false
           },
+          "started": false,
           "run_target": true,
-          "look": "normal",
-          "empty_hint": {
-            "title": "No devices yet",
-            "text": "Use + Add to add one, or Discover to scan the network."
-          },
+          "sub": "Try your program here",
           "connections": [],
-          "hover": {
-            "title": "Simulator",
-            "rows": [
-              {
-                "label": "State",
-                "value": "Stopped",
-                "wide": false
-              },
-              {
-                "label": "Mode",
-                "value": "Simulator",
-                "wide": false
-              },
-              {
-                "label": "Connections",
-                "value": "0",
-                "wide": false
-              },
-              {
-                "label": "Detail",
-                "value": "Stopped — start the simulator to run it.",
-                "wide": false
+          "branches": [],
+          "built_in": [],
+          "services": [],
+          "next": {
+            "id": "start",
+            "label": "Start",
+            "enabled": true,
+            "emphasis": "primary",
+            "op": {
+              "kind": "host",
+              "effect": {
+                "kind": "start_simulator"
               }
-            ]
+            }
           },
           "inspector": {
-            "breadcrumb": "Devices & Connections / Runtime",
-            "kind": "Runtime",
+            "kind": "truST runtime",
             "title": "Simulator",
             "health": {
               "word": "Stopped",
               "tone": "neutral",
               "live": false
             },
+            "about": "For trying out your program on this computer. It needs no hardware, and ends when VS Code closes.",
+            "tiles": [],
             "primary": [
               {
                 "id": "start",
@@ -222,7 +187,7 @@
                 "id": "live_values",
                 "label": "Live Values",
                 "enabled": false,
-                "reason": "Start the simulator to see its live values.",
+                "reason": "Start the Simulator to see its live values.",
                 "emphasis": "quiet",
                 "op": {
                   "kind": "host",
@@ -230,77 +195,12 @@
                     "kind": "open_live_values"
                   }
                 }
-              },
-              {
-                "id": "debug",
-                "label": "Debug",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "host",
-                  "effect": {
-                    "kind": "debug"
-                  }
-                }
-              },
-              {
-                "id": "deploy",
-                "label": "Deploy",
-                "enabled": false,
-                "reason": "Deploy is not available for this target yet.",
-                "emphasis": "quiet",
-                "op": {
-                  "kind": "rust",
-                  "action": "runtime.deploy",
-                  "payload": {
-                    "runtime": "runtime:local"
-                  }
-                }
               }
             ],
             "secondary": [
               {
-                "id": "set_run_target",
-                "label": "Set as run target",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "host",
-                  "effect": {
-                    "kind": "set_run_target",
-                    "id": "simulator"
-                  }
-                }
-              },
-              {
-                "id": "settings",
-                "label": "Settings",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "host",
-                  "effect": {
-                    "kind": "open_runtime_settings"
-                  }
-                }
-              },
-              {
-                "id": "identify",
-                "label": "Identify",
-                "enabled": false,
-                "reason": "Identify is unavailable until the runtime answers.",
-                "emphasis": "quiet",
-                "op": {
-                  "kind": "rust",
-                  "action": "runtime.identify",
-                  "payload": {
-                    "runtime": "runtime:local"
-                  }
-                }
-              },
-              {
                 "id": "logs",
-                "label": "Logs",
+                "label": "Show log",
                 "enabled": true,
                 "emphasis": "secondary",
                 "op": {
@@ -309,44 +209,16 @@
                     "kind": "open_debug_log"
                   }
                 }
-              },
-              {
-                "id": "focus",
-                "label": "Focus",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "ui",
-                  "ui": {
-                    "kind": "focus",
-                    "item": "runtime:local"
-                  }
-                }
               }
             ],
             "sections": [
               {
                 "rows": [
                   {
-                    "label": "State",
-                    "value": "Stopped · Stopped — start the simulator to run it.",
-                    "tone": "neutral",
-                    "wide": false
-                  },
-                  {
-                    "label": "Run target",
-                    "value": "Selected",
-                    "wide": false
-                  },
-                  {
-                    "label": "Mode",
-                    "value": "Simulator",
-                    "wide": false
-                  },
-                  {
-                    "label": "Connections",
-                    "value": "0",
-                    "wide": false
+                    "label": "Runs on",
+                    "value": "This computer",
+                    "wide": false,
+                    "link": "trust-fleet-v1:WyJob3N0IiwiaG9zdDp0aGlzLWNvbXB1dGVyIl0"
                   }
                 ]
               }
@@ -355,7 +227,7 @@
           "context_menu": [
             {
               "id": "add",
-              "label": "Add device or connection…",
+              "label": "Add device",
               "enabled": true,
               "emphasis": "secondary",
               "op": {
@@ -364,105 +236,75 @@
                   "kind": "open",
                   "pane": {
                     "kind": "add",
-                    "runtime": "runtime:local"
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
                   }
                 }
               }
             },
             {
-              "id": "set_run_target",
-              "label": "Set as run target",
+              "id": "start",
+              "label": "Start",
               "enabled": true,
-              "emphasis": "secondary",
+              "emphasis": "primary",
               "op": {
                 "kind": "host",
                 "effect": {
-                  "kind": "set_run_target",
-                  "id": "simulator"
+                  "kind": "start_simulator"
                 }
               }
             },
             {
-              "id": "settings",
-              "label": "Settings",
-              "enabled": true,
-              "emphasis": "secondary",
+              "id": "live_values",
+              "label": "Live Values",
+              "enabled": false,
+              "reason": "Start the Simulator to see its live values.",
+              "emphasis": "quiet",
               "op": {
                 "kind": "host",
                 "effect": {
-                  "kind": "open_runtime_settings"
-                }
-              }
-            },
-            {
-              "id": "focus",
-              "label": "Focus",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "focus",
-                  "item": "runtime:local"
+                  "kind": "open_live_values"
                 }
               }
             }
           ],
-          "slots": [
-            {
-              "id": "add_connection",
-              "label": "Add connection",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "open",
-                  "pane": {
-                    "kind": "add",
-                    "runtime": "runtime:local"
+          "slot": {
+            "label": "Add a device to the Simulator",
+            "word": "Add device",
+            "actions": [
+              {
+                "id": "add_connection",
+                "label": "Add device",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "ui",
+                  "ui": {
+                    "kind": "open",
+                    "pane": {
+                      "kind": "add",
+                      "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
+                    }
                   }
                 }
               }
-            }
-          ],
+            ]
+          },
           "dimmed": false,
           "hidden": false,
           "list": {
             "kind": "runtime",
             "cells": {
               "belongs_to": "This computer",
-              "detail": "Stopped — start the simulator to run it.",
+              "detail": "For trying out your program on this computer. It needs no hardware, and ends when VS Code closes.",
               "kind": "Runtime",
               "name": "Simulator",
               "state": "Stopped",
-              "type": "Simulator"
+              "type": "truST runtime"
             }
           }
         }
       ],
-      "hover": {
-        "title": "This computer",
-        "rows": [
-          {
-            "label": "State",
-            "value": "Reachable",
-            "wide": false
-          },
-          {
-            "label": "Runtimes",
-            "value": "1",
-            "wide": false
-          },
-          {
-            "label": "Connections",
-            "value": "0",
-            "wide": false
-          }
-        ]
-      },
       "inspector": {
-        "breadcrumb": "Devices & Connections / Computer",
         "kind": "Computer",
         "title": "This computer",
         "health": {
@@ -470,63 +312,41 @@
           "tone": "ok",
           "live": true
         },
-        "primary": [],
-        "secondary": [
+        "tiles": [],
+        "primary": [
           {
-            "id": "focus",
-            "label": "Focus",
+            "id": "add_runtime",
+            "label": "Add runtime",
             "enabled": true,
             "emphasis": "secondary",
             "op": {
-              "kind": "ui",
-              "ui": {
-                "kind": "focus",
-                "item": "trust-fleet-v1:WyJob3N0IiwiaG9zdDp0aGlzLWNvbXB1dGVyIl0"
+              "kind": "rust",
+              "action": "form.open",
+              "payload": {
+                "prefill": {
+                  "where": "here"
+                },
+                "setup": "runtime"
               }
             }
           }
         ],
+        "secondary": [],
         "sections": [
           {
+            "heading": "Runtimes",
             "rows": [
               {
-                "label": "State",
-                "value": "Reachable",
-                "tone": "ok",
-                "wide": false
-              },
-              {
-                "label": "Runtimes",
-                "value": "1",
-                "wide": false
-              },
-              {
-                "label": "Connections",
-                "value": "0",
-                "wide": false
+                "label": "Simulator",
+                "value": "Stopped",
+                "tone": "neutral",
+                "wide": false,
+                "link": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd"
               }
             ]
           }
         ]
       },
-      "slots": [
-        {
-          "id": "set_up_runtime",
-          "label": "Set up runtime",
-          "enabled": true,
-          "emphasis": "secondary",
-          "op": {
-            "kind": "ui",
-            "ui": {
-              "kind": "open",
-              "pane": {
-                "kind": "add",
-                "host": "trust-fleet-v1:WyJob3N0IiwiaG9zdDp0aGlzLWNvbXB1dGVyIl0"
-              }
-            }
-          }
-        }
-      ],
       "dimmed": false,
       "hidden": false,
       "list": {
@@ -534,25 +354,39 @@
         "cells": {
           "kind": "Computer",
           "name": "This computer",
-          "state": "Reachable"
+          "state": "Reachable",
+          "type": "Computer"
         }
       }
     },
     {
       "id": "trust-fleet-v1:WyJob3N0IiwiaG9zdDpwbGMtZ2F0ZXdheSJd",
       "kind": "computer",
+      "here": false,
       "heading": "Computer 192.168.10.20",
-      "platform": "Linux aarch64",
-      "reachability": {
-        "word": "Reachable",
-        "tone": "ok",
-        "live": true
+      "platform": "Linux",
+      "caption": [
+        "Linux"
+      ],
+      "add": {
+        "id": "add_runtime",
+        "label": "Add runtime",
+        "enabled": true,
+        "emphasis": "secondary",
+        "op": {
+          "kind": "rust",
+          "action": "runtime.add",
+          "payload": {
+            "computer": "192.168.10.20",
+            "endpoint": "192.168.10.20",
+            "form": "runtime.add@192.168.10.20~5ae5f0f00fa7eb6d",
+            "system": "linux"
+          }
+        }
       },
-      "look": "normal",
-      "containers": [],
       "runtimes": [
         {
-          "id": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpwbGMtZ2F0ZXdheSIsbnVsbCwicGxjIiwidGNwOi8vMTkyLjE2OC4xMC4yMDo1NjgwIl0",
+          "id": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguMTAuMjA6NTY4MCJd",
           "name": "ADS gateway",
           "icon": "computer",
           "state": {
@@ -560,57 +394,31 @@
             "tone": "ok",
             "live": true
           },
+          "started": true,
           "cycle": "4.2 ms",
-          "address": "192.168.10.20:5680",
           "run_target": false,
-          "look": "normal",
           "connections": [
             {
-              "id": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6cGxjLWdhdGV3YXkiLG51bGwsInBsYyIsImVuZHBvaW50OnBsYzphZHNfc2VydmVyIiwidGNwOi8vMTkyLjE2OC4xMC4yMDo1NjgwIl0",
+              "id": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODA6YWRzX3NlcnZlciJd",
               "protocol": "ads_server",
-              "protocol_name": "ADS server",
               "name": "ADS server",
+              "state": {
+                "word": "On",
+                "tone": "ok",
+                "live": true
+              },
               "dot": "ok",
               "live": true,
-              "role_word": "SERVER",
               "marks": [],
-              "look": "normal",
-              "wire_port": true,
-              "subdevices": [],
-              "hover": {
-                "title": "ADS server",
-                "rows": [
-                  {
-                    "label": "Protocol",
-                    "value": "ADS server",
-                    "wide": false
-                  },
-                  {
-                    "label": "Role",
-                    "value": "SERVER",
-                    "wide": false
-                  },
-                  {
-                    "label": "State",
-                    "value": "Connected",
-                    "wide": false
-                  },
-                  {
-                    "label": "Detail",
-                    "value": "Driver is healthy.",
-                    "wide": false
-                  }
-                ]
-              },
               "inspector": {
-                "breadcrumb": "Devices & Connections / Server · endpoint",
-                "kind": "Server · endpoint",
+                "kind": "Lets others read it",
                 "title": "ADS server",
                 "health": {
-                  "word": "Connected",
+                  "word": "On",
                   "tone": "ok",
                   "live": true
                 },
+                "tiles": [],
                 "primary": [
                   {
                     "id": "test",
@@ -621,15 +429,15 @@
                       "kind": "rust",
                       "action": "connection.test",
                       "payload": {
-                        "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6cGxjLWdhdGV3YXkiLG51bGwsInBsYyIsImVuZHBvaW50OnBsYzphZHNfc2VydmVyIiwidGNwOi8vMTkyLjE2OC4xMC4yMDo1NjgwIl0",
+                        "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODA6YWRzX3NlcnZlciJd",
                         "protocol": "ads_server",
-                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpwbGMtZ2F0ZXdheSIsbnVsbCwicGxjIiwidGNwOi8vMTkyLjE2OC4xMC4yMDo1NjgwIl0"
+                        "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguMTAuMjA6NTY4MCJd"
                       }
                     }
                   },
                   {
                     "id": "browse",
-                    "label": "Choose globals",
+                    "label": "Choose variables",
                     "enabled": true,
                     "emphasis": "secondary",
                     "op": {
@@ -641,49 +449,24 @@
                           "request": {
                             "kind": "symbols",
                             "source": {
-                              "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6cGxjLWdhdGV3YXkiLG51bGwsInBsYyIsImVuZHBvaW50OnBsYzphZHNfc2VydmVyIiwidGNwOi8vMTkyLjE2OC4xMC4yMDo1NjgwIl0",
+                              "connection": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODA6YWRzX3NlcnZlciJd",
                               "connection_name": "ADS server"
-                            },
-                            "trust_server_certificate": false
+                            }
                           }
                         }
                       }
                     }
                   }
                 ],
-                "secondary": [
-                  {
-                    "id": "focus",
-                    "label": "Focus",
-                    "enabled": true,
-                    "emphasis": "secondary",
-                    "op": {
-                      "kind": "ui",
-                      "ui": {
-                        "kind": "focus",
-                        "item": "trust-fleet-v1:WyJlbmRwb2ludCIsImhvc3Q6cGxjLWdhdGV3YXkiLG51bGwsInBsYyIsImVuZHBvaW50OnBsYzphZHNfc2VydmVyIiwidGNwOi8vMTkyLjE2OC4xMC4yMDo1NjgwIl0"
-                      }
-                    }
-                  }
-                ],
+                "secondary": [],
                 "sections": [
                   {
                     "rows": [
                       {
-                        "label": "Protocol",
-                        "value": "ADS server",
-                        "wide": false
-                      },
-                      {
-                        "label": "Role",
-                        "value": "SERVER",
-                        "wide": false
-                      },
-                      {
-                        "label": "State",
-                        "value": "Connected · Driver is healthy.",
-                        "tone": "ok",
-                        "wide": false
+                        "label": "Runtime",
+                        "value": "ADS gateway",
+                        "wide": false,
+                        "link": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguMTAuMjA6NTY4MCJd"
                       }
                     ]
                   }
@@ -695,75 +478,123 @@
                 "kind": "connection",
                 "cells": {
                   "belongs_to": "ADS gateway",
-                  "detail": "Driver is healthy.",
                   "kind": "Connection",
                   "name": "ADS server",
-                  "state": "Connected",
+                  "state": "On",
                   "type": "ADS server"
                 }
               }
             }
           ],
-          "hover": {
-            "title": "ADS gateway",
-            "rows": [
-              {
-                "label": "State",
-                "value": "Running",
-                "wide": false
+          "branches": [],
+          "built_in": [],
+          "services": [
+            {
+              "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODA6YWRzX3NlcnZlciJd",
+              "protocol": "ads_server",
+              "label": "ADS server",
+              "name": "ADS server",
+              "state": {
+                "word": "On",
+                "tone": "ok",
+                "live": true
               },
-              {
-                "label": "Address",
-                "value": "192.168.10.20:5680",
-                "wide": false
-              },
-              {
-                "label": "Connections",
-                "value": "1",
-                "wide": false
-              },
-              {
-                "label": "Detail",
-                "value": "Runtime answered fleet.topology from its control channel.",
-                "wide": false
+              "marks": [],
+              "dimmed": false,
+              "hidden": false
+            }
+          ],
+          "next": {
+            "id": "program_stop",
+            "label": "Stop",
+            "enabled": false,
+            "reason": "If it stops, nothing can start it again from here.",
+            "emphasis": "quiet",
+            "op": {
+              "kind": "rust",
+              "action": "runtime.program_stop",
+              "payload": {
+                "endpoint": "tcp://192.168.10.20:5680",
+                "expected": {
+                  "held": false,
+                  "state": "running"
+                },
+                "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguMTAuMjA6NTY4MCJd"
               }
-            ]
+            }
           },
           "inspector": {
-            "breadcrumb": "Devices & Connections / Runtime",
-            "kind": "Runtime",
+            "kind": "truST runtime",
             "title": "ADS gateway",
             "health": {
               "word": "Running",
               "tone": "ok",
               "live": true
             },
+            "tiles": [
+              {
+                "label": "Cycle",
+                "value": "4.2 ms",
+                "note": "Longest 4.9 ms"
+              },
+              {
+                "label": "Up for",
+                "value": "6 h 14 min",
+                "note": "No faults",
+                "tone": "ok"
+              }
+            ],
             "primary": [
               {
-                "id": "connect",
-                "label": "Connect",
-                "enabled": true,
-                "emphasis": "primary",
+                "id": "program_stop",
+                "label": "Stop",
+                "enabled": false,
+                "reason": "If it stops, nothing can start it again from here.",
+                "emphasis": "quiet",
                 "op": {
                   "kind": "rust",
-                  "action": "runtime.connect",
+                  "action": "runtime.program_stop",
                   "payload": {
                     "endpoint": "tcp://192.168.10.20:5680",
-                    "label": "ADS gateway",
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpwbGMtZ2F0ZXdheSIsbnVsbCwicGxjIiwidGNwOi8vMTkyLjE2OC4xMC4yMDo1NjgwIl0"
+                    "expected": {
+                      "held": false,
+                      "state": "running"
+                    },
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguMTAuMjA6NTY4MCJd"
                   }
                 }
               },
               {
                 "id": "live_values",
                 "label": "Live Values",
-                "enabled": false,
-                "reason": "Connect to this runtime to see its live values.",
-                "emphasis": "quiet",
+                "enabled": true,
+                "emphasis": "secondary",
                 "op": {
                   "kind": "host",
                   "effect": {
-                    "kind": "open_live_values"
+                    "kind": "open_live_values",
+                    "connect": {
+                      "endpoint": "tcp://192.168.10.20:5680",
+                      "label": "ADS gateway"
+                    }
+                  }
+                }
+              },
+              {
+                "id": "transfer",
+                "label": "Online Change",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "host",
+                  "effect": {
+                    "kind": "control",
+                    "target": {
+                      "id": "tcp://192.168.10.20:5680",
+                      "endpoint": "tcp://192.168.10.20:5680",
+                      "label": "ADS gateway"
+                    },
+                    "control": "onlineChange"
                   }
                 }
               },
@@ -775,22 +606,13 @@
                 "op": {
                   "kind": "host",
                   "effect": {
-                    "kind": "debug",
-                    "endpoint": "tcp://192.168.10.20:5680"
-                  }
-                }
-              },
-              {
-                "id": "deploy",
-                "label": "Deploy",
-                "enabled": false,
-                "reason": "Deploy is not available for this target yet.",
-                "emphasis": "quiet",
-                "op": {
-                  "kind": "rust",
-                  "action": "runtime.deploy",
-                  "payload": {
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpwbGMtZ2F0ZXdheSIsbnVsbCwicGxjIiwidGNwOi8vMTkyLjE2OC4xMC4yMDo1NjgwIl0"
+                    "kind": "control",
+                    "target": {
+                      "id": "tcp://192.168.10.20:5680",
+                      "endpoint": "tcp://192.168.10.20:5680",
+                      "label": "ADS gateway"
+                    },
+                    "control": "debug"
                   }
                 }
               }
@@ -805,19 +627,11 @@
                   "kind": "host",
                   "effect": {
                     "kind": "set_run_target",
-                    "id": "tcp://192.168.10.20:5680"
-                  }
-                }
-              },
-              {
-                "id": "settings",
-                "label": "Settings",
-                "enabled": true,
-                "emphasis": "secondary",
-                "op": {
-                  "kind": "host",
-                  "effect": {
-                    "kind": "open_runtime_settings"
+                    "target": {
+                      "id": "tcp://192.168.10.20:5680",
+                      "endpoint": "tcp://192.168.10.20:5680",
+                      "label": "ADS gateway"
+                    }
                   }
                 }
               },
@@ -830,20 +644,21 @@
                   "kind": "rust",
                   "action": "runtime.identify",
                   "payload": {
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpwbGMtZ2F0ZXdheSIsbnVsbCwicGxjIiwidGNwOi8vMTkyLjE2OC4xMC4yMDo1NjgwIl0"
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguMTAuMjA6NTY4MCJd"
                   }
                 }
               },
               {
-                "id": "focus",
-                "label": "Focus",
+                "id": "connect",
+                "label": "Connect",
                 "enabled": true,
                 "emphasis": "secondary",
                 "op": {
-                  "kind": "ui",
-                  "ui": {
-                    "kind": "focus",
-                    "item": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpwbGMtZ2F0ZXdheSIsbnVsbCwicGxjIiwidGNwOi8vMTkyLjE2OC4xMC4yMDo1NjgwIl0"
+                  "kind": "host",
+                  "effect": {
+                    "kind": "connect",
+                    "endpoint": "tcp://192.168.10.20:5680",
+                    "label": "ADS gateway"
                   }
                 }
               }
@@ -852,46 +667,28 @@
               {
                 "rows": [
                   {
-                    "label": "State",
-                    "value": "Running · Runtime answered fleet.topology from its control channel.",
-                    "tone": "ok",
-                    "wide": false
-                  },
-                  {
-                    "label": "Run target",
-                    "value": "Not selected",
-                    "wide": false
-                  },
-                  {
-                    "label": "Cycle",
-                    "value": "4.2 ms · max 4.9 ms",
-                    "wide": false
+                    "label": "Runs on",
+                    "value": "Computer 192.168.10.20",
+                    "wide": false,
+                    "link": "trust-fleet-v1:WyJob3N0IiwiaG9zdDpwbGMtZ2F0ZXdheSJd"
                   },
                   {
                     "label": "Address",
                     "value": "192.168.10.20:5680",
                     "wide": false,
                     "copy": "192.168.10.20:5680"
-                  },
+                  }
+                ]
+              },
+              {
+                "heading": "Lets others read it",
+                "rows": [
                   {
-                    "label": "Up for",
-                    "value": "6 h 14 min",
-                    "wide": false
-                  },
-                  {
-                    "label": "Faults",
-                    "value": "0 faults",
-                    "wide": false
-                  },
-                  {
-                    "label": "Access",
-                    "value": "Admin · may write and force",
-                    "wide": false
-                  },
-                  {
-                    "label": "Connections",
-                    "value": "1",
-                    "wide": false
+                    "label": "ADS server",
+                    "value": "On",
+                    "tone": "ok",
+                    "wide": false,
+                    "link": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODA6YWRzX3NlcnZlciJd"
                   }
                 ]
               }
@@ -900,7 +697,7 @@
           "context_menu": [
             {
               "id": "add",
-              "label": "Add device or connection…",
+              "label": "Add device",
               "enabled": true,
               "emphasis": "secondary",
               "op": {
@@ -909,8 +706,79 @@
                   "kind": "open",
                   "pane": {
                     "kind": "add",
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpwbGMtZ2F0ZXdheSIsbnVsbCwicGxjIiwidGNwOi8vMTkyLjE2OC4xMC4yMDo1NjgwIl0"
+                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguMTAuMjA6NTY4MCJd"
                   }
+                }
+              }
+            },
+            {
+              "id": "program_stop",
+              "label": "Stop",
+              "enabled": false,
+              "reason": "If it stops, nothing can start it again from here.",
+              "emphasis": "quiet",
+              "op": {
+                "kind": "rust",
+                "action": "runtime.program_stop",
+                "payload": {
+                  "endpoint": "tcp://192.168.10.20:5680",
+                  "expected": {
+                    "held": false,
+                    "state": "running"
+                  },
+                  "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguMTAuMjA6NTY4MCJd"
+                }
+              }
+            },
+            {
+              "id": "live_values",
+              "label": "Live Values",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "open_live_values",
+                  "connect": {
+                    "endpoint": "tcp://192.168.10.20:5680",
+                    "label": "ADS gateway"
+                  }
+                }
+              }
+            },
+            {
+              "id": "transfer",
+              "label": "Online Change",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "control",
+                  "target": {
+                    "id": "tcp://192.168.10.20:5680",
+                    "endpoint": "tcp://192.168.10.20:5680",
+                    "label": "ADS gateway"
+                  },
+                  "control": "onlineChange"
+                }
+              }
+            },
+            {
+              "id": "debug",
+              "label": "Debug",
+              "enabled": true,
+              "emphasis": "secondary",
+              "op": {
+                "kind": "host",
+                "effect": {
+                  "kind": "control",
+                  "target": {
+                    "id": "tcp://192.168.10.20:5680",
+                    "endpoint": "tcp://192.168.10.20:5680",
+                    "label": "ADS gateway"
+                  },
+                  "control": "debug"
                 }
               }
             },
@@ -923,54 +791,37 @@
                 "kind": "host",
                 "effect": {
                   "kind": "set_run_target",
-                  "id": "tcp://192.168.10.20:5680"
-                }
-              }
-            },
-            {
-              "id": "settings",
-              "label": "Settings",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "host",
-                "effect": {
-                  "kind": "open_runtime_settings"
-                }
-              }
-            },
-            {
-              "id": "focus",
-              "label": "Focus",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "focus",
-                  "item": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpwbGMtZ2F0ZXdheSIsbnVsbCwicGxjIiwidGNwOi8vMTkyLjE2OC4xMC4yMDo1NjgwIl0"
-                }
-              }
-            }
-          ],
-          "slots": [
-            {
-              "id": "add_connection",
-              "label": "Add connection",
-              "enabled": true,
-              "emphasis": "secondary",
-              "op": {
-                "kind": "ui",
-                "ui": {
-                  "kind": "open",
-                  "pane": {
-                    "kind": "add",
-                    "runtime": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpwbGMtZ2F0ZXdheSIsbnVsbCwicGxjIiwidGNwOi8vMTkyLjE2OC4xMC4yMDo1NjgwIl0"
+                  "target": {
+                    "id": "tcp://192.168.10.20:5680",
+                    "endpoint": "tcp://192.168.10.20:5680",
+                    "label": "ADS gateway"
                   }
                 }
               }
             }
           ],
+          "slot": {
+            "label": "Add a device to the runtime ADS gateway",
+            "word": "Add device",
+            "actions": [
+              {
+                "id": "add_connection",
+                "label": "Add device",
+                "enabled": true,
+                "emphasis": "secondary",
+                "op": {
+                  "kind": "ui",
+                  "ui": {
+                    "kind": "open",
+                    "pane": {
+                      "kind": "add",
+                      "runtime": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguMTAuMjA6NTY4MCJd"
+                    }
+                  }
+                }
+              }
+            ]
+          },
           "dimmed": false,
           "hidden": false,
           "list": {
@@ -978,47 +829,15 @@
             "cells": {
               "address": "192.168.10.20:5680",
               "belongs_to": "Computer 192.168.10.20",
-              "detail": "Runtime answered fleet.topology from its control channel.",
               "kind": "Runtime",
               "name": "ADS gateway",
               "state": "Running",
-              "type": "Runtime on a computer"
+              "type": "truST runtime"
             }
           }
         }
       ],
-      "hover": {
-        "title": "Computer 192.168.10.20",
-        "rows": [
-          {
-            "label": "Host name",
-            "value": "plc-gateway",
-            "wide": false
-          },
-          {
-            "label": "System",
-            "value": "Linux aarch64",
-            "wide": false
-          },
-          {
-            "label": "State",
-            "value": "Reachable",
-            "wide": false
-          },
-          {
-            "label": "Runtimes",
-            "value": "1",
-            "wide": false
-          },
-          {
-            "label": "Connections",
-            "value": "1",
-            "wide": false
-          }
-        ]
-      },
       "inspector": {
-        "breadcrumb": "Devices & Connections / Computer",
         "kind": "Computer",
         "title": "Computer 192.168.10.20",
         "health": {
@@ -1026,23 +845,39 @@
           "tone": "ok",
           "live": true
         },
-        "primary": [],
-        "secondary": [
+        "tiles": [],
+        "primary": [
           {
-            "id": "focus",
-            "label": "Focus",
+            "id": "add_runtime",
+            "label": "Add runtime",
             "enabled": true,
             "emphasis": "secondary",
             "op": {
-              "kind": "ui",
-              "ui": {
-                "kind": "focus",
-                "item": "trust-fleet-v1:WyJob3N0IiwiaG9zdDpwbGMtZ2F0ZXdheSJd"
+              "kind": "rust",
+              "action": "runtime.add",
+              "payload": {
+                "computer": "192.168.10.20",
+                "endpoint": "192.168.10.20",
+                "form": "runtime.add@192.168.10.20~5ae5f0f00fa7eb6d",
+                "system": "linux"
               }
             }
           }
         ],
+        "secondary": [],
         "sections": [
+          {
+            "heading": "Runtimes",
+            "rows": [
+              {
+                "label": "ADS gateway",
+                "value": "Running",
+                "tone": "ok",
+                "wide": false,
+                "link": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguMTAuMjA6NTY4MCJd"
+              }
+            ]
+          },
           {
             "rows": [
               {
@@ -1051,19 +886,8 @@
                 "wide": false
               },
               {
-                "label": "State",
-                "value": "Reachable",
-                "tone": "ok",
-                "wide": false
-              },
-              {
-                "label": "Runtimes",
-                "value": "1",
-                "wide": false
-              },
-              {
-                "label": "Connections",
-                "value": "1",
+                "label": "Connection",
+                "value": "Not encrypted",
                 "wide": false
               },
               {
@@ -1080,24 +904,6 @@
           }
         ]
       },
-      "slots": [
-        {
-          "id": "set_up_runtime",
-          "label": "Set up runtime",
-          "enabled": true,
-          "emphasis": "secondary",
-          "op": {
-            "kind": "ui",
-            "ui": {
-              "kind": "open",
-              "pane": {
-                "kind": "add",
-                "host": "trust-fleet-v1:WyJob3N0IiwiaG9zdDpwbGMtZ2F0ZXdheSJd"
-              }
-            }
-          }
-        }
-      ],
       "dimmed": false,
       "hidden": false,
       "list": {
@@ -1110,181 +916,83 @@
           "last_seen": "2 s ago",
           "name": "Computer 192.168.10.20",
           "state": "Reachable",
-          "type": "Linux aarch64"
+          "type": "Linux"
         }
       }
     }
   ],
   "devices": [],
-  "links": [],
-  "mesh": [],
-  "usb": {
-    "heading": "",
-    "items": []
-  },
-  "add": {
-    "title": "Add device or connection",
-    "target": {
-      "id": "runtime:local",
-      "name": "Simulator"
-    },
-    "runtime_choices": [
+  "shared": [],
+  "peers": [],
+  "shelf": {
+    "open": false,
+    "title": "Found around this computer",
+    "cards": [],
+    "known_heading": "On the canvas already",
+    "actions": [
       {
-        "id": "runtime:local",
-        "name": "Simulator"
-      },
-      {
-        "id": "trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpwbGMtZ2F0ZXdheSIsbnVsbCwicGxjIiwidGNwOi8vMTkyLjE2OC4xMC4yMDo1NjgwIl0",
-        "name": "ADS gateway"
-      }
-    ],
-    "discover": {
-      "id": "discover",
-      "label": "Discover devices and runtimes",
-      "enabled": true,
-      "emphasis": "secondary",
-      "op": {
-        "kind": "ui",
-        "ui": {
-          "kind": "open",
-          "pane": {
-            "kind": "discover"
+        "id": "options",
+        "label": "Options",
+        "enabled": true,
+        "emphasis": "quiet",
+        "op": {
+          "kind": "ui",
+          "ui": {
+            "kind": "open",
+            "pane": {
+              "kind": "search_options"
+            }
           }
         }
       }
+    ],
+    "close": {
+      "id": "close",
+      "label": "Close",
+      "enabled": true,
+      "emphasis": "quiet",
+      "op": {
+        "kind": "search",
+        "request": {
+          "verb": "close"
+        }
+      }
     },
-    "discover_help": "Scan first when hardware is already on the network.",
-    "found_heading": "Found on the network",
-    "found": [],
+    "put_aside": "Not now"
+  },
+  "add": {
+    "title": "Add",
+    "found_heading": "Found around this computer",
     "runtimes": {
-      "label": "Runtimes",
-      "advanced": false,
+      "label": "Controller",
       "entries": [
         {
-          "protocol": "runtime.connect",
-          "title": "Connect existing runtime",
-          "badge": "Computer",
-          "purpose": "Use a runtime already running on another computer or controller.",
+          "protocol": "runtime.add",
+          "title": "truST runtime",
+          "badge": "PLC",
+          "purpose": "It runs your program.",
           "action": {
-            "id": "runtime.connect",
-            "label": "Connect existing runtime",
+            "id": "runtime.add",
+            "label": "Add",
             "enabled": true,
             "emphasis": "secondary",
             "op": {
               "kind": "rust",
               "action": "form.open",
               "payload": {
-                "setup": "connect"
+                "setup": "runtime"
               }
-            }
-          }
-        },
-        {
-          "protocol": "runtime.local",
-          "title": "Run a runtime on this computer",
-          "badge": "Computer",
-          "purpose": "Create a managed runtime project here, then select it as the Target and click Start.",
-          "action": {
-            "id": "runtime.local",
-            "label": "Run a runtime on this computer",
-            "enabled": true,
-            "emphasis": "secondary",
-            "op": {
-              "kind": "rust",
-              "action": "form.open",
-              "payload": {
-                "setup": "local"
-              }
-            }
-          }
-        },
-        {
-          "protocol": "chip.esp32c6",
-          "title": "ESP32-C6",
-          "badge": "Chip",
-          "purpose": "truST firmware · Wi-Fi, Bluetooth, USB",
-          "action": {
-            "id": "chip.esp32c6",
-            "label": "ESP32-C6",
-            "enabled": true,
-            "emphasis": "secondary",
-            "op": {
-              "kind": "rust",
-              "action": "runtime.install_chip",
-              "payload": {
-                "chip": "esp32c6"
-              }
-            }
-          }
-        },
-        {
-          "protocol": "chip.stm32u5a9",
-          "title": "STM32U5A9",
-          "badge": "Chip",
-          "purpose": "truST firmware · USB",
-          "action": {
-            "id": "chip.stm32u5a9",
-            "label": "STM32U5A9",
-            "enabled": true,
-            "emphasis": "secondary",
-            "op": {
-              "kind": "rust",
-              "action": "runtime.install_chip",
-              "payload": {
-                "chip": "stm32u5a9"
-              }
-            }
-          }
-        },
-        {
-          "protocol": "runtime.ssh",
-          "title": "Install over SSH",
-          "badge": "Computer",
-          "purpose": "Install on another computer over SSH.",
-          "action": {
-            "id": "runtime.ssh",
-            "label": "Install over SSH",
-            "enabled": false,
-            "reason": "Available in a later release.",
-            "emphasis": "quiet",
-            "op": {
-              "kind": "rust",
-              "action": "runtime.install_ssh",
-              "payload": {}
-            }
-          }
-        },
-        {
-          "protocol": "runtime.docker",
-          "title": "Run in Docker",
-          "badge": "Computer",
-          "purpose": "Run the runtime as a container.",
-          "action": {
-            "id": "runtime.docker",
-            "label": "Run in Docker",
-            "enabled": false,
-            "reason": "Available in a later release.",
-            "emphasis": "quiet",
-            "op": {
-              "kind": "rust",
-              "action": "runtime.run_docker",
-              "payload": {}
             }
           }
         }
       ]
     },
     "groups": [],
-    "quick_starts": [],
-    "catalog_state": "No device or connection types are available.",
+    "catalog_state": "truST cannot tell which devices this runtime can use. Update truST, then try again.",
     "close_label": "Close"
   },
   "list": {
     "columns": [
-      {
-        "id": "kind",
-        "label": "Kind"
-      },
       {
         "id": "name",
         "label": "Name"
@@ -1325,7 +1033,89 @@
         "id": "identity",
         "label": "Identity"
       }
+    ],
+    "rows": [
+      {
+        "item": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsInNpbXVsYXRvciJd",
+        "symbol": {
+          "kind": "runtime",
+          "icon": "simulator"
+        },
+        "state": {
+          "word": "Stopped",
+          "tone": "neutral",
+          "live": false
+        },
+        "cells": {
+          "belongs_to": "This computer",
+          "detail": "For trying out your program on this computer. It needs no hardware, and ends when VS Code closes.",
+          "kind": "Runtime",
+          "name": "Simulator",
+          "state": "Stopped",
+          "type": "truST runtime"
+        },
+        "dimmed": false
+      },
+      {
+        "item": "trust-fleet-v1:WyJydW50aW1lIiwicGFuZWwiLG51bGwsImF0OnRjcDovLzE5Mi4xNjguMTAuMjA6NTY4MCJd",
+        "symbol": {
+          "kind": "runtime",
+          "icon": "computer"
+        },
+        "state": {
+          "word": "Running",
+          "tone": "ok",
+          "live": true
+        },
+        "cells": {
+          "address": "192.168.10.20:5680",
+          "belongs_to": "Computer 192.168.10.20",
+          "kind": "Runtime",
+          "name": "ADS gateway",
+          "state": "Running",
+          "type": "truST runtime"
+        },
+        "dimmed": false
+      },
+      {
+        "item": "trust-fleet-v1:WyJlbmRwb2ludCIsInBhbmVsIixudWxsLCJhdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODAiLCJlbmRwb2ludDphdDp0Y3A6Ly8xOTIuMTY4LjEwLjIwOjU2ODA6YWRzX3NlcnZlciJd",
+        "symbol": {
+          "kind": "protocol",
+          "protocol": "ads_server"
+        },
+        "state": {
+          "word": "On",
+          "tone": "ok",
+          "live": true
+        },
+        "cells": {
+          "belongs_to": "ADS gateway",
+          "kind": "Connection",
+          "name": "ADS server",
+          "state": "On",
+          "type": "ADS server"
+        },
+        "dimmed": false
+      }
     ]
+  },
+  "explanations": {
+    "Turn off all": "They stay in the project, and the program runs without them.",
+    "Turn on all": "The program uses them again.",
+    "add_runtime": "Puts one more runtime on this computer.",
+    "chip_settings": "What the chip keeps itself: its name, its Wi-Fi and its access token.",
+    "connect": "Connects VS Code to it, for live values and debugging.",
+    "control_studio": "Shows its values as curves and tunes its controller.",
+    "disable": "It stays in the project, and the program runs without it.",
+    "disconnect": "VS Code lets go of it. The program runs on.",
+    "enable": "The program uses it again.",
+    "identify": "Its light blinks for 10 seconds, so that you can find it.",
+    "logs": "Opens what the runtime wrote about itself.",
+    "open_program": "Opens the program that this runtime runs, to change it.",
+    "restart": "Stops the program and starts it again with the saved settings.",
+    "set_run_target": "Run and Debug in the side panel then work on this runtime.",
+    "settings": "Changes its name or its address.",
+    "update": "Brings its truST to the version of this VS Code."
   },
   "notices": []
 }

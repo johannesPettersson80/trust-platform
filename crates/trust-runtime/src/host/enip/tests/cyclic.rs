@@ -89,6 +89,7 @@ impl Rig {
                 .map(|point| EnipPoint {
                     var: point.var.to_string(),
                     tag: point.tag.to_string(),
+                    ty: None,
                     access: point.access,
                 })
                 .collect(),
@@ -705,6 +706,65 @@ fn a_connection_that_ends_is_closed_and_opened_again_after_the_retry_time() {
     assert_eq!(events[1].error.as_deref(), Some("ConnectionLost"));
     assert!(events[1].open_ms.is_some());
     assert!(events[0].session.is_some());
+}
+
+/// Catches a controller that is switched off, so that each attempt lasts its whole timeout, and looks
+/// lost and under way by turns: `Connecting` is before the first failure alone (§9).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_lost_connection_stays_failed_while_it_is_tried_again() {
+    let switched_off = trust_test_support::unanswered_loopback_port();
+    let connection = EnipConnection {
+        name: String::from("line1"),
+        host: String::from("127.0.0.1"),
+        port: switched_off.port(),
+        slot: 0,
+        cycle: Duration::from_millis(20),
+        timeout: Duration::from_millis(400),
+        retry: Duration::from_millis(1),
+        points: Vec::new(),
+    };
+    let (bridge, _worker) = start(connection, Vec::new()).expect("the worker starts");
+    assert_eq!(bridge.link().standing, Standing::Connecting);
+    wait_until("the first failure", || {
+        bridge.link().standing == Standing::Failed
+    });
+    let next_attempt_is_over = Instant::now() + Duration::from_millis(600);
+    while Instant::now() < next_attempt_is_over {
+        let link = bridge.link();
+        assert_eq!(link.standing, Standing::Failed, "{}", link.detail);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Specification 50 §5 item 4: a session that sent nothing for a second reads its first point's tag,
+/// so that a controller that is gone shows also while the program's values do not change. Catches a
+/// connection with only written tags that stays `Connected` after the controller was switched off.
+#[test]
+fn a_connection_that_only_writes_sees_that_the_controller_is_gone() {
+    let controller = Controller::start(0);
+    controller.add(
+        "Setpoint",
+        DataType::Atomic(code::DINT),
+        4,
+        dints(&[10]),
+        true,
+    );
+    let point = dint_point("setpoint", "setpoint_quality", "Setpoint", Access::Write);
+    let timing = Timing {
+        retry: 60_000,
+        ..NORMAL
+    };
+    let mut rig = Rig::new(controller, timing, &[point]);
+    rig.until("the first write", |rig| {
+        rig.controller.bytes("Setpoint") == Some(dints(&[-1]))
+    });
+    rig.controller.hang_up_next();
+    wait_until("the failure", || {
+        rig.bridge.link().standing == Standing::Failed
+    });
+    assert_eq!(rig.bridge.link().cause, Cause::ConnectionLost);
+    assert_eq!(rig.controller.count("register"), 1);
 }
 
 /// Catches a reply that is waited for beyond `timeout_ms`, and a late reply that could be taken for

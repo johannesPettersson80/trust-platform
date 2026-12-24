@@ -52,6 +52,12 @@ impl<const N: usize> Assign for abi::OpenRef<N> {
     }
 }
 
+/// Cells of the type of `like` that hold zeros.
+#[inline]
+pub fn blank<T: Plain>(_like: &T) -> T {
+    T::ZEROED
+}
+
 /// The reference `r` to an instance as a reference to its part of a base type, which lies first in
 /// it and spans `extent` bytes, as `REF` takes it (IEC §6.4.4.10.3); `NULL` stays `NULL`.
 #[inline]
@@ -249,6 +255,12 @@ pub mod ov {
                 byte: region.bytes(offset, 1),
                 bit,
             }
+        }
+
+        /// The byte that holds the bit.
+        #[inline]
+        pub fn bytes(&self) -> &'a [Cell<u8>] {
+            self.byte
         }
 
         #[inline]

@@ -6,16 +6,10 @@ END_PROGRAM
 "#;
     let state = control_test_state(source);
     state.io_health.lock().expect("io health").extend([
-        crate::io::IoDriverStatus {
-            name: SmolStr::new("modbus-tcp"),
-            health: crate::io::IoDriverHealth::Ok,
-        },
-        crate::io::IoDriverStatus {
-            name: SmolStr::new("fieldbus"),
-            health: crate::io::IoDriverHealth::Faulted {
+        crate::io::IoDriverStatus::new(SmolStr::new("modbus-tcp"), crate::io::IoDriverHealth::Ok),
+        crate::io::IoDriverStatus::new(SmolStr::new("fieldbus"), crate::io::IoDriverHealth::Faulted {
                 error: SmolStr::new("device lost"),
-            },
-        },
+            }),
     ]);
 
     let response = handle_request_value(

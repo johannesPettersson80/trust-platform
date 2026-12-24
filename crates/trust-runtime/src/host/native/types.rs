@@ -16,9 +16,12 @@ use trust_runtime_core::native::image::{
     SYMBOL_CONSTANT, SYMBOL_INPUT, SYMBOL_INSTANCE, SYMBOL_IN_OUT, SYMBOL_OUTPUT,
 };
 
+use super::addresses::image_address;
 pub(super) use super::classes::{Defs, Owner};
+use super::shared::SharedVariables;
 pub(super) use super::std_blocks::{Span, StdFb};
 use super::NativeError;
+use crate::io::IoAddress;
 
 mod elem;
 mod pack;
@@ -250,6 +253,9 @@ pub(super) struct Types<'a> {
     /// The bit offset of each member of a structure with relatively located members, `AT %B2`
     /// or `AT %X3.1`, in member order; `None` for a member without one (IEC §6.4.4.7).
     pub(super) relative: HashMap<Ty, Vec<Option<u64>>>,
+    /// The types whose values hold a variable declared `AT` an address of a process image, each with
+    /// the addresses of its members, in member order (specification 03 §5; [`Types::member_address`]).
+    pub(super) addresses: HashMap<Ty, Vec<Option<IoAddress>>>,
     /// The size and the alignment by its pack mode of a structure declared with
     /// `{attribute 'pack_mode'}`, whose members' relative addresses that mode gives (specification
     /// 02 §3.5.2; [`Types::pack`]).
@@ -259,6 +265,9 @@ pub(super) struct Types<'a> {
     regions: HashMap<Ty, Ty>,
     /// The type a region type is outside a backing: the inverse of `regions`.
     naturals: HashMap<Ty, Ty>,
+    /// The declarations of the variables whose addresses overlap another one's (specification 44
+    /// §7.7).
+    pub(super) shared: SharedVariables,
 }
 
 impl<'a> Types<'a> {
@@ -271,9 +280,11 @@ impl<'a> Types<'a> {
             by_rust: HashMap::new(),
             class_ids: Vec::new(),
             relative: HashMap::new(),
+            addresses: HashMap::new(),
             packed: HashMap::new(),
             regions: HashMap::new(),
             naturals: HashMap::new(),
+            shared: SharedVariables::default(),
         }
     }
 
@@ -588,7 +599,7 @@ impl<'a> Types<'a> {
                     let array = format!("an array of {count} elements");
                     return Err(NativeError::unsupported(array));
                 }
-                Ok(self.intern(TypeInfo {
+                let ty = self.intern(TypeInfo {
                     kind: Kind::Array {
                         elem,
                         dims: dimensions.clone(),
@@ -597,7 +608,9 @@ impl<'a> Types<'a> {
                     align: info.align,
                     name: SmolStr::default(),
                     rust,
-                }))
+                });
+                self.note_addresses(ty, Vec::new());
+                Ok(ty)
             }
             Type::Struct { name, fields } => {
                 let reserved = self.reserve(id, name);
@@ -613,6 +626,10 @@ impl<'a> Types<'a> {
                     .iter()
                     .map(|field| field.address.as_deref().and_then(relative_bit))
                     .collect();
+                let addresses = fields
+                    .iter()
+                    .map(|field| image_address(name, &field.name, field.address.as_deref()))
+                    .collect::<Result<_, _>>()?;
                 let ty = self.define(
                     reserved,
                     TypeInfo {
@@ -623,6 +640,7 @@ impl<'a> Types<'a> {
                         rust: format!("S_{}", mangle(name)),
                     },
                 );
+                self.note_addresses(ty, addresses);
                 if relative.iter().any(Option::is_some) {
                     self.relative.insert(ty, relative);
                 } else if let Some(mode) = self.registry.struct_pack(id) {
@@ -648,7 +666,11 @@ impl<'a> Types<'a> {
                     laid.push((variant.name.clone(), self.of(variant.type_id)?, 0));
                 }
                 let (members, size, align) = lay_out(laid, self);
-                Ok(self.define(
+                let addresses = variants
+                    .iter()
+                    .map(|variant| image_address(name, &variant.name, variant.address.as_deref()))
+                    .collect::<Result<_, _>>()?;
+                let ty = self.define(
                     reserved,
                     TypeInfo {
                         kind: Kind::Struct { members },
@@ -657,7 +679,9 @@ impl<'a> Types<'a> {
                         name: name.clone(),
                         rust: format!("S_{}", mangle(name)),
                     },
-                ))
+                );
+                self.note_addresses(ty, addresses);
+                Ok(ty)
             }
             Type::Interface { name } => self.interface(name),
             other => Err(NativeError::unsupported(format!("the type {other:?}"))),

@@ -1,0 +1,113 @@
+{
+  "again": {
+    "emphasis": "secondary",
+    "enabled": true,
+    "id": "read_again",
+    "label": "Read again",
+    "op": {
+      "kind": "ui",
+      "ui": {
+        "kind": "open",
+        "pane": {
+          "kind": "browse",
+          "request": {
+            "kind": "symbols",
+            "open": [],
+            "seq": 3,
+            "session": "dc-golden",
+            "source": {
+              "connection": "endpoint:line:opcua",
+              "connection_name": "OPC UA server"
+            },
+            "trust_server_certificate": false
+          }
+        }
+      }
+    }
+  },
+  "close_label": "Close",
+  "hint": "Tick the variables of the program that others may read. Without a tick, they read every one, up to the limit of the server.",
+  "id": "browse",
+  "kind": "expose",
+  "loading": false,
+  "parts": [
+    {
+      "id": "0",
+      "nodes": [
+        {
+          "children": [],
+          "key": "Mode",
+          "name": "Mode",
+          "path": "Mode",
+          "select_label": "Use Mode",
+          "selectable": true,
+          "type_label": "INT",
+          "used": true
+        },
+        {
+          "children": [],
+          "key": "Speed",
+          "name": "Speed",
+          "path": "Speed",
+          "select_label": "Use Speed",
+          "selectable": true,
+          "type_label": "REAL",
+          "used": false
+        },
+        {
+          "children": [],
+          "key": "TankLevel",
+          "name": "TankLevel",
+          "path": "TankLevel",
+          "reason": "Published by Tank*, which you change in the settings.",
+          "select_label": "Use TankLevel",
+          "selectable": false,
+          "type_label": "REAL",
+          "used": true
+        }
+      ]
+    }
+  ],
+  "save": {
+    "action": {
+      "emphasis": "primary",
+      "enabled": true,
+      "id": "save",
+      "label": "Save",
+      "op": {
+        "action": "browse.save",
+        "kind": "rust",
+        "payload": {
+          "pane": "browse",
+          "request": {
+            "kind": "symbols",
+            "open": [],
+            "seq": 3,
+            "session": "dc-golden",
+            "source": {
+              "connection": "endpoint:line:opcua",
+              "connection_name": "OPC UA server"
+            },
+            "trust_server_certificate": false
+          },
+          "runtime": "runtime:line"
+        }
+      }
+    },
+    "add": [
+      "Publishes 1 variable.",
+      "Publishes {count} variables."
+    ],
+    "both": [
+      "Publishes 1 variable, stops publishing {remove}.",
+      "Publishes {add} variables, stops publishing {remove}."
+    ],
+    "remove": [
+      "Stops publishing 1 variable.",
+      "Stops publishing {count} variables."
+    ],
+    "unchanged": "Tick something to use it, or untick it to stop using it."
+  },
+  "subtitle": "OPC UA server",
+  "title": "Choose variables"
+}

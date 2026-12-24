@@ -71,6 +71,7 @@ impl Lowerer<'_, '_> {
             expr,
             ty: elem,
             is_ref: true,
+            shares: self.element_shares(view, elem),
         })
     }
 
@@ -89,6 +90,7 @@ impl Lowerer<'_, '_> {
             expr,
             ty: target,
             is_ref: false,
+            shares: self.model.types.reference_shares(target),
         }
     }
 

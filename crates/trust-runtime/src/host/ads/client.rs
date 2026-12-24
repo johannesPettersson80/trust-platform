@@ -9,6 +9,7 @@ use trust_runtime_core::io_image::IoEnumBinding;
 use trust_runtime_core::native::image::type_kind;
 use trust_runtime_core::native::memory::TypeShape;
 
+use crate::connectors::report::{reported_points, PointReport};
 use crate::error::RuntimeError;
 use crate::harness::CompileError;
 use crate::runtime::{BoundGlobal, GlobalPort, LastSeen, ProgramNames};
@@ -448,6 +449,17 @@ impl AdsConnectionBridge {
 
     pub fn statuses(&self) -> Vec<PointStatus> {
         self.shared.statuses()
+    }
+
+    /// The variables of the connection in the project's order, each with its latest value, as far
+    /// as a report carries them.
+    pub fn reports(&self) -> Vec<PointReport> {
+        let points = self.shared.reports(
+            self.bindings
+                .iter()
+                .map(|binding| binding.point.point_name.as_str()),
+        );
+        reported_points(points, |point| point.problem.is_some())
     }
 
     pub fn status(&self, point_name: &str) -> Option<PointStatus> {

@@ -42,6 +42,7 @@ pub const GLIBC_NEEDED: (u32, u32) = (2, 28);
 /// nearest existing parent, where the install would create it. Nothing here needs root, and
 /// nothing writes.
 pub const FACTS_COMMAND: &str = "\
+echo @system; uname -s
 echo @arch; uname -m
 echo @bits; getconf LONG_BIT 2>/dev/null
 echo @glibc; getconf GNU_LIBC_VERSION 2>/dev/null
@@ -86,8 +87,8 @@ impl Facts {
     ///
     /// # Errors
     ///
-    /// An output that lacks a section, or whose architecture, user id or free space cannot be
-    /// read, with what is missing.
+    /// A system other than Linux, with what its user does instead; and an output that lacks a
+    /// section, or whose architecture, user id or free space cannot be read, with what is missing.
     pub fn parse(output: &str) -> Result<Self, String> {
         let section = |name: &str| -> Option<Vec<&str>> {
             let mut lines = output.lines().map(str::trim_end);
@@ -99,7 +100,13 @@ impl Facts {
                     .collect(),
             )
         };
-        let missing = |name: &str| format!("the computer did not answer its {name}");
+        let missing = |name: &str| format!("The computer did not say its {name}. Try again.");
+        let system = section("system")
+            .and_then(|lines| lines.first().map(|line| line.trim()))
+            .ok_or_else(|| missing("system"))?;
+        if system != "Linux" {
+            return Err(other_system(system));
+        }
         let arch = section("arch")
             .and_then(|lines| lines.first().map(|line| line.trim().to_string()))
             .filter(|arch| !arch.is_empty())
@@ -165,8 +172,8 @@ impl Facts {
             ("armv7l", _) if self.vfpd32 => Platform::LinuxArmhf,
             ("armv7l", _) => {
                 return Err(String::from(
-                    "this computer's CPU has 16 double-precision registers; truST's ARMv7 runtime \
-                     needs the 32 of VFPv3-D32",
+                    "This computer's processor has 16 double-precision registers, and truST needs \
+                     32 (VFPv3-D32). Use a computer with a newer processor.",
                 ));
             }
             (arch, Some(32)) if arch == "x86_64" => {
@@ -177,26 +184,31 @@ impl Facts {
         match self.glibc {
             None => {
                 return Err(String::from(
-                    "this computer has no glibc; truST needs glibc 2.28 or newer",
+                    "This computer's Linux has no glibc, which truST needs. Use a Linux that has \
+                     it, such as Debian or Ubuntu.",
                 ));
             }
             Some((major, minor)) if (major, minor) < GLIBC_NEEDED => {
                 return Err(format!(
-                    "this computer has glibc {major}.{minor}; truST needs 2.28 or newer"
+                    "This computer's Linux is too old: it has glibc {major}.{minor}, and truST \
+                     needs 2.28 or newer. Update it, for example to Debian 10, Ubuntu 20.04 or a \
+                     later one."
                 ));
             }
             Some(_) => {}
         }
         if !self.systemd {
             return Err(String::from(
-                "this computer does not run systemd; truST's service needs it",
+                "This computer's Linux does not run systemd, which starts truST and keeps it \
+                 running. Use a Linux with systemd, such as Debian or Ubuntu.",
             ));
         }
         let folders = ["/opt", "/var", self.home.as_str()];
         for ((folder, needed), free) in folders.iter().zip(NEEDED_MIB).zip(self.free_mib) {
             if free < needed {
                 return Err(format!(
-                    "this computer has {free} MiB free under {folder}; truST needs {needed} MiB there"
+                    "This computer has {free} MiB free under {folder}, and truST needs {needed} \
+                     MiB there. Make room, then try again."
                 ));
             }
         }
@@ -205,7 +217,32 @@ impl Facts {
 }
 
 fn unsupported_cpu(arch: &str) -> String {
-    format!("this computer's CPU is {arch}; truST runs on x86-64, 64-bit ARM and 32-bit ARMv7")
+    format!(
+        "truST does not run on this computer's processor ({arch}). It runs on x86-64, 64-bit ARM \
+         and 32-bit ARMv7."
+    )
+}
+
+/// Why truST is not installed over SSH on a computer that runs `system`, as `uname -s` or an SSH
+/// server names it, and what its user does instead: only a Linux computer is set up from another
+/// one.
+#[must_use]
+pub fn other_system(system: &str) -> String {
+    let named = system.to_ascii_lowercase();
+    let is = |words: &[&str]| words.iter().any(|word| named.contains(word));
+    let computer = if is(&["windows", "mingw", "msys", "cygwin"]) {
+        "a Windows computer"
+    } else if is(&["darwin", "macos"]) {
+        "a Mac"
+    } else {
+        return format!(
+            "This computer runs {system}. truST runs on Linux, Windows and macOS, and on chips."
+        );
+    };
+    format!(
+        "This is {computer}, and truST can install itself from here only on Linux. Install truST \
+         on that computer itself and start your runtime there. Then add it here by its address."
+    )
 }
 
 /// `glibc 2.36` → `(2, 36)`.

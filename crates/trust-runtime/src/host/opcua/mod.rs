@@ -31,13 +31,21 @@ include!("client.rs");
 include!("client_cache.rs");
 include!("client_bridge.rs");
 mod client_cycle_port;
+mod client_declarations;
 mod client_endpoints;
 mod client_samples;
+#[cfg(feature = "opcua-wire")]
+mod client_session;
 mod client_values;
 mod expose_check;
+pub use client_declarations::{client_declarations, CLIENT_DECLARATIONS};
 #[cfg(feature = "opcua-wire")]
 pub(crate) use client_endpoints::endpoint_info_from_wire;
 pub use client_endpoints::OpcUaClientEndpointInfo;
+#[cfg(feature = "opcua-wire")]
+use client_session::{build_opcua_client, connect_opcua_client_session, no_connection};
+#[cfg(feature = "opcua-wire")]
+pub use client_session::{own_client_certificate, OpcUaClientCertificate};
 pub use expose_check::{
     expose_unmatched_event_data, names_matching, publishable_names, unmatched_expose_patterns,
     UnmatchedPatternsReport, EXPOSE_UNMATCHED_EVENT, EXPOSE_UNMATCHED_EVENT_ID,

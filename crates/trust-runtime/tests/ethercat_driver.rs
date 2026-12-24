@@ -132,7 +132,7 @@ slot = 2
 }
 
 #[test]
-fn ethercat_image_size_mismatch_faults_under_warn_policy() {
+fn ethercat_a_shorter_program_image_exchanges_the_whole_chain() {
     let params: toml::Value = toml::from_str(
         r#"
 adapter = "mock"
@@ -151,17 +151,10 @@ slot = 2
     .expect("parse params");
     let mut driver = EthercatIoDriver::from_params(&params).expect("driver");
 
-    let err = driver
-        .write_outputs(&[])
-        .expect_err("image-size mismatch must fault under warn policy");
-    assert!(
-        err.to_string().contains("image too small"),
-        "expected image-size error, got {err}"
-    );
-    assert!(
-        matches!(driver.health(), IoDriverHealth::Faulted { .. }),
-        "image-size mismatch should fault health"
-    );
+    // A program that uses none of the channels has images without a byte (specification 11 §6.5).
+    driver.read_inputs(&mut []).expect("the chain is read");
+    driver.write_outputs(&[]).expect("the chain is written");
+    assert_eq!(driver.health(), IoDriverHealth::Ok);
 }
 
 #[cfg(all(feature = "ethercat-wire", unix))]

@@ -24,8 +24,14 @@ firmware. The board's pins are named in `io.toml`, and the chip's own settings a
 | USB | the USB-Serial/JTAG controller, `303A:1001`: the first install, the control connection and resets, on one cable |
 | Network | Wi-Fi; the chip has no Ethernet |
 
-The chip file also lists the chip's UARTs, CAN (TWAI), SPI, I2C, ADC and PWM, and Bluetooth LE. No
-`io.toml` driver uses them yet.
+The C6 firmware includes GPIO, analog inputs, PWM, counters, CAN (TWAI),
+Modbus TCP and MQTT drivers. It has no analog output converter. Its MQTT
+driver supports process image mappings and refuses TLS and symbolic tag
+mappings. Simulated I/O, which every new project starts with, needs no pin:
+the program runs, its inputs keep the values that you write to them, and its
+outputs drive nothing. Check the installed firmware and the board's available pins
+before choosing a driver. A setting in the project editor alone gives no
+evidence that a particular board has been tested with your equipment.
 
 ### Memory
 
@@ -63,7 +69,8 @@ the same program can fit a chip without Wi-Fi settings and be refused by one wit
 
 ### Pins
 
-- A line names a pin as `GPIO` and a decimal number without leading zeros: `GPIO18`.
+- A line names a pin as `GPIO` and a decimal number without leading zeros: `"GPIO18"`. The number
+  alone, `18`, names the same pin, as on a Raspberry Pi.
 - The chip has `GPIO0` to `GPIO30`, as its largest package has them. A board names only the pins
   it has.
 - The firmware keeps `GPIO12` and `GPIO13` for USB, and `GPIO24` to `GPIO30` for the SPI flash
@@ -129,15 +136,17 @@ The firmware also carries out:
 
 Not available on the ESP32-C6 yet:
 
-- `io.toml` drivers other than `gpio`. A program that uses one does not start, and the chip reports
-  `the installed application uses the <driver> driver, which the C6 does not carry out yet`.
 - The web pages and the HMI.
 - OPC UA, Beckhoff ADS, the mesh and the runtime cloud, the historian and the Prometheus metrics,
   OpenOT telemetry, and `simulation.toml`.
 - Bluetooth: `[bluetooth] enabled = true` is accepted and does nothing yet.
+- The `loopback` driver, and the `counter` and `random` modes of simulated I/O. A program with one of
+  them stops on a fault that names it.
 - Several runtimes on one chip.
-- VS Code: the extension and the debugger do not open a chip's USB link yet. These pages use
-  `trust-runtime` on the command line.
+
+In VS Code, use [Devices & Connections](../connect/communication-panel.md)
+to select a USB control connection. After **Connect**, check the runtime's
+state. Debugging requires separate support and permission on the controller.
 
 ## STM32U5A9
 

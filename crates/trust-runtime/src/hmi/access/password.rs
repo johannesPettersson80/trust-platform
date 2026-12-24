@@ -83,6 +83,21 @@ pub fn hash_password(password: &str, iterations: u32, salt: &[u8]) -> String {
     )
 }
 
+/// `password` as `[[runtime.web.hmi.user]]` keeps it: its hash of `iterations` with a new salt. A text
+/// that is such a hash already stays as it is.
+///
+/// # Errors
+///
+/// The computer gives no random numbers.
+pub fn stored(password: &str, iterations: u32) -> Result<String, String> {
+    if PasswordHash::parse(password).is_ok() {
+        return Ok(password.to_owned());
+    }
+    let mut salt = [0_u8; 16];
+    getrandom::fill(&mut salt).map_err(|error| format!("no random source: {error}"))?;
+    Ok(hash_password(password, iterations, &salt))
+}
+
 /// PBKDF2 with HMAC-SHA256 (RFC 8018, section 5.2).
 pub fn pbkdf2_sha256(password: &[u8], salt: &[u8], iterations: u32, length: usize) -> Vec<u8> {
     let keyed = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(password)

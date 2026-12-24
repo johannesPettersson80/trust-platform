@@ -234,7 +234,7 @@ fn a_driver_alias_names_its_devices_under_the_topology_spelling() {
     // Specification 11, "The project's devices" and the driver registry (§6.5): a driver may be written
     // under an alias (`mqtt-tcp`, `ether-cat`, `ecat`), and the topology then names its protocol `mqtt_tcp`,
     // `ether_cat` or `ecat`. These name the devices of the canonical protocol. A wrong implementation reads
-    // only the canonical spelling, so that the Discover pane calls a configured device unknown.
+    // only the canonical spelling, so that the search calls a configured device unknown.
     let broker = json!({ "broker": "10.0.0.5:1883" });
     assert_eq!(devices("mqtt_tcp", &broker), devices("mqtt", &broker));
     let bus = json!({ "adapter": "eth1", "modules": [{ "model": "EL2008", "slot": 2 }] });

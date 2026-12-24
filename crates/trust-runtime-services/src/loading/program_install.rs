@@ -1,5 +1,5 @@
-//! `program.install {transfer, accept_broken_bindings}`: the request rule of an install on every
-//! runtime (specification 34 §11.2; decisions Q11 and G13; specification 39 §16.4 item 6).
+//! `program.install {transfer, accept_broken_bindings, clients, sockets}`: the request rule of an
+//! install on every runtime (specification 34 §11.2; decisions Q11 and G13; specification 39 §16.4 item 6).
 //!
 //! [`request`] refuses what the resource state or the platform does not allow, and takes the
 //! complete transfer only after those checks pass. It then runs the shared checks of
@@ -24,6 +24,7 @@ use super::install::{self, InstallError};
 use crate::dispatch::transfers::{take_upload, transfer_member};
 use crate::installation::{Admitted, ContainerBytes};
 use crate::ports::{BrokenBinding, ControlHost, ProgramIdentity};
+use crate::project_clients::{ProjectClient, ProjectClients};
 use crate::protocol::refused::Refused;
 use crate::protocol::ControlResponse;
 use crate::resource::replies::{hung_refusal, resource_not_running};
@@ -37,8 +38,9 @@ pub const FIRMWARE_UPLOAD: &str =
 /// role below Admin before this runs.
 ///
 /// The first failing check is the reply, in this order: the params (`missing params`, the
-/// `transfer` member's refusal, an `accept_broken_bindings` that is not true or false, then a
-/// `hold` that is not a string); another client's deployment hold (`deployment_held`), an install
+/// `transfer` member's refusal, an `accept_broken_bindings` that is not true or false, a `hold`
+/// that is not a string, then `clients` or `sockets` that are not as specification 34 §11.2 writes
+/// them); another client's deployment hold (`deployment_held`), an install
 /// that names no hold then holding the runtime itself until it has been answered; a hung
 /// resource; a resource that is not Stopped, refused as `resource_not_running` with its state;
 /// a platform without a program store, which answers `unsupported request`; the complete transfer;
@@ -62,6 +64,10 @@ pub fn request<H: ControlHost>(id: u64, params: Option<&Value>, host: &H) -> Con
         };
     let named = match named_hold(id, Some(params)) {
         Ok(named) => named,
+        Err(refusal) => return refusal,
+    };
+    let project = match ProjectClients::of_request(id, params) {
+        Ok(project) => project,
         Err(refusal) => return refusal,
     };
     // Another client's deployment hold refuses the install before anything is checked or taken,
@@ -101,8 +107,8 @@ pub fn request<H: ControlHost>(id: u64, params: Option<&Value>, host: &H) -> Con
                 Ok((_, broken)) => broken,
                 Err(refusal) => return refusal,
             };
-            host.commit_program(container)
-                .map(|identity| (identity, broken))
+            host.commit_program(container, &project)
+                .map(|(identity, taken)| (identity, broken, taken))
         }
         Complete::Store(stored) => {
             let Some(region) = host.stored_upload(&stored) else {
@@ -122,12 +128,20 @@ pub fn request<H: ControlHost>(id: u64, params: Option<&Value>, host: &H) -> Con
                 Ok(passed) => passed,
                 Err(refusal) => return refusal,
             };
+            // Only a chip writes an upload into its store, and a chip has none of these clients.
             host.commit_stored(stored, checked)
-                .map(|identity| (identity, broken))
+                .map(|identity| (identity, broken, Vec::new()))
         }
     };
     match committed {
-        Ok((identity, broken)) => ControlResponse::ok(id, installed_result(identity, &broken)),
+        Ok((identity, broken, taken)) => {
+            let mut result = installed_result(identity, &broken);
+            if project.files.is_some() {
+                let taken: Vec<&str> = taken.into_iter().map(ProjectClient::name).collect();
+                result["clients"] = json!(taken);
+            }
+            ControlResponse::ok(id, result)
+        }
         Err(error) => ControlResponse::error(id, error),
     }
 }
@@ -176,4 +190,4 @@ fn installed_result(identity: ProgramIdentity, broken: &[BrokenBinding]) -> Valu
 }
 
 #[cfg(test)]
-mod contract_tests;
+pub(crate) mod contract_tests;

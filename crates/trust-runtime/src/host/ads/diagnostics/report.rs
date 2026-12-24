@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use trust_ads_core::SymbolSnapshot;
 
+use crate::connectors::PointReport;
+
 use super::{DiagnosticMap, FailureClassification, ADS_DIAGNOSTICS_SCHEMA_VERSION};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -584,6 +586,9 @@ pub struct AdsConnectionStatus {
     pub last_good_value_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub symbol_version: Option<u32>,
+    /// The connection's variables with their latest values, as far as a status carries them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<PointReport>,
     pub summary: String,
 }
 

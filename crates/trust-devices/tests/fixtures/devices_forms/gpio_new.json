@@ -1,10 +1,8 @@
 {
   "id": "gpio@runtime:local",
   "protocol": "gpio",
-  "title": "Add GPIO",
-  "breadcrumb": "Devices & Connections / Add device or connection",
-  "owner_line": "on Simulator",
-  "purpose": "Map local Linux/Pi pins to runtime I/O.",
+  "title": "Pins",
+  "purpose": "Use the pins of the runtime's own board as inputs and outputs.",
   "runtime": {
     "id": "runtime:local",
     "name": "Simulator"
@@ -32,25 +30,162 @@
   ],
   "sections": [
     {
+      "collapsed": false,
+      "fields": [
+        {
+          "id": "inputs",
+          "label": "Inputs",
+          "required": false,
+          "kind": "list",
+          "value": [],
+          "options": [],
+          "help": "Which pin each input reads.",
+          "list": {
+            "item_title": "Input",
+            "first_number": 1,
+            "add_label": "Add",
+            "empty_text": "No input yet.",
+            "can_add": true,
+            "item_kind": "object",
+            "item_template": {
+              "address": "",
+              "debounce_ms": "",
+              "invert": "",
+              "line": ""
+            },
+            "properties": [
+              {
+                "key": "address",
+                "label": "Input",
+                "help": "The input of your program that the pin sets, such as %IX0.0.",
+                "kind": "text",
+                "required": true,
+                "options": [],
+                "placeholder": "%IX0.0",
+                "alternatives": []
+              },
+              {
+                "key": "line",
+                "label": "Pin",
+                "help": "Its number: 17 is GPIO17 on a Raspberry Pi. On a chip its name, such as GPIO18.",
+                "kind": "text",
+                "required": true,
+                "options": [],
+                "placeholder": "17",
+                "alternatives": []
+              },
+              {
+                "key": "debounce_ms",
+                "label": "Ignores bouncing for (ms)",
+                "help": "A switch bounces when it closes. 20 ms is enough for most of them.",
+                "kind": "number",
+                "required": false,
+                "options": [],
+                "placeholder": "20",
+                "alternatives": []
+              },
+              {
+                "key": "invert",
+                "label": "Inverted",
+                "help": "The input is on while the pin has no voltage.",
+                "kind": "boolean",
+                "required": false,
+                "options": [],
+                "alternatives": []
+              }
+            ]
+          },
+          "placeholder": "17",
+          "forget_after_post": false
+        },
+        {
+          "id": "outputs",
+          "label": "Outputs",
+          "required": false,
+          "kind": "list",
+          "value": [],
+          "options": [],
+          "help": "Which pin each output switches.",
+          "list": {
+            "item_title": "Output",
+            "first_number": 1,
+            "add_label": "Add",
+            "empty_text": "No output yet.",
+            "can_add": true,
+            "item_kind": "object",
+            "item_template": {
+              "address": "",
+              "initial": "",
+              "invert": "",
+              "line": ""
+            },
+            "properties": [
+              {
+                "key": "address",
+                "label": "Output",
+                "help": "The output of your program that switches the pin, such as %QX0.0.",
+                "kind": "text",
+                "required": true,
+                "options": [],
+                "placeholder": "%QX0.0",
+                "alternatives": []
+              },
+              {
+                "key": "line",
+                "label": "Pin",
+                "help": "Its number: 17 is GPIO17 on a Raspberry Pi. On a chip its name, such as GPIO18.",
+                "kind": "text",
+                "required": true,
+                "options": [],
+                "placeholder": "27",
+                "alternatives": []
+              },
+              {
+                "key": "initial",
+                "label": "On before the program runs",
+                "help": "From the start until the first cycle is over.",
+                "kind": "boolean",
+                "required": false,
+                "options": [],
+                "alternatives": []
+              },
+              {
+                "key": "invert",
+                "label": "Inverted",
+                "help": "The pin has voltage while the output is off.",
+                "kind": "boolean",
+                "required": false,
+                "options": [],
+                "alternatives": []
+              }
+            ]
+          },
+          "placeholder": "27",
+          "forget_after_post": false
+        }
+      ]
+    },
+    {
+      "heading": "More settings",
+      "collapsed": true,
       "fields": [
         {
           "id": "backend",
-          "label": "Backend",
+          "label": "Linux interface",
           "required": true,
-          "required_mark": " *",
           "kind": "choice",
           "value": "libgpiod",
           "options": [
             {
               "value": "libgpiod",
-              "label": "libgpiod"
+              "label": "The usual one"
             },
             {
               "value": "sysfs",
-              "label": "sysfs"
+              "label": "The one of an old Linux"
             }
           ],
-          "help": "Linux GPIO access backend. libgpiod uses the kernel GPIO character device; sysfs is available for legacy hosts.",
+          "help": "How truST reaches the pins. Only an old Linux needs sysfs.",
           "forget_after_post": false
         },
         {
@@ -60,7 +195,7 @@
           "kind": "text",
           "value": "/dev/gpiochip0",
           "options": [],
-          "help": "Linux GPIO character device used by libgpiod, usually /dev/gpiochip0 on Raspberry Pi.",
+          "help": "The device file of the pins. It is /dev/gpiochip0 on a Raspberry Pi.",
           "visible_when": {
             "field": "backend",
             "equals": "libgpiod"
@@ -69,105 +204,15 @@
         },
         {
           "id": "sysfs_base",
-          "label": "Sysfs base",
+          "label": "Sysfs folder",
           "required": false,
           "kind": "text",
           "value": "/sys/class/gpio",
           "options": [],
-          "help": "Legacy sysfs root, usually /sys/class/gpio. Only used when Backend is sysfs.",
+          "help": "Where an old Linux keeps its pins. It is /sys/class/gpio on nearly every one.",
           "visible_when": {
             "field": "backend",
             "equals": "sysfs"
-          },
-          "forget_after_post": false
-        },
-        {
-          "id": "inputs",
-          "label": "Inputs",
-          "required": false,
-          "kind": "list",
-          "value": [
-            {
-              "address": "%IX0.0",
-              "line": 17
-            }
-          ],
-          "options": [],
-          "help": "Input mappings from IEC address to kernel/BCM GPIO line number, e.g. line 17 = GPIO17.",
-          "list": {
-            "item_noun": "input",
-            "item_title": "Input",
-            "add_label": "Add input",
-            "empty_text": "No inputs yet. Add an item below.",
-            "can_add": true,
-            "item_kind": "object",
-            "item_template": {
-              "address": "%IX0.0",
-              "line": 17
-            },
-            "properties": [
-              {
-                "key": "address",
-                "label": "Address",
-                "kind": "text",
-                "required": false,
-                "options": [],
-                "alternatives": []
-              },
-              {
-                "key": "line",
-                "label": "Line",
-                "kind": "number",
-                "required": false,
-                "options": [],
-                "alternatives": []
-              }
-            ]
-          },
-          "forget_after_post": false
-        },
-        {
-          "id": "outputs",
-          "label": "Outputs",
-          "required": false,
-          "kind": "list",
-          "value": [
-            {
-              "address": "%QX0.0",
-              "line": 27
-            }
-          ],
-          "options": [],
-          "help": "Output mappings from IEC address to kernel/BCM GPIO line number, e.g. line 27 = GPIO27.",
-          "list": {
-            "item_noun": "output",
-            "item_title": "Output",
-            "add_label": "Add output",
-            "empty_text": "No outputs yet. Add an item below.",
-            "can_add": true,
-            "item_kind": "object",
-            "item_template": {
-              "address": "%QX0.0",
-              "line": 27
-            },
-            "properties": [
-              {
-                "key": "address",
-                "label": "Address",
-                "kind": "text",
-                "required": false,
-                "options": [],
-                "alternatives": []
-              },
-              {
-                "key": "line",
-                "label": "Line",
-                "kind": "number",
-                "required": false,
-                "options": [],
-                "alternatives": []
-              }
-            ]
           },
           "forget_after_post": false
         }
@@ -177,7 +222,7 @@
   "buttons": [
     {
       "id": "save",
-      "label": "Save",
+      "label": "Add",
       "enabled": true,
       "emphasis": "primary",
       "op": {
@@ -201,25 +246,7 @@
           "kind": "close_inspector"
         }
       }
-    },
-    {
-      "id": "apply_live",
-      "label": "Apply to running runtime",
-      "enabled": true,
-      "emphasis": "secondary",
-      "op": {
-        "kind": "rust",
-        "action": "connection.apply_live",
-        "payload": {
-          "form": "gpio@runtime:local",
-          "protocol": "gpio",
-          "runtime": "runtime:local"
-        }
-      }
     }
   ],
-  "ghost": {
-    "name": "New device",
-    "detail": "Draft: configure and Apply"
-  }
+  "note": "The Simulator uses a saved change the next time it starts."
 }

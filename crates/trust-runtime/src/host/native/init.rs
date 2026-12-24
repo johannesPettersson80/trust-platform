@@ -9,10 +9,12 @@
 //! each element of an array of instances with the initial value the array's gives it (`elements`).
 //! The constants are worked out first, in declaration order, so that an initial value may name one.
 
+mod declared;
 mod elements;
 mod instance_path;
 mod values;
 
+use declared::Declared;
 pub(super) use elements::subscripts;
 use values::{encode, put};
 pub(super) use values::{scalar, value_bytes};
@@ -67,6 +69,8 @@ pub(super) fn starting_memory(
         constants: Rc::new(VariableStorage::new()),
         globals: Rc::new(VariableStorage::new()),
         prefix: Some(prefix),
+        // Only a program whose variables overlap at their addresses asks what is declared.
+        declared: model.types.shared.any().then(Declared::default),
     };
     // The constants first, so that the initial values after them may name them.
     for global in model.globals.iter().filter(|global| global.constant) {
@@ -94,10 +98,18 @@ pub(super) fn starting_memory(
         })
         .collect();
     for (name, ty, retained, type_id, initializer) in fields {
-        let (offset, bytes) = if retained {
-            (field_offset(&model.area_r, &name)?, &mut retain)
+        let (area, offset, bytes) = if retained {
+            (
+                Area::Retain,
+                field_offset(&model.area_r, &name)?,
+                &mut retain,
+            )
         } else {
-            (field_offset(&model.area_g, &name)?, &mut globals)
+            (
+                Area::Globals,
+                field_offset(&model.area_g, &name)?,
+                &mut globals,
+            )
         };
         start.write(
             model,
@@ -108,6 +120,7 @@ pub(super) fn starting_memory(
             initializer,
             &name,
         )?;
+        start.end(area);
     }
     let programs: Vec<(SmolStr, usize)> = model
         .instances
@@ -125,10 +138,10 @@ pub(super) fn starting_memory(
                 continue;
             };
             let (place, ty) = (member.offset as usize, member.ty);
-            let (bytes, offset) = if in_retain {
-                (&mut retain, r_offset + place)
+            let (area, bytes, offset) = if in_retain {
+                (Area::Retain, &mut retain, r_offset + place)
             } else {
-                (&mut instances, p_offset + place)
+                (Area::Instances, &mut instances, p_offset + place)
             };
             if var.instance_path {
                 scope.instance_path(model, bytes, offset, ty, &name, &variable)?;
@@ -144,6 +157,7 @@ pub(super) fn starting_memory(
                 var.initializer.as_ref(),
                 &path,
             )?;
+            start.end(area);
         }
     }
     // A `VAR_CONFIG` initial value overrides the program's for the variable, member or element it
@@ -167,6 +181,10 @@ pub(super) fn starting_memory(
             Area::Instances => &mut instances,
         };
         start.write(model, bytes, offset, ty, type_id, Some(&initializer), &name)?;
+        start.end(area);
+    }
+    if let Some(declared) = &start.declared {
+        declared.mark(model)?;
     }
     let markers = vec![0u8; model.images[2] as usize];
     Ok(StartingMemory {
@@ -178,102 +196,48 @@ pub(super) fn starting_memory(
 }
 
 /// The area a variable lies in.
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Area {
     Globals,
     Retain,
     Instances,
 }
 
-/// The area, offset, type and name of the variable a `VAR_CONFIG` path names: a program
-/// instance's variable or a global, then its members and elements (IEC §6.8.1).
+/// The area, offset, type and name of the variable a `VAR_CONFIG` path names ([`Variables::part`]).
+///
+/// [`Variables::part`]: super::addresses::Variables::part
 fn configured_place(
     model: &Model<'_>,
-    parts: &[AccessPart],
+    path: &[AccessPart],
 ) -> Result<(Area, usize, Ty, String), NativeError> {
-    let names_none =
-        |path: &str| NativeError::Compile(format!("VAR_CONFIG {path} names no variable"));
-    let Some(AccessPart::Name(first)) = parts.first() else {
-        return Err(NativeError::unsupported(
-            "a VAR_CONFIG path of no name".into(),
-        ));
-    };
-    let mut name = first.to_string();
-    let (area, mut offset, mut ty, rest) = if let Some(instance) = model
-        .instances
-        .iter()
-        .find(|instance| instance.name.eq_ignore_ascii_case(first))
-    {
-        let Some(AccessPart::Name(variable)) = parts.get(1) else {
-            return Err(names_none(&name));
-        };
-        name = format!("{name}.{variable}");
-        let Some((member, retained)) = model.program_types[instance.program].member(variable)
-        else {
-            return Err(names_none(&name));
-        };
-        let (area, base) = if retained {
-            (Area::Retain, field_offset(&model.area_r, &instance.name)?)
-        } else {
-            (
-                Area::Instances,
-                field_offset(&model.area_p, &instance.name)?,
-            )
-        };
-        (
-            area,
-            base as usize + member.offset as usize,
-            member.ty,
-            &parts[2..],
-        )
-    } else if let Some(global) = model.global(first) {
-        let (area, base) = if global.retained {
-            (Area::Retain, field_offset(&model.area_r, &global.name)?)
-        } else {
-            (Area::Globals, field_offset(&model.area_g, &global.name)?)
-        };
-        (area, base as usize, global.ty, &parts[1..])
-    } else {
-        return Err(names_none(&name));
-    };
-    for part in rest {
-        match part {
-            AccessPart::Name(member_name) => {
-                name = format!("{name}.{member_name}");
-                let Some(member) = model.types.info(ty).member(member_name) else {
-                    return Err(names_none(&name));
-                };
-                offset += member.offset as usize;
-                ty = member.ty;
-            }
-            AccessPart::Index(indexes) => {
-                name = format!("{name}{indexes:?}");
-                let Kind::Array { elem, dims } = model.types.info(ty).kind.clone() else {
-                    return Err(names_none(&name));
-                };
-                if indexes.len() != dims.len() {
-                    return Err(names_none(&name));
-                }
-                let mut flat = 0usize;
-                for ((lower, upper), index) in dims.iter().zip(indexes) {
-                    if index < lower || index > upper {
-                        return Err(NativeError::Compile(format!(
-                            "VAR_CONFIG {name} lies outside its array"
-                        )));
-                    }
-                    let length = usize::try_from(upper - lower + 1).unwrap_or(0);
-                    flat = flat * length + usize::try_from(index - lower).unwrap_or(0);
-                }
-                offset += flat * model.types.info(elem).size as usize;
-                ty = elem;
-            }
-            AccessPart::Partial(_) => {
-                return Err(NativeError::unsupported(format!(
-                    "the initial value of the partial access VAR_CONFIG {name}"
-                )));
+    let part = model.variables().part(path)?;
+    let (area, base) = match part.symbol.as_slice() {
+        [name] if model.global(name).is_some_and(|global| global.retained) => {
+            (Area::Retain, field_offset(&model.area_r, name)?)
+        }
+        [name] => (Area::Globals, field_offset(&model.area_g, name)?),
+        [instance, name, ..] => {
+            let retained = model
+                .instances
+                .iter()
+                .find(|known| known.name == *instance)
+                .and_then(|known| model.program_types[known.program].member(name));
+            match retained {
+                Some((member, true)) => (
+                    Area::Retain,
+                    field_offset(&model.area_r, instance)? + member.offset,
+                ),
+                Some((member, false)) => (
+                    Area::Instances,
+                    field_offset(&model.area_p, instance)? + member.offset,
+                ),
+                None => return Err(NativeError::Compile(format!("{} has no place", part.name))),
             }
         }
-    }
-    Ok((area, offset, ty, name))
+        [] => return Err(NativeError::Compile(format!("{} has no place", part.name))),
+    };
+    let offset = (base + part.offset) as usize;
+    Ok((area, offset, part.ty, part.name))
 }
 
 fn field_offset(layout: &AreaLayout, name: &str) -> Result<u32, NativeError> {
@@ -296,6 +260,8 @@ struct Start {
     /// names, each with a dot, where the project declares them (specification 10 §4.8); `None` for
     /// an instance a call creates, which has no place in the configuration.
     prefix: Option<String>,
+    /// What the declarations give, where that is asked.
+    declared: Option<Declared>,
 }
 
 /// The bytes, at the program's layout, of a frame variable of `ty`, named `name`, that holds a
@@ -317,6 +283,7 @@ pub(super) fn instance_bytes(
         constants: Rc::clone(&storage),
         globals: storage,
         prefix: None,
+        declared: None,
     };
     let mut bytes = vec![0u8; model.types.info(ty).size as usize];
     start.write(model, &mut bytes, 0, ty, type_id, initializer, name)?;
@@ -401,6 +368,13 @@ pub(super) fn type_declares_initial_value(model: &Model<'_>, type_id: TypeId) ->
 }
 
 impl Start {
+    /// Ends the writing of a variable of `area`.
+    fn end(&self, area: Area) {
+        if let Some(declared) = &self.declared {
+            declared.end(area);
+        }
+    }
+
     /// The start of the declarations of the program or function block `name`, whose variables are
     /// `vars`: the global constants and the constants of `vars`, worked out in declaration order,
     /// so that its other initial values may name them as they may name a global constant
@@ -413,6 +387,7 @@ impl Start {
             constants: Rc::clone(&self.globals),
             globals: Rc::clone(&self.globals),
             prefix: self.prefix.clone(),
+            declared: self.declared.clone(),
         };
         for var in vars.iter().filter(|var| var.constant && !var.external) {
             let Some(initializer) = var.initializer.as_ref() else {
@@ -498,6 +473,9 @@ impl Start {
             ))),
             _ => {
                 let value = self.evaluate(model, type_id, initializer, name)?;
+                if let Some(declared) = &self.declared {
+                    declared.note(model, offset, (ty, type_id), initializer, name)?;
+                }
                 encode(model, &value, ty, bytes, offset)
             }
         }

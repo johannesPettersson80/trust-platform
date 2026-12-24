@@ -49,6 +49,7 @@ use crate::ports::{
     ProgramControl, ProgramIdentities, ProgramIdentity, RecordsPort, ResourcePort, StatusPort,
     TransferSessionError,
 };
+use crate::project_clients::{ProjectClient, ProjectClients};
 use crate::protocol::{ControlRequest, ControlResponse};
 use crate::resource::commands::{CommandClass, CommandSendError};
 use crate::resource::replies::no_installed_program;
@@ -471,7 +472,7 @@ impl<P: RunnerPlatform, C> ResourcePort for RunnerHost<'_, P, C> {
             runtime_id: self.platform.runtime_id(),
             platform: self.platform.platform(),
         };
-        let resource = SmolStr::new(self.platform.resource_name());
+        let resource = self.platform.resource_name();
         let mut outcome = Err(TraceRefusal::Unavailable(String::from(
             "no program is installed",
         )));
@@ -525,7 +526,7 @@ impl<P: RunnerPlatform, C> ResourcePort for RunnerHost<'_, P, C> {
 }
 
 impl<P: RunnerPlatform, C> StatusPort for RunnerHost<'_, P, C> {
-    fn resource_name(&self) -> &str {
+    fn resource_name(&self) -> SmolStr {
         self.platform.resource_name()
     }
 
@@ -748,9 +749,15 @@ impl<P: RunnerPlatform, C: MonotonicClock> RecordsPort for RunnerHost<'_, P, C> 
     }
 
     /// Begins the stepped commit of the checked container; the loop writes the `installed` reply
-    /// when the last step is done (specification 34 §11.2, PORT-05).
-    fn commit_program(&self, container: Vec<u8>) -> Result<ProgramIdentity, String> {
-        self.install.begin(container)
+    /// when the last step is done (specification 34 §11.2, PORT-05). A chip has no client of other
+    /// controllers and servers, so it takes none of the project's.
+    fn commit_program(
+        &self,
+        container: Vec<u8>,
+        _project: &ProjectClients,
+    ) -> Result<(ProgramIdentity, Vec<ProjectClient>), String> {
+        let identity = self.install.begin(container)?;
+        Ok((identity, Vec::new()))
     }
 
     /// The deployment hold of this boot, measured on the platform's clock, which a restart of the

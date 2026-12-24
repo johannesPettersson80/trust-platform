@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail};
 use serde_json::{json, Value};
+use trust_runtime::deployment::clients::ProjectClients;
 pub(super) use trust_runtime::deployment::install::{begin, free_upload, send_parts, step_failed};
 use trust_runtime::deployment::install::{program, Installed, INSTALL_REPLY_TIMEOUT};
 use trust_runtime_client::ControlClient;
@@ -116,9 +117,11 @@ fn install(
     accept_broken_bindings: bool,
     waits: &Waits,
 ) -> anyhow::Result<InstallReport> {
+    // A container holds a program and its record, and no project beside them.
     let installed = program(
         client,
         container,
+        &ProjectClients::default(),
         accept_broken_bindings,
         waits.reply,
         waits.install,

@@ -48,7 +48,7 @@ you review, version and test like any other code.
 | Code from another PLC | vendor profiles for CODESYS and TwinCAT, Siemens SCL and Mitsubishi GX Works3, and PLCopen XML import and export |
 | To see inside a running program | breakpoints, stepping, the call stack and variables on the compiled program, and Live Values to read, write and force I/O |
 | Operator screens | the HMI Builder in VS Code; the runtime serves the screens at `/hmi`, with trends and alarms |
-| Field devices | Modbus TCP, MQTT with Sparkplug B, OPC UA, Beckhoff ADS, EtherCAT and GPIO |
+| Field devices | Modbus TCP, MQTT with Sparkplug B, OPC UA, Siemens S7, EtherNet/IP, Beckhoff ADS, EtherCAT, CAN and GPIO, all set up on one canvas in VS Code |
 | Process data in a database | OpenOT records values, alarms and messages in SQLite, PostgreSQL, TimescaleDB, MySQL, MariaDB, SQL Server or InfluxDB 3 |
 | Tuned control loops | `Control.PID`, simulated plants and Control Studio, which identifies, tunes, validates and applies |
 | PLC code in CI | a command line that builds, tests, deploys and rolls back, and Structured Text unit tests with JUnit output |
@@ -61,8 +61,8 @@ you review, version and test like any other code.
    *truST* in the Marketplace.
 2. Run **truST: Create Project** from the Command Palette, or open one of the
    [examples](examples/README.md).
-3. Press **Start** in the truST side panel. It compiles the program and runs it on the simulator;
-   the first build installs the compiler toolchain that the extension carries.
+3. Press **Start** in the truST side panel. It compiles the program and runs it on the simulator.
+   The extension carries the compiler and prepares it when you open the project.
 4. Watch values update in the Structured Text editor or open **Live Values** for the I/O.
    Set a breakpoint with **F9** and step through the scan. Use **Stop** to end the simulation.
 
@@ -75,22 +75,20 @@ trust-runtime play --project ./my-plc        # run it
 ```
 
 A new project serves its web UI on `http://127.0.0.1:8080`: the browser IDE at `/ide` and the
-operator screens at `/hmi`. No Rust installation is needed: the extension and `trust-runtime`
-install the compiler toolchain on the first build, also without a network connection
+operator screens at `/hmi`. No Rust installation is needed: the extension installs the compiler
+toolchain when a project opens, and `trust-runtime` on the first build, also without a network connection
 (`trust-runtime toolchain install --from trust-toolchain-<platform>.tar.gz`).
 
 **On a Linux computer**
 
-Open **truST → Devices & Connections**. Existing runtimes appear automatically.
-Choose **Search for devices** for USB and network equipment and keep the devices
-you want. For a new computer, choose **Add host** on its preview.
+Open **truST → Devices & Connections** and choose **Search for devices**. Choose
+**Install truST** on the computer that it finds. The runtime then stands in that
+computer on the canvas, connected. **Add runtime** in the head of the computer
+puts another runtime on it.
 
-To add a runtime manually, choose **Edit** and click **+** in an empty slot
-inside the computer. Choose **This computer** for a local program. On another
-Linux computer, choose **Install a runtime**. Select the program under
-**Target** and use the plug beside it to **Connect**. You can also connect
-from the runtime card in **Devices & Connections**. Both views share one
-connection. **Live Values** works as soon as you connect. Choose **Debug**
+Select the runtime under **Target** and
+use the plug beside it to **Connect**, or connect from its card in **Devices &
+Connections**. Both share one connection. **Live Values** works as soon as you connect. Choose **Debug**
 to attach the debugger separately.
 
 If the controller is empty, choose **Download**, then **Start**. On a
@@ -100,13 +98,13 @@ controller confirms the change. If truST cannot verify the installed
 program, it blocks **Start**, **Download** and **Online Change** until
 the check succeeds. You can still **Stop** a running program if authorized.
 
-To add a connection, click **+** inside the program that will use it. The
-menu names the computer and program and lists the protocols they support.
-You can configure one program while another remains the run target.
-For a discovered ADS device, click **Choose tags**. The first tag you select
-on a port creates that connection. Reopen it with **Manage tags**.
-**Save** writes to the program’s project. **Test** and **Apply to running
-runtime** use the controller named in the form. See
+To add a device, choose **Add device** on the runtime that will use it. The
+window lists what that runtime can use, and a short form asks for the rest:
+the address, and the values that your program needs, by name. truST declares
+them for the program. **Test** tries the connection from where the program
+will run. For an OPC UA server or a TwinCAT controller, **Choose variables**
+lists what it has. See
+[Add A Device](https://johannespettersson80.github.io/trust-platform/connect/add-a-device/) and
 [Install On Target](https://johannespettersson80.github.io/trust-platform/operate/install-on-target/).
 
 ## Features
@@ -124,7 +122,9 @@ checks the program as you type and knows every symbol of the project and its lib
 - Visual editors for Ladder, SFC, Blockly and statecharts keep a Structured Text companion in the
   project.
 - Libraries: OSCAT, PLCopen Motion, and truST's control, plant, alarm, HMI and communication
-  libraries; share your own through a package registry.
+  libraries; share your own through a package registry. A library can bring Rust code for its
+  function blocks: a program gets the code of the blocks that it uses, and `trust-runtime build`
+  shows how much of the program each library takes.
 
 <img src="docs/public/assets/images/readme/editor.png" alt="Completion while Structured Text is typed in VS Code, with the problem count updated as you type" width="100%">
 
@@ -208,18 +208,22 @@ LIC-101's setpoint, and the level follows.</em>
 
 ### Devices, data and fleets
 
-- Modbus TCP, MQTT with Sparkplug B, OPC UA, Beckhoff ADS, EtherCAT and GPIO.
+- Modbus TCP, MQTT with Sparkplug B, OPC UA, Beckhoff ADS, EtherCAT, CAN and GPIO.
 - Siemens S7-300, S7-400, S7-1200 and S7-1500 over S7 communication (PUT/GET), and Logix
   controllers, ControlLogix and CompactLogix, over EtherNet/IP. Both drivers are tested against
   simulated controllers so far, as the protocol matrix records.
 - The program opens TCP and UDP connections of its own with `Comm.TcpClient`, `Comm.TcpServer` and
   `Comm.UdpSocket`, and Devices & Connections shows each TCP connection's state, traffic and latest
   error with its cause.
-- Devices & Connections in VS Code finds, configures and wires the devices of a project.
+- Devices & Connections in VS Code shows a machine on one canvas: its computers and chips, the runtimes on them, and the
+  devices of each. It finds what is on the network and on USB, installs truST, says in plain words what is wrong and what
+  helps, and changes every setting of a project.
 - OpenOT records values, alarms, messages and the audit trail in SQLite, PostgreSQL, TimescaleDB,
   MySQL, MariaDB, SQL Server or InfluxDB 3, over CA-verified TLS to a database server.
 - Prometheus metrics and historian files for monitoring.
 - Discovery and pairing between runtimes, data sharing over Zenoh, and fleet federation.
+
+<img src="docs/public/assets/images/readme/devices-and-connections.png" alt="Devices &amp; Connections in VS Code: a computer with the Simulator and two running runtimes, Filling and Capping, each connected to a device of its own, a Modbus device and a Siemens PLC, and both to one MQTT broker" width="100%">
 
 [Protocol matrix](https://johannespettersson80.github.io/trust-platform/connect/protocol-matrix/) ·
 [Add a device](https://johannespettersson80.github.io/trust-platform/connect/add-a-device/) ·

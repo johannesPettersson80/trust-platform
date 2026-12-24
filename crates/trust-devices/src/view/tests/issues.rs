@@ -1,25 +1,23 @@
-//! The issues list, the summary strip and the banner (specification 25 §5.10 and §5.11), ported
-//! from `network-canvas.test.ts` with its texts. The simulator's failed start appears once, not
-//! twice as before.
+//! The issues list, the summary strip and the banner (specification 25 §5.10 and §5.11).
+//! The simulator's failed start appears once.
 
 use serde_json::json;
 use trust_runtime_client::ControlError;
 
 use super::fixtures::{
-    answered, host, report, runtime, runtime_named, status, with_failed_start, with_simulator,
+    answered, gathered, host, managed, open_project, report, request, runtime, runtime_named,
+    status, with_failed_start, with_simulator, NOW_MS,
 };
 use super::peers::{peer, plain, view_of, PEER};
+use crate::gather::ManagedState;
 use crate::request::RunMode;
 use crate::targets::TargetOrigin;
 use crate::topology::tests::fixtures::fleet_topology;
-use crate::view::types::{Action, HostEffect, Op, Pane, Severity, Tone, UiOp};
+use crate::view::project as project_view;
+use crate::view::types::{HostEffect, Op, Pane, Severity, Tone, UiOp};
 
 /// The start failure of the TypeScript test.
 const PORT_IN_USE: &str = "The runtime port is already in use.";
-
-fn ids(actions: &[Action]) -> Vec<&str> {
-    actions.iter().map(|action| action.id.as_str()).collect()
-}
 
 #[test]
 fn issues_list_every_fault_once_grouped_by_item() {
@@ -49,33 +47,25 @@ fn issues_list_every_fault_once_grouped_by_item() {
     assert_eq!(
         listed,
         [
-            (
-                "Simulator",
-                "Simulator: The runtime port is already in use.",
-                Severity::Error
-            ),
+            ("Simulator", "It did not start", Severity::Error),
             (
                 "Modbus meter",
-                "Modbus meter: Unit 1 does not answer.",
+                "The device does not answer",
                 Severity::Error
             ),
             (
                 "MQTT broker",
-                "MQTT broker: Broker connection refused.",
+                "The broker refuses the connection",
                 Severity::Warning
             ),
-            (
-                "Mesh / Zenoh",
-                "Mesh / Zenoh: One configured peer.",
-                Severity::Warning
-            ),
+            ("truST mesh", "The mesh does not run", Severity::Warning),
         ],
         "every fault once, grouped by item in the order of the canvas"
     );
     assert_eq!(
         runtime_named(&view, "Line runtime").state.word,
-        "Error",
-        "the runtime shows its failing connection, which raises the issue"
+        "Running",
+        "a failing device does not hide that the program runs"
     );
     for group in &view.issues.groups {
         let item = group.item.clone().expect("each issue belongs to its item");
@@ -97,7 +87,7 @@ fn issues_list_every_fault_once_grouped_by_item() {
     assert_eq!(
         (retry.label.as_str(), &retry.op),
         (
-            "Retry",
+            "Start",
             &Op::Host {
                 effect: HostEffect::StartSimulator
             }
@@ -111,7 +101,7 @@ fn issues_list_every_fault_once_grouped_by_item() {
             button.faults,
             button.warnings
         ),
-        ("4 issues", Tone::Error, 2, 2)
+        ("4 problems", Tone::Error, 2, 2)
     );
 }
 
@@ -145,26 +135,14 @@ fn issue_severity_has_its_word_and_tone() {
     assert_eq!(
         listed,
         [
+            ("It did not start", "Fault", Tone::Error),
+            ("The device does not answer", "Fault", Tone::Error),
             (
-                "Simulator: The runtime port is already in use.",
-                "Fault",
-                Tone::Error
-            ),
-            (
-                "Modbus meter: Unit 1 does not answer.",
-                "Fault",
-                Tone::Error
-            ),
-            (
-                "MQTT broker: Broker connection refused.",
+                "The broker refuses the connection",
                 "Warning",
                 Tone::Warning
             ),
-            (
-                "Mesh / Zenoh: One configured peer.",
-                "Warning",
-                Tone::Warning
-            ),
+            ("The mesh does not run", "Warning", Tone::Warning),
         ],
         "each issue carries the word and tone of its own severity"
     );
@@ -198,8 +176,13 @@ fn summary_counts_running_faults_and_warnings() {
         (3, 3, 3, 1, 0, 2)
     );
     assert_eq!(
-        summary.text,
-        "3 computers · 3 runtimes · 3 connections · 1 running · 0 faults · 2 warnings"
+        (
+            summary.text.as_str(),
+            summary.problems.word.as_str(),
+            summary.problems.tone
+        ),
+        ("1 of 3 runtimes running", "2 warnings", Tone::Warning),
+        "nothing is said of the faults that are not there"
     );
     assert_eq!(
         summary.open_issues.op,
@@ -214,50 +197,21 @@ fn summary_counts_running_faults_and_warnings() {
         plain(),
     );
     assert_eq!(
-        simulating.summary.text,
-        "3 computers · 3 runtimes · 3 connections · 2 running · 0 faults · 2 warnings",
+        simulating.summary.text, "2 of 3 runtimes running",
         "a running runtime counts while one of its connections is degraded"
     );
 }
 
 #[test]
-fn banner_keeps_the_failed_start_and_the_unread_reports() {
-    let failed = view_of(
-        Vec::new(),
+fn the_banner_shows_only_reports_that_could_not_be_read() {
+    // The simulator's state is on its own card, so that no banner repeats it.
+    for quiet in [
         with_failed_start(host(RunMode::Simulate, ""), "port_conflict", PORT_IN_USE),
-        plain(),
-    );
-    let banner = failed.banner.as_ref().expect("a banner");
-    assert_eq!(
-        (banner.tone, banner.text.as_str(), ids(&banner.actions)),
-        (Tone::Error, PORT_IN_USE, vec!["retry", "open_logs"])
-    );
-
-    let stopped = view_of(Vec::new(), host(RunMode::Simulate, ""), plain());
-    let banner = stopped.banner.as_ref().expect("a banner");
-    assert_eq!(
-        (banner.tone, banner.text.as_str(), ids(&banner.actions)),
-        (
-            Tone::Neutral,
-            "Simulator is stopped.",
-            vec!["start_simulator"]
-        )
-    );
-    let running = view_of(
-        Vec::new(),
+        host(RunMode::Simulate, ""),
         with_simulator(host(RunMode::Simulate, ""), false),
-        plain(),
-    );
-    let banner = running.banner.as_ref().expect("a banner");
-    assert_eq!(
-        (banner.text.as_str(), &banner.actions[0].op),
-        (
-            "Simulator running.",
-            &Op::Host {
-                effect: HostEffect::StopSession
-            }
-        )
-    );
+    ] {
+        assert_eq!(view_of(Vec::new(), quiet, plain()).banner, None);
+    }
 
     let mut unread = answered(
         TargetOrigin::Configured,
@@ -268,11 +222,11 @@ fn banner_keeps_the_failed_start_and_the_unread_reports() {
     );
     unread.live.topology = Some(Err(ControlError::transport("connection reset")));
     let view = view_of(vec![unread], host(RunMode::Simulate, ""), plain());
-    let text = "tcp://192.168.77.12:5680 topology: connection reset";
+    let text = "The devices of tcp://192.168.77.12:5680 cannot be read: connection reset";
     let banner = view.banner.as_ref().expect("a banner");
     assert_eq!(
         (banner.tone, banner.text.clone()),
-        (Tone::Error, format!("Peer topology degraded: {text}"))
+        (Tone::Error, text.to_owned())
     );
     let general = &view.issues.groups[0];
     assert_eq!(
@@ -283,5 +237,84 @@ fn banner_keeps_the_failed_start_and_the_unread_reports() {
         ),
         (None, "General", text),
         "a report of no item is listed first, under General"
+    );
+}
+
+/// Specification 25 §5.6: a chip gives no picture of itself and no states of its devices, and some older truST knows
+/// neither question. Catches the red bar of 24 December 2026 over a chip that ran without a fault: `The devices of
+/// bench-c6 cannot be read: unsupported request`.
+#[test]
+fn a_runtime_that_does_not_know_a_question_has_no_problem() {
+    let refused = |error: &str| {
+        Some(Err(ControlError::Refused {
+            error: error.to_owned(),
+            code: None,
+            result: None,
+        }))
+    };
+    let problems = |error: &str| {
+        let mut chip = answered(
+            TargetOrigin::Configured,
+            "tcp://192.168.77.12:5680",
+            None,
+            status("running", "admin"),
+            json!({}),
+        );
+        chip.live.topology = refused(error);
+        chip.live.connectors = refused(error);
+        let view = view_of(vec![chip], host(RunMode::Simulate, ""), plain());
+        let texts = view.issues.groups.iter().flat_map(|group| &group.issues);
+        (view.banner.is_some(), texts.count())
+    };
+    assert_eq!(problems("unsupported request"), (false, 0));
+    assert_eq!(problems("unsupported request 'x'"), (false, 0));
+    assert_eq!(problems("the devices are not read yet"), (true, 2));
+}
+
+/// Specification 25 §5.6. The run target is a runtime of this computer that runs a program of its own, and it is
+/// asked as the run target and as a runtime of this computer. Catches one fault that is told twice, once as one of
+/// `this project` and once with a bare address: `tcp://127.0.0.1:9900 does not say how its devices are`.
+#[test]
+fn a_fault_of_a_runtime_of_this_computer_is_said_once_by_its_name() {
+    let at = "tcp://127.0.0.1:9900";
+    let slow = || {
+        Some(Err(ControlError::Transport {
+            message: "no response within 2000 ms".to_owned(),
+            kind: Some(std::io::ErrorKind::TimedOut),
+        }))
+    };
+    let running = status("running", "admin");
+    let given = Some((running.clone(), json!({})));
+    let mut packing = managed("Packing", at, ManagedState::Running, given);
+    let mut run_target = answered(TargetOrigin::Project, at, None, running, json!({}));
+    for report in [&mut packing, &mut run_target] {
+        report.live.topology = slow();
+        report.live.connectors = slow();
+    }
+    let mut project = open_project();
+    let own = runtime("Packing", "Packing", "configured", vec![]);
+    project.managed_topologies.insert(
+        "Packing".to_owned(),
+        report("host:line-pc", "line-pc", &["127.0.0.1"], vec![own]),
+    );
+    let mut session = host(RunMode::Online, at);
+    session.run_target = Some(at.to_owned());
+    let view = project_view(
+        &gathered(project, vec![run_target, packing]),
+        &request(session),
+        None,
+        NOW_MS,
+    );
+    let groups = view.issues.groups.iter();
+    let texts: Vec<_> = groups
+        .flat_map(|group| &group.issues)
+        .map(|issue| issue.text.as_str())
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "The devices of Packing cannot be read: no response within 2000 ms",
+            "Packing does not say how its devices are: no response within 2000 ms",
+        ]
     );
 }

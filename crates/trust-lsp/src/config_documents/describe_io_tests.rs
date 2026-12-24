@@ -392,7 +392,9 @@ fn a_gpio_and_an_ethercat_drivers_entries_are_named_below_their_params() {
             describe_below(&gpio, &names(&["outputs", "line"]), "io.drivers[].params")
                 .map(paragraphs)
         ),
-        Some("**`io.drivers[].params.outputs[].line`** · whole number · required".to_owned())
+        Some(
+            "**`io.drivers[].params.outputs[].line`** · whole number or text · required".to_owned()
+        )
     );
     assert_eq!(
         describe_below(&ethercat, &names(&["modules", "model"]), "io.params").map(paragraphs),

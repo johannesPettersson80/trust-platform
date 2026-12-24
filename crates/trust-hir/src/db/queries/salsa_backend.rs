@@ -10,7 +10,7 @@ use super::diagnostics::{
     expression_context, resolve_pending_types_with_table, shared_global_owners, type_check_file,
     used_external_globals, CallFacts, ExpressionIndex, HostClockSources,
 };
-use super::project_configuration::project_config_roots;
+use super::project_configuration::unmapped_addresses;
 use super::project_constants::{project_constant_expressions, project_declared_expressions};
 use super::project_types::{
     build_project_type_catalog, collect_file_type_prelude, find_project_type_declaration,
@@ -545,7 +545,6 @@ pub(super) fn checked_file_query(
         project_files: project_files.as_ref(),
         catalog: catalog.as_ref(),
     };
-    let config_roots = project_config_roots(db, project_files);
     let constants = project_constant_expressions(db, project_files);
     let declared = declared_size_expressions(db, project, project_files);
     let (mut symbols, mut diagnostics, pending_types, deferred_initializers) =
@@ -566,12 +565,12 @@ pub(super) fn checked_file_query(
         let selection = unit_selection_query(db, project, file_id);
         merge_project_symbols(file_id, &mut symbols, project_tables.as_ref(), selection);
     }
-    let config_inits = super::collector::config_inits_of(&config_roots);
+    let unmapped = unmapped_addresses(db, project, file_id, &symbols);
     let (checked_symbols, access_config_diagnostics) =
         SymbolCollector::validate_project_after_merge(
             symbols,
             &root,
-            &config_inits,
+            &unmapped,
             deferred_initializers,
         );
     symbols = checked_symbols;
@@ -873,7 +872,7 @@ fn empty_analysis() -> Arc<FileAnalysis> {
 }
 
 #[inline]
-fn cancellation_checkpoint(db: &dyn salsa::Database) {
+pub(super) fn cancellation_checkpoint(db: &dyn salsa::Database) {
     db.unwind_if_revision_cancelled();
 }
 

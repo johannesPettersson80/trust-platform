@@ -3,12 +3,14 @@
 //! their inspectors and their rows of the list (specification 25 §5.11 to §5.14).
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use serde::Serialize;
 use serde_json::Value;
 
 use super::{
-    Action, AddDialog, HoverCard, ItemId, Look, Notice, Pill, Section, Severity, Tone, UsbTray,
+    Action, AddDialog, AddEntry, Branch, ItemId, Notice, PeerWire, Pill, SearchOptions, Section,
+    Service, Severity, Shared, Shelf, Tone,
 };
 
 /// The whole panel.
@@ -27,6 +29,9 @@ pub struct DevicesView {
     /// The banner, while one is shown.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub banner: Option<Banner>,
+    /// What stands in place of the plant while no project is open.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_project: Option<Banner>,
     /// The issues button and list.
     pub issues: Issues,
     /// The protocol filter.
@@ -39,16 +44,21 @@ pub struct DevicesView {
     pub computers: Vec<Computer>,
     /// The devices and systems at the other end of the connections.
     pub devices: Vec<Device>,
-    /// The links.
-    pub links: Vec<Link>,
-    /// The mesh buses.
-    pub mesh: Vec<MeshBus>,
-    /// The boards on this computer's USB.
-    pub usb: UsbTray,
+    /// What several runtimes use, drawn once with a line from every one of them.
+    pub shared: Vec<Shared>,
+    /// The lines between two runtimes of the panel that talk to each other.
+    pub peers: Vec<PeerWire>,
+    /// What was found and is not on the canvas yet.
+    pub shelf: Shelf,
+    /// The options of the search, while their pane is open.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search_options: Option<SearchOptions>,
     /// The add dialog.
     pub add: AddDialog,
     /// The list's columns.
     pub list: ListView,
+    /// What the less usual actions do, in one sentence each, by the action's ID.
+    pub explanations: BTreeMap<String, String>,
     /// Results of earlier actions, each for its pane (specification 25 §5.13).
     pub notices: Vec<Notice>,
 }
@@ -58,12 +68,22 @@ pub struct DevicesView {
 pub struct Toolbar {
     /// `+ Add`.
     pub add: Action,
-    /// `Discover`.
+    /// `Search for devices`, which starts one at once.
     pub discover: Action,
-    /// The Edit slot after the computers: `Add host`.
-    pub add_host_slot: Action,
     /// The `Topology`/`List` switch: the word of each view (specification 25 §5.11).
     pub view_switch: ViewSwitch,
+}
+
+/// A place on the canvas where something can be added (specification 25 §5.2), drawn with a plus. It
+/// offers what can be added there and nothing else.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Slot {
+    /// What the plus does there, such as `Add a runtime on Filling line`.
+    pub label: String,
+    /// The word beside the plus.
+    pub word: String,
+    /// What can be added there. The only one is done at once; several are a menu.
+    pub actions: Vec<Action>,
 }
 
 /// The `Topology`/`List` switch (specification 25 §5.11): the word of each view, so the webview
@@ -115,6 +135,8 @@ pub struct Summary {
     pub faults: u32,
     /// The warnings.
     pub warnings: u32,
+    /// The faults and warnings in words, such as `1 fault · 2 warnings` or `No problems`.
+    pub problems: Pill,
     /// Opens the issues list.
     pub open_issues: Action,
 }
@@ -177,6 +199,9 @@ pub struct Issue {
     pub severity_tone: Tone,
     /// The text.
     pub text: String,
+    /// Why, or what to check.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
     /// `Show`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub show: Option<Action>,
@@ -185,21 +210,13 @@ pub struct Issue {
     pub recovery: Option<Action>,
 }
 
-/// What the protocol filter hides (specification 25 §5.5).
+/// What the protocol filter hides (specification 25 §5.14).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FilterReport {
     /// The protocols shown in the graph.
     pub protocols: Vec<FilterProtocol>,
     /// The filter panel's lines.
     pub lines: Vec<FilterLine>,
-    /// The hidden connections.
-    pub hidden_connections: u32,
-    /// The hidden connections that need attention.
-    pub hidden_attention: u32,
-    /// The hidden errors.
-    pub hidden_errors: u32,
-    /// The hidden warnings.
-    pub hidden_warnings: u32,
 }
 
 /// A protocol of the filter.
@@ -231,8 +248,28 @@ pub struct SearchEcho {
     pub query: String,
     /// The placeholder.
     pub placeholder: String,
-    /// The items that match.
-    pub matches: u32,
+    /// The answers that the search field lists, the best first.
+    pub hits: Vec<Hit>,
+    /// The heading over what can be added.
+    pub add_heading: String,
+    /// What can be added that the search names, such as a Modbus device.
+    pub add: Vec<AddEntry>,
+}
+
+/// An answer of the search.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Hit {
+    /// The item that a click on the answer shows.
+    pub item: ItemId,
+    /// Its name.
+    pub name: String,
+    /// Where it is, such as `Modbus TCP on Line controller`.
+    pub place: String,
+    /// What it is, for its symbol.
+    pub symbol: Symbol,
+    /// What matched, when it is not the name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub because: Option<String>,
 }
 
 /// A band of the computers on one network (decision O29).
@@ -246,38 +283,59 @@ pub struct Network {
     pub computers: Vec<ItemId>,
 }
 
-/// A computer or a chip, drawn as a frame holding its runtimes (specification 25 §5.12).
+/// A computer or a chip: a frame with its name, in which every runtime of it stands (specification 25 §5.2
+/// and §5.12).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Computer {
     /// Its identity.
     pub id: ItemId,
     /// A computer or a chip.
     pub kind: ComputerKind,
+    /// Whether it is the one that the user sits at.
+    pub here: bool,
     /// `This computer`, `Computer <IP>`, a configured label, or the chip name and address.
     pub heading: String,
     /// The board, operating system and architecture, or the chip.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
+    /// The chip's model, such as `ESP32-C6`, for the engine's own sentences.
+    #[serde(skip)]
+    pub chip: Option<String>,
+    /// What stands under its heading: its address, unless the heading says it, its board and its system. The
+    /// last ones are left out where they do not fit.
+    pub caption: Vec<String>,
+    /// `Add runtime`, which always stands in its head. Where no runtime can be added it is grey and says why.
+    pub add: Action,
     /// `Reachable` or `Unreachable`.
+    #[serde(skip)]
     pub reachability: Pill,
-    /// How the frame is drawn.
-    pub look: Look,
-    /// The containers that run its runtimes.
-    pub containers: Vec<Container>,
     /// Every runtime on it, side by side.
     pub runtimes: Vec<Runtime>,
-    /// Its hover card.
-    pub hover: HoverCard,
     /// Its inspector.
     pub inspector: Inspector,
-    /// Its Edit slots: `Set up runtime`.
-    pub slots: Vec<Action>,
+    /// What stands beside its runtimes in the place of one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vacancy: Option<Vacancy>,
     /// Whether the search dims it.
     pub dimmed: bool,
     /// Whether the filter hides it.
     pub hidden: bool,
     /// Its row of the list.
     pub list: ListCells,
+}
+
+/// The place in a computer's frame that has no runtime: none is there yet, one is being installed, or that
+/// failed (specification 25 §5.12).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Vacancy {
+    /// Which of them it is, such as `No runtime yet`.
+    pub state: Pill,
+    /// What the user does, what the installation does now, or why it failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// The step that helps after a failure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<Action>,
 }
 
 /// What a frame holds.
@@ -290,25 +348,13 @@ pub enum ComputerKind {
     Chip,
 }
 
-/// A container on a computer.
+/// What is wrong, as the card of a runtime says it under its state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Container {
-    /// Its identity.
-    pub id: ItemId,
-    /// Its name.
-    pub name: String,
-    /// Its state.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub status: Option<String>,
-    /// Whether it is drawn as a frame: only with more than one runtime; a container of one
-    /// runtime is the chip on that runtime's card.
-    pub framed: bool,
-    /// Its runtimes.
-    pub runtimes: Vec<ItemId>,
-    /// Its hover card.
-    pub hover: HoverCard,
-    /// Its inspector.
-    pub inspector: Inspector,
+pub struct Wrong {
+    /// What it is, in a few words.
+    pub text: String,
+    /// How bad it is.
+    pub tone: Tone,
 }
 
 /// A runtime card (specification 25 §5.12).
@@ -330,11 +376,15 @@ pub struct Runtime {
     pub icon: RuntimeIcon,
     /// Its state.
     pub state: Pill,
+    /// Whether its program was started: it runs, is held, or stopped on a fault. A notice about
+    /// what the next start changes goes when this becomes true.
+    pub started: bool,
     /// The current cycle time, such as `4.2 ms`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cycle: Option<String>,
-    /// The host and port of its control address.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// The host and port of its control address, for the search and the list. Its card does not repeat what
+    /// the head of its computer says, so it is no part of the view's JSON.
+    #[serde(skip)]
     pub address: Option<String>,
     /// The control endpoint the panel reaches it through, which its actions use; absent when it
     /// has none (specification 25 §5.14). It is not part of the view's JSON: a local socket path
@@ -345,30 +395,52 @@ pub struct Runtime {
     /// control endpoint (specification 25 §5.13). Not part of the view's JSON.
     #[serde(skip)]
     pub answers: bool,
-    /// Whether it is the open project's own runtime, whose files an action writes in process
-    /// while it does not answer (specification 25 §5.14). Not part of the view's JSON.
+    /// The project folder on this computer that holds its settings (specification 25 §5.14). Not
+    /// part of the view's JSON.
     #[serde(skip)]
-    pub project: bool,
-    /// Whether it is the selected run target.
+    pub folder: Option<PathBuf>,
+    /// Whether it runs a copy of that project, as a run target does after a Download. Not part of
+    /// the view's JSON.
+    #[serde(skip)]
+    pub runs_copy: bool,
+    /// The operating system of its computer, such as `windows`; empty while nobody knows it, and for a
+    /// chip. Not part of the view's JSON.
+    #[serde(skip)]
+    pub system: String,
+    /// What is wrong that no other card says: a file of its project with a mistake that belongs to no
+    /// single device, or a connection to another runtime that is lost.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wrong: Option<Wrong>,
+    /// Whether its program still runs a device that its files do not hold any more.
+    #[serde(skip)]
+    pub restart_to_apply: bool,
+    /// Whether its card has the sign of the run target, which the canvas shows once it has two runtimes
+    /// (specification 25 §5.7).
     pub run_target: bool,
-    /// How the card is drawn.
-    pub look: Look,
-    /// The container it runs in, when that container holds no other runtime.
+    /// What stands under its name on the card: whether the simulator needs no hardware or reaches real
+    /// devices, and the container of a runtime in one.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub container_chip: Option<String>,
-    /// The hint of a card without connections.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub empty_hint: Option<EmptyHint>,
+    pub sub: Option<String>,
     /// Its connections.
     pub connections: Vec<Connection>,
-    /// Its hover card.
-    pub hover: HoverCard,
+    /// The wiring under its card: one branch for each protocol by which it reaches devices.
+    pub branches: Vec<Branch>,
+    /// The signals of the board that it runs on and the ones that it makes up itself, shown on its
+    /// card: no cable and no network leads to them.
+    pub built_in: Vec<Service>,
+    /// What it offers to others, shown on its card.
+    pub services: Vec<Service>,
+    /// The button of its state, which its card offers itself: the start or the stop of its program, the
+    /// first download, the token or the address that the panel lacks. It is grey, with the reason, where
+    /// it cannot be used now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<Action>,
     /// Its inspector.
     pub inspector: Inspector,
     /// Its right-click menu.
     pub context_menu: Vec<Action>,
-    /// Its Edit slots: `Add connection`.
-    pub slots: Vec<Action>,
+    /// The plus on its card, which adds a device.
+    pub slot: Slot,
     /// Whether the search dims it.
     pub dimmed: bool,
     /// Whether the filter hides it.
@@ -389,15 +461,6 @@ pub enum RuntimeIcon {
     Chip,
 }
 
-/// The hint of a runtime card without connections.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct EmptyHint {
-    /// `No devices yet`.
-    pub title: String,
-    /// What to do.
-    pub text: String,
-}
-
 /// A connection pill on its runtime (specification 25 §5.13).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[allow(
@@ -410,30 +473,42 @@ pub struct Connection {
     /// Its protocol.
     pub protocol: String,
     /// The protocol's product name.
+    #[serde(skip)]
     pub protocol_name: String,
     /// Its configuration without secrets, which the form that edits it fills its fields from
     /// (specification 25 §5.4). The runtime redacts a secret value. It is not part of the view's
     /// JSON: the form is built in Rust, and the panel shows a connection's settings as rows.
     #[serde(skip)]
     pub params: Option<Value>,
+    /// The link of a socket block whose runtime answers: its traffic can be read and its connection
+    /// tested step by step. Not part of the view's JSON.
+    #[serde(skip)]
+    pub link: Option<String>,
     /// The connection's own name.
     pub name: String,
+    /// Where it connects to or listens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// Its state, as its card and its inspector show it.
+    pub state: Pill,
+    /// Why it is in that state, when the runtime gives a reason.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
     /// The status dot.
     pub dot: Tone,
     /// Whether the dot pulses.
     pub live: bool,
-    /// The role word, such as `CLIENT`.
-    pub role_word: String,
     /// `DRAFT` and `Disabled`.
     pub marks: Vec<Mark>,
-    /// How the pill is drawn.
-    pub look: Look,
-    /// Whether a link leaves it.
-    pub wire_port: bool,
+    /// Whether it is turned off while the running program still uses it.
+    #[serde(skip)]
+    pub still_runs: bool,
+    /// Whether its runtime leaves it out also while it runs (specification 25 §5.9).
+    #[serde(skip)]
+    pub left_out: bool,
     /// The devices on its bus.
+    #[serde(skip)]
     pub subdevices: Vec<ItemId>,
-    /// Its hover card.
-    pub hover: HoverCard,
     /// Its inspector.
     pub inspector: Inspector,
     /// Whether the search dims it.
@@ -464,21 +539,23 @@ pub struct Device {
     /// Its name.
     pub name: String,
     /// What it presents, such as `MQTT broker`.
+    #[serde(skip)]
     pub presents: String,
+    /// Its address, when it is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// Why it is in its state, when the runtime gives a reason.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
     /// Its status.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<Pill>,
-    /// When it was last seen.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_seen: Option<String>,
-    /// Its response time.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub response_time: Option<String>,
     /// The connection or runtime it belongs to.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip)]
     pub owner: Option<ItemId>,
-    /// Its hover card.
-    pub hover: HoverCard,
+    /// Its place on the fieldbus, which its card shows.
+    #[serde(skip)]
+    pub position: Option<u16>,
     /// Its inspector.
     pub inspector: Inspector,
     /// Whether the search dims it.
@@ -501,86 +578,9 @@ pub enum DeviceKind {
     SubDevice,
 }
 
-/// A link (specification 25 §5.7 and §5.13).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[allow(
-    clippy::struct_excessive_bools,
-    reason = "the flags are independent facts of the contract's JSON"
-)]
-pub struct Link {
-    /// Its identity.
-    pub id: ItemId,
-    /// One end.
-    pub from: ItemId,
-    /// The other end.
-    pub to: ItemId,
-    /// Its protocol's name.
-    pub protocol_label: String,
-    /// Its status.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub status: Option<Pill>,
-    /// Solid when proven, dashed otherwise.
-    pub proven: bool,
-    /// Its tone.
-    pub tone: Tone,
-    /// Where the arrow points.
-    pub arrow: ArrowAt,
-    /// Whether it shows a lock.
-    pub secure: bool,
-    /// Its status and detail on hover.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub hover_text: Option<String>,
-    /// Whether the search dims it.
-    pub dimmed: bool,
-    /// Whether the filter hides it.
-    pub hidden: bool,
-}
-
-/// Where a link's arrow points.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ArrowAt {
-    /// At `from`.
-    From,
-    /// At `to`.
-    To,
-    /// Nowhere.
-    None,
-}
-
-/// A mesh bus (specification 25 §5.7).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct MeshBus {
-    /// Its identity.
-    pub id: ItemId,
-    /// Its label; only with more than one peer.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub label: Option<String>,
-    /// Whether it is a draft.
-    pub draft: bool,
-    /// Its drops.
-    pub drops: Vec<MeshDrop>,
-}
-
-/// A drop of a mesh bus.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct MeshDrop {
-    /// The item it reaches.
-    pub item: ItemId,
-    /// Whether it is proven.
-    pub proven: bool,
-    /// Its tone.
-    pub tone: Tone,
-    /// Its status and detail on hover.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub hover_text: Option<String>,
-}
-
 /// The inspector of an item: every fact and every action of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Inspector {
-    /// `Devices & Connections / <kind>`.
-    pub breadcrumb: String,
     /// The item's kind.
     pub kind: String,
     /// The item's name.
@@ -588,15 +588,56 @@ pub struct Inspector {
     /// The word of its state with the tone of its dot (specification 25 §5.11).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub health: Option<Pill>,
+    /// What the state means here, in one sentence beside it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
+    /// What is wrong with the item, why, and what helps.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<Problem>,
+    /// The few facts that matter most.
+    pub tiles: Vec<Tile>,
     /// The larger buttons.
     pub primary: Vec<Action>,
     /// The smaller buttons.
     pub secondary: Vec<Action>,
     /// The facts.
     pub sections: Vec<Section>,
-    /// The form of `Edit settings`.
+    /// Whether the panel can edit its settings: its project is on this computer.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub settings: bool,
+    /// Whether the panel lists what its connection carries (specification 49 §8 item 3).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub activity: bool,
+}
+
+/// What is wrong with an item (specification 25 §5.12). It names what happened, not a guess:
+/// where the evidence gives no cause, the text says what to check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Problem {
+    /// Its colour.
+    pub tone: Tone,
+    /// What happened.
+    pub title: String,
+    /// Why, or what to check.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub edit: Option<String>,
+    pub text: Option<String>,
+    /// What helps, the most likely first.
+    pub fix: Vec<Action>,
+}
+
+/// A fact that matters most, with what puts it into proportion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Tile {
+    /// What it is.
+    pub label: String,
+    /// Its value.
+    pub value: String,
+    /// What puts it into proportion.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// The note's tone, when it carries one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tone: Option<Tone>,
 }
 
 /// The list's columns (specification 25 §5.14).
@@ -604,6 +645,59 @@ pub struct Inspector {
 pub struct ListView {
     /// The columns, in their order.
     pub columns: Vec<Column>,
+    /// The rows, in the order of the canvas.
+    pub rows: Vec<ListRow>,
+}
+
+/// A row of the list: one thing of the canvas.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ListRow {
+    /// The item that a click on it shows.
+    pub item: ItemId,
+    /// What it is, for its symbol.
+    pub symbol: Symbol,
+    /// Its state.
+    pub state: Pill,
+    /// The value of each column it has one for.
+    pub cells: BTreeMap<String, String>,
+    /// Whether the search does not match it.
+    pub dimmed: bool,
+}
+
+/// What an item is, for the symbol that stands for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Symbol {
+    /// A runtime.
+    Runtime {
+        /// Its icon.
+        icon: RuntimeIcon,
+    },
+    /// A computer.
+    Computer {
+        /// Whether it is a chip.
+        chip: bool,
+    },
+    /// What a protocol reaches or offers.
+    Protocol {
+        /// The protocol.
+        protocol: String,
+    },
+}
+
+impl Symbol {
+    /// The symbol of a device that `protocol` reaches. What a mesh reaches is another truST runtime.
+    pub(crate) fn of_device(protocol: &str) -> Self {
+        if protocol == "mesh" {
+            Self::Runtime {
+                icon: RuntimeIcon::Computer,
+            }
+        } else {
+            Self::Protocol {
+                protocol: protocol.to_owned(),
+            }
+        }
+    }
 }
 
 /// A column of the list.

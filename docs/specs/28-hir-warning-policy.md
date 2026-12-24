@@ -329,9 +329,9 @@ area, offset and size are one item that two declarations read, as two programs
 read one input, and are not reported. So `%IX0.0` and `%IW0` overlap, and so do
 `%IW0` and `%IW1`, which share byte 1, while `%IW0` and `%IW2` do not.
 
-Writing one of two overlapping declarations changes the other: with
-`StartCmd AT %IX0.0` and `LevelRaw AT %IW0`, writing the level 200 (16#00C8)
-clears `StartCmd` (checklist G235). IEC 61131-3 Ed.3 §6.5.5 (Table 16) does not
+Writing one of two overlapping declarations changes the other (specification
+03 §5): with `StartCmd AT %IX0.0` and `LevelRaw AT %IW0`, writing the level 200
+(16#00C8) clears `StartCmd` (checklist G235). IEC 61131-3 Ed.3 §6.5.5 (Table 16) does not
 forbid overlapping direct variables, and a status word read whole and by its
 bits can be meant, so this is a warning, as CODESYS Static Analysis reports
 "Overlapping memory areas" (rule SA0028), not an error.

@@ -63,10 +63,7 @@ impl RuntimeBundle {
                 .into(),
             ));
         };
-        let ads = load_bundle_ads_config(&root, &runtime)?;
-        let enip = load_bundle_enip_config(&root, &runtime)?;
-        let opcua_client = load_bundle_opcua_client_config(&root, &runtime)?;
-        let s7 = load_bundle_s7_config(&root, &runtime)?;
+        let project = Self::without_program(&root, runtime, io)?;
         let (image, missing_program) = if missing_program.is_some() {
             (Vec::new(), missing_program)
         } else {
@@ -90,7 +87,31 @@ impl RuntimeBundle {
         let simulation = SimulationConfig::load_optional(&simulation_path)?;
 
         let bundle = Self {
-            root,
+            simulation,
+            image,
+            ..project
+        };
+        Ok((bundle, missing_program))
+    }
+
+    /// The project in `root` with the settings `runtime` and `io` and the clients that they turn
+    /// on, without a program or a simulation, which the caller has: the Simulator builds its
+    /// program from the sources.
+    ///
+    /// # Errors
+    ///
+    /// The refusal of a client's file that is missing or that the runtime does not take.
+    pub fn without_program(
+        root: &Path,
+        runtime: RuntimeConfig,
+        io: IoConfig,
+    ) -> Result<Self, RuntimeError> {
+        let ads = load_bundle_ads_config(root, &runtime)?;
+        let enip = load_bundle_enip_config(root, &runtime)?;
+        let opcua_client = load_bundle_opcua_client_config(root, &runtime)?;
+        let s7 = load_bundle_s7_config(root, &runtime)?;
+        Ok(Self {
+            root: root.to_path_buf(),
             runtime,
             io,
             ads: ads.as_ref().map(|loaded| loaded.config.clone()),
@@ -100,10 +121,9 @@ impl RuntimeBundle {
             opcua_client_config_hash: opcua_client.map(|loaded| loaded.config_hash),
             s7: s7.as_ref().map(|loaded| loaded.config.clone()),
             s7_config_hash: s7.map(|loaded| loaded.config_hash),
-            simulation,
-            image,
-        };
-        Ok((bundle, missing_program))
+            simulation: None,
+            image: Vec::new(),
+        })
     }
 }
 

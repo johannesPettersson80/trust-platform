@@ -7,13 +7,19 @@
 //!   status reports: `running`, `stopped`, `starting` or `stopping`, and `unavailable` when its status
 //!   cannot be read, which is never shown as stopped. A fleet root without a readable manifest has
 //!   none, and `problem` says why.
-//! - `managedOutcome` `{ lifecycle: "start" | "stop", name, fleetRoot, response }`: what the JSON
-//!   answer of `trust-runtime fleet runtime start|stop --json` for the runtime `name` reached:
-//!   `{ ok: true, success, status, message, controlEndpoint, projectPath, label }`, `label` the
-//!   runtime's name in the extension. A Start succeeds only when the runtime is `running` and a Stop
-//!   only when it is `stopped`; `starting`, `stopping` and every other state are no success
-//!   (specification 25 §5.1).
-//! - `managedLogs` `{ name, stdout, stderr }`: the text of `trust-runtime fleet runtime logs`, one
+//! - `managedLifecycle` `{ lifecycle: "start" | "stop" | "restart", name, fleetRoot, runtime }`:
+//!   starts, stops or restarts the runtime `name` with the extension's `trust-runtime` `runtime`,
+//!   and says what that reached: `{ ok: true, success, status, message, controlEndpoint,
+//!   projectPath, label }`, `label` the runtime's name in the extension. A Start succeeds only when
+//!   the runtime is `running` and a Stop only when it is `stopped`; `starting`, `stopping` and
+//!   every other state are no success (specification 25 §5.1). A tool that could not do it says why
+//!   in its own words. `told` says that the runtime's card in Devices & Connections tells why a
+//!   start failed.
+//! - `simulatorChecked` `{ project, check }`: how the check of the program in `project` ended, which
+//!   the extension makes before it starts the Simulator: `check` is the answer of
+//!   `trust-runtime check --json`. Its first error stays on the Simulator's card, like that of a
+//!   managed runtime, and `told` says so.
+//! - `managedLogs` `{ name, fleetRoot, runtime }`: the last lines of the runtime's log, one
 //!   readable line per record (specification 25 §6.5).
 //! - `managedStopEndsSession` `{ stoppedEndpoint, stoppedLabel, attached: { mode, state, endpoint,
 //!   label } }`: `{ ok: true, ends }`, whether the Stop of a managed runtime ends the extension's
@@ -25,16 +31,20 @@ use std::path::{Path, PathBuf};
 use serde::de::{Deserializer, MapAccess, Visitor};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use trust_devices::actions::{lifecycle_reached, managed_label};
+use trust_devices::actions::{
+    fleet_lifecycle, fleet_logs, lifecycle_reached, managed_label, FleetStep,
+};
+use trust_devices::engine::DevicesEngine;
 use trust_devices::topology::ManagedState;
 use trust_runtime::config::fleet_manifest::{
-    load_manifest, managed_status, runtime_project_path, FleetManifestRuntime, FLEET_MANIFEST_FILE,
+    load_manifest, managed_status, runtime_project_path, FleetManifestRuntime, FleetStartFailure,
+    SourcePlace, FLEET_MANIFEST_FILE,
 };
 
 use super::{decode, non_blank};
 
-/// The message when `trust-runtime` gave no JSON answer.
-const NO_ANSWER: &str = "The runtime tools didn't respond.";
+/// How many lines of a runtime's log the extension shows.
+const LOG_LINES: u32 = 200;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,15 +52,15 @@ struct ListArgs {
     fleet_root: PathBuf,
 }
 
+/// A managed runtime and the `trust-runtime` executable that acts on it.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct OutcomeArgs {
-    lifecycle: String,
+struct RuntimeArgs {
     name: String,
+    fleet_root: PathBuf,
+    runtime: PathBuf,
     #[serde(default)]
-    fleet_root: Option<PathBuf>,
-    #[serde(default)]
-    response: Option<Value>,
+    lifecycle: String,
 }
 
 #[derive(Deserialize)]
@@ -61,6 +71,12 @@ struct StopArgs {
     #[serde(default)]
     stopped_label: Option<String>,
     attached: AttachedSession,
+}
+
+#[derive(Deserialize)]
+struct CheckedArgs {
+    project: PathBuf,
+    check: Value,
 }
 
 /// The extension's attached session as its status shows it.
@@ -75,43 +91,61 @@ struct AttachedSession {
     label: Option<String>,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct LogArgs {
-    name: String,
-    #[serde(default)]
-    stdout: String,
-    #[serde(default)]
-    stderr: String,
-}
-
 /// The answer of the managed-runtime action `action`.
-pub(super) fn answer(action: &str, argument: Value) -> Result<Value, String> {
+pub(super) fn answer(
+    devices: &DevicesEngine,
+    action: &str,
+    argument: Value,
+) -> Result<Value, String> {
     match action {
         "managed" => {
             let args: ListArgs = decode(argument)?;
             Ok(list(&args.fleet_root))
         }
-        "managedOutcome" => {
-            let args: OutcomeArgs = decode(argument)?;
-            let start = match args.lifecycle.as_str() {
-                "start" => true,
-                "stop" => false,
-                other => return Err(format!("{other} is no managed lifecycle.")),
-            };
-            let mut answer = outcome(start, args.fleet_root.as_deref(), args.response.as_ref());
+        "managedLifecycle" => {
+            let args: RuntimeArgs = decode(argument)?;
+            let mut answer = lifecycle(devices, &args)?;
             answer["label"] = json!(managed_label(&args.name));
             Ok(answer)
+        }
+        "simulatorChecked" => {
+            let args: CheckedArgs = decode(argument)?;
+            let failure = first_error(&args.check);
+            let told = failure.is_some();
+            devices.start_ended(&args.project, None, failure);
+            Ok(json!({ "ok": true, "told": told }))
         }
         "managedStopEndsSession" => {
             let args: StopArgs = decode(argument)?;
             Ok(json!({ "ok": true, "ends": stop_ends_session(&args) }))
         }
         _ => {
-            let args: LogArgs = decode(argument)?;
-            Ok(json!({ "ok": true, "text": log_text(&args.stdout, &args.stderr, &args.name) }))
+            let args: RuntimeArgs = decode(argument)?;
+            let log = fleet_logs(&args.runtime, &args.fleet_root, &args.name, LOG_LINES)?;
+            Ok(json!({ "ok": true, "text": log_text(&log, &args.name) }))
         }
     }
+}
+
+/// The first error of a check of a program, with its place.
+fn first_error(check: &Value) -> Option<FleetStartFailure> {
+    let error = check
+        .get("issues")?
+        .as_array()?
+        .iter()
+        .find(|issue| issue["severity"] == "error")?;
+    let reason = non_blank(error["message"].as_str())?;
+    let line = error["line"]
+        .as_u64()
+        .and_then(|line| u32::try_from(line).ok());
+    let place = error["file"].as_str().zip(line);
+    Some(FleetStartFailure {
+        place: place.map(|(file, line)| SourcePlace {
+            file: file.to_owned(),
+            line,
+        }),
+        ..FleetStartFailure::because(reason)
+    })
 }
 
 /// Whether the Stop of a managed runtime ends the attached session: an online session connected to
@@ -218,43 +252,63 @@ fn project_path(fleet_root: &Path, path: &str) -> Option<String> {
     Some(runtime_project_path(fleet_root, path).display().to_string())
 }
 
-/// What a fleet lifecycle answer `response` reached.
-fn outcome(start: bool, fleet_root: Option<&Path>, response: Option<&Value>) -> Value {
-    let Some(response) = response.filter(|response| response.is_object()) else {
-        return json!({ "ok": true, "success": false, "message": NO_ANSWER });
+/// Starts, stops or restarts the runtime, and what that reached. A restart keeps the RETAIN values
+/// that the runtime saves, and one that did not stop is not started a second time. Why a start failed stays with the runtime's card in Devices &
+/// Connections.
+fn lifecycle(devices: &DevicesEngine, args: &RuntimeArgs) -> Result<Value, String> {
+    let run = |step: FleetStep| {
+        let start = step != FleetStep::Stop;
+        let (mut answer, failure) =
+            match fleet_lifecycle(&args.runtime, &args.fleet_root, step, &args.name) {
+                Ok(response) => (
+                    outcome(start, &args.fleet_root, &response),
+                    FleetStartFailure::deserialize(&response["failure"]).ok(),
+                ),
+                Err(reason) => (
+                    json!({ "ok": true, "success": false, "message": reason }),
+                    start.then(|| FleetStartFailure::because(reason)),
+                ),
+            };
+        answer["told"] = json!(failure.is_some());
+        devices.start_ended(&args.fleet_root, Some(&args.name), failure);
+        answer
     };
+    match args.lifecycle.as_str() {
+        "start" => Ok(run(FleetStep::Start)),
+        "stop" => Ok(run(FleetStep::Stop)),
+        "restart" => {
+            let stopped = run(FleetStep::Stop);
+            Ok(if stopped["success"] == json!(true) {
+                run(FleetStep::StartAgain)
+            } else {
+                stopped
+            })
+        }
+        other => Err(format!("{other} is no managed lifecycle.")),
+    }
+}
+
+/// What the fleet lifecycle answer `response` reached.
+fn outcome(start: bool, fleet_root: &Path, response: &Value) -> Value {
     let text = |key: &str| non_blank(response.get(key).and_then(Value::as_str));
     let status = text("status");
-    let project = text("path").and_then(|path| match fleet_root {
-        Some(root) => project_path(root, &path),
-        None => Some(path),
-    });
     json!({
         "ok": true,
         "success": status.as_deref().is_some_and(|status| lifecycle_reached(start, status)),
         "status": status,
         "message": text("message"),
         "controlEndpoint": text("control_endpoint"),
-        "projectPath": project,
+        "projectPath": text("path").and_then(|path| project_path(fleet_root, &path)),
     })
 }
 
-/// The logs `stdout`, else `stderr`, of the runtime `name`, one readable line per record: a JSON
-/// record as `[level] event key=value …`, any other line as it is.
-fn log_text(stdout: &str, stderr: &str, name: &str) -> String {
-    let text = if stdout.trim().is_empty() {
-        stderr
-    } else {
-        stdout
-    };
+/// The log `text` of the runtime `name`, one readable line per record: a JSON record as
+/// `[level] event key=value …`, any other line as it is.
+fn log_text(text: &str, name: &str) -> String {
     if text.trim().is_empty() {
         return format!("No logs available for {name}.\n");
     }
-    // Each line, a last empty one included, as the runtime's log ends its records with a line end.
-    let lines: Vec<String> = text
-        .split('\n')
-        .map(|line| log_line(line.strip_suffix('\r').unwrap_or(line)))
-        .collect();
+    let lines: Vec<String> = text.trim_end().lines().map(log_line).collect();
     format!("{}\n", lines.join("\n"))
 }
 

@@ -1,5 +1,5 @@
 //! Nodes drawn without a report of their own, the managed runtimes and the session's marks
-//! (specification 25 §5.6), ported from `network-canvas.test.ts`.
+//! (specification 25 §5.6).
 
 use std::collections::BTreeSet;
 
@@ -20,6 +20,9 @@ fn managed(name: &str, endpoint: &str, state: ManagedState) -> ManagedRuntime {
         name: name.to_owned(),
         control_endpoint: Some(endpoint.to_owned()),
         state,
+        ports: None,
+        retains: true,
+        project: None,
     }
 }
 
@@ -60,9 +63,11 @@ fn unreachable_peer_is_unknown_never_green_or_stopped() {
         .iter()
         .find(|host| host.id == "fleet:10.0.0.9:5510")
         .expect("an unreachable configured peer should still appear (synthesized)");
-    assert_eq!(host.hostname, "cell1");
+    // Nobody told the computer's name; the runtime keeps the name that the user gave it.
+    assert_eq!(host.hostname, "Computer 10.0.0.9");
     assert_eq!(host.origin, HostOrigin::Unanswered);
     let cell = &host.runtimes[0];
+    assert_eq!(cell.name, "cell1");
     // Configured and not reachable: whether it is stopped or only unreachable is unknown.
     assert_eq!(
         cell.health, "unknown",
@@ -72,11 +77,7 @@ fn unreachable_peer_is_unknown_never_green_or_stopped() {
     assert_eq!(cell.endpoints, Vec::<crate::topology::Endpoint>::new());
     assert_eq!(cell.origin, RuntimeOrigin::Unreachable);
     assert_eq!(cell.control_endpoint.as_deref(), Some("10.0.0.9:5510"));
-    assert_eq!(
-        cell.detail,
-        "Configured endpoint not reachable — open it in Devices & Connections to connect or \
-         diagnose."
-    );
+    assert_eq!(cell.detail, "Nothing answers at its address.");
 
     // The added peer appears beside the stopped local simulator, which stays.
     let local = merged
@@ -109,14 +110,8 @@ fn unreachable_peer_is_unknown_never_green_or_stopped() {
 fn auth_failed_peer_is_an_error_with_missing_or_rejected_text() {
     let endpoint = "tcp://127.0.0.1:33101";
     for (failure, text) in [
-        (
-            AuthFailure::Missing,
-            "No auth token provided — this runtime requires one.",
-        ),
-        (
-            AuthFailure::Rejected,
-            "Auth token rejected — check it and try again.",
-        ),
+        (AuthFailure::Missing, "It asks for its access token."),
+        (AuthFailure::Rejected, "It did not take this access token."),
     ] {
         let peer = unanswered(endpoint, "discoveredcell", TargetProbe::AuthFailed(failure));
         let merged = topology::merge(&TopologyInputs {
@@ -253,30 +248,14 @@ fn assert_managed_cell(merged: &topology::Topology, local: ManagedRuntime) {
 
 fn managed_status_overrides_reported_health() {
     for (state, health, detail) in [
-        (
-            ManagedState::Running,
-            "connected",
-            "Running (managed local runtime).",
-        ),
-        (
-            ManagedState::Stopped,
-            "stopped",
-            "Stopped — Start it from this node.",
-        ),
-        (
-            ManagedState::Starting,
-            "pending",
-            "Starting managed local runtime…",
-        ),
-        (
-            ManagedState::Stopping,
-            "pending",
-            "Stopping managed local runtime…",
-        ),
+        (ManagedState::Running, "connected", "Running."),
+        (ManagedState::Stopped, "stopped", "Stopped."),
+        (ManagedState::Starting, "pending", "Starting…"),
+        (ManagedState::Stopping, "pending", "Stopping…"),
         (
             ManagedState::Unavailable,
             "error",
-            "Status unavailable — refresh before starting.",
+            "It does not say whether it runs. It is asked again by itself.",
         ),
     ] {
         let merged = topology::merge(&TopologyInputs {
@@ -372,7 +351,7 @@ fn live_managed_runtime_keeps_the_stopped_project_runtime() {
     };
     let live = host(json!({
         "runtime_id": "runtime:cell1", "name": "cell1", "control_endpoint": CELL1, "mode": "online",
-        "cycle_ms": 10, "health": "connected", "detail": "Running (managed local runtime).",
+        "cycle_ms": 10, "health": "connected", "detail": "Running.",
         "endpoints": [simulated("endpoint:cell1:simulated", "connected", "Driver is healthy.")],
     }));
     let configured = host(json!({
@@ -420,6 +399,53 @@ fn live_managed_runtime_keeps_the_stopped_project_runtime() {
         project.health, "configured_policy",
         "project runtime remains visible with an honest stopped state"
     );
+}
+
+/// Specification 25 §5.6: a runtime that this computer manages can also be the user's run target, so that
+/// its address is asked twice. Catches the second card that Stop left on the canvas, drawn from the
+/// runtime's last answer beside the one of its project.
+#[test]
+fn a_silent_managed_runtime_is_drawn_once_from_its_project() {
+    let picture = |health: &str| {
+        let mut report = cell1_report("connected", "");
+        report["hosts"][0]["runtimes"][0]["endpoints"] = json!([{
+            "id": "endpoint:cell1:modbus_tcp", "kind": "field", "protocol": "modbus_tcp",
+            "name": "Meter", "role": "owned_driver", "health": health, "detail": "", "owned": true,
+            "supports_test": true,
+        }]);
+        report
+    };
+    let last_answer = |label: &str| RuntimeReport {
+        topology: Some(Ok(picture("connected"))),
+        ..unanswered(CELL1, label, TargetProbe::Unreachable)
+    };
+    for (state, health) in [
+        (ManagedState::Stopped, "configured_policy"),
+        (ManagedState::Stopping, "configured_policy"),
+        // Nobody knows whether it runs, so nobody knows how its devices are.
+        (ManagedState::Unavailable, "runtime_unreachable"),
+    ] {
+        for (primary, peers) in [
+            (Some(last_answer("cell1")), Vec::new()),
+            (None, vec![last_answer("As somebody called it")]),
+        ] {
+            let merged = topology::merge(&TopologyInputs {
+                primary,
+                peers,
+                managed: vec![ManagedRuntime {
+                    project: Some(picture("configured_policy")),
+                    ..managed("cell1", CELL1, state)
+                }],
+                ..TopologyInputs::default()
+            });
+            let drawn: Vec<(&str, &str)> = merged
+                .runtimes()
+                .filter(|runtime| runtime.control_endpoint.as_deref() == Some(CELL1))
+                .map(|runtime| (runtime.name.as_str(), runtime.endpoints[0].health.as_str()))
+                .collect();
+            assert_eq!(drawn, [("cell1", health)], "{state:?}");
+        }
+    }
 }
 
 /// A runtime never also appears as an external system; unrelated systems stay, and every link
@@ -504,7 +530,7 @@ fn new_project_without_runtime_shows_one_simulator() {
         "honest: not green until proven"
     );
     assert_eq!(simulator.health, "stopped");
-    assert_eq!(simulator.detail, "Stopped — start the simulator to run it.");
+    assert_eq!(simulator.detail, "Stopped.");
     assert_eq!(
         simulator.control_endpoint, None,
         "no local socket path leaks into the graph"
@@ -527,13 +553,8 @@ fn new_project_without_runtime_shows_one_simulator() {
 fn simulator_follows_its_lifecycle() {
     let port = "The runtime port is already in use.";
     for (state, failure, health, detail) in [
-        (SimulatorState::Running, None, "connected", "● Running"),
-        (
-            SimulatorState::Starting,
-            None,
-            "pending",
-            "Starting Simulator…",
-        ),
+        (SimulatorState::Running, None, "connected", "Running."),
+        (SimulatorState::Starting, None, "pending", "Starting…"),
         (SimulatorState::Running, Some(port), "error", port),
     ] {
         let simulator = drawn_simulator(&TopologyInputs {
@@ -571,7 +592,7 @@ fn local_connections_need_live_evidence() {
         device("OPC UA client", "opcua_client", "connected"),
     ];
     for (io_values, health, detail) in [
-        (false, "pending", "Pending proof"),
+        (false, "pending", "No values yet."),
         (true, "connected", "Connected"),
     ] {
         let simulator = drawn_simulator(&TopologyInputs {
@@ -637,8 +658,8 @@ fn peer_failure_keeps_the_local_view() {
     assert_eq!(
         merged.issues,
         [
-            issue("peer-a topology: connection reset by peer"),
-            issue("peer-a connector status: connection reset by peer"),
+            issue("The devices of peer-a cannot be read: connection reset by peer"),
+            issue("peer-a does not say how its devices are: connection reset by peer"),
         ]
     );
 }

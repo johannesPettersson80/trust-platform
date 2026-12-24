@@ -63,6 +63,14 @@ pub fn layout(project: &Path) -> Result<Layout, String> {
         Ok(text) => toml::from_str(&text).map_err(|error| error.to_string())?,
         Err(_) => toml::Table::new(),
     };
+    layout_from_settings(&table)
+}
+
+/// Check the project's layout before saving a draft of trust.toml.
+///
+/// # Errors
+/// An invalid crate folder or a resource outside the project crate.
+pub fn layout_from_settings(table: &toml::Table) -> Result<Layout, String> {
     let crate_folder = match table.get("rust").and_then(|rust| rust.get("crate")) {
         None => CRATE_FOLDER.to_string(),
         Some(value) => value

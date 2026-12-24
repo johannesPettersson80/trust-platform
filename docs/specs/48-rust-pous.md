@@ -1003,7 +1003,11 @@ services, retain and online change see a Rust instance as they see any other (§
 §6.6.3.4): the caller writes the inputs, the block's body runs, the caller reads the outputs. The
 body sees its instance as the Rust struct it declared: the SDK copies the instance's variables from
 the area into the struct before the body and copies the struct's variables back after it returns
-`Ok`. On `Err` the variables the body changed stay as the area held them before the call, and the
+`Ok`. Of a variable whose address another one's overlaps (specification 03 §5), only the elementary
+values that the body changed go back, in the order of their declarations, each in one step with what it
+shares (specification 44 §7.7): one that the body left alone may be older than what the body gave
+another of its variables there, or than what code that it called wrote. On `Err` the variables the body
+changed stay as the area held them before the call, and the
 fault ends the scan (RU-14). A function is called with its inputs by value and its in-outs as
 `InOut<T>`, and returns its result; it has no instance.
 
@@ -1018,7 +1022,10 @@ specification 44 §6.5 makes: null (`NullReference`), the area, the offset and t
 generation, or that the call whose variable it names still runs (`ReferenceLifetime`), and the type the reference names (`TypeMismatch`). `Ref::NULL` is
 `NULL`; a reference is copied and compared as Structured Text's is (specification 44 §7.3). A write
 through an in-out or a reference is made at once, as Structured Text's is, so a fault after it leaves
-it written, while the instance's own variables stay as they were (RU-28). A function's or a method's
+it written, while the instance's own variables stay as they were (RU-28). When the variable written so
+lies at an address that another variable's overlaps (specification 03 §5, 44 §7.7), the other one holds
+the value at once after a write through a `Ref`, and after one through an `InOut`, whose `set` has no
+context, once the call has ended, also with a fault; within that call it may still have its old value. A function's or a method's
 in-out of a string is the caller's string, which the CODESYS profile lets be of any capacity of its
 family, as it lets a Structured Text function's (`docs/IEC_DEVIATIONS.md` DEV-035): `get()` reads its
 text as an assignment to the in-out's own type does and `set(value)` writes as an assignment to the
@@ -1173,7 +1180,8 @@ with named values or an interface is. Each call of the Rust POU reads the block'
 and outputs from its instance into `input` and `output`; `call` gives the instance `input`, runs
 its body and takes its outputs into `output`; when the Rust POU returns, `input` goes back to the
 instance, as Structured Text's assignment of an instance's input does, and `output`, which only the
-block writes, does not.
+block writes, does not. An input whose address another variable's overlaps goes to the instance, at a
+call and when the Rust POU returns, where the Rust POU changed it since the block last had it (RU-28).
 
 A binding passes each value as the Rust type of RU-25's table that a Rust POU's variable of its
 type has, an array of several dimensions, `ARRAY[1..2, 1..3] OF INT`, as the array of arrays of

@@ -9,6 +9,9 @@ use serde_json::{json, Value};
 use super::connect::{classify, failure_json, SIMULATOR_STOPPED};
 use super::decode;
 
+/// How long a Simulator that has answered is still watched. One that ends sooner did not start.
+const WATCH_MS: u64 = 2_500;
+
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 struct State {
@@ -17,6 +20,9 @@ struct State {
     #[serde(skip_serializing_if = "Option::is_none")]
     simulator_session_id: Option<String>,
     starting: bool,
+    /// The launch has answered, and its watch has not ended yet.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    watched: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     failure: Option<Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -157,6 +163,9 @@ impl State {
                 self.stopping.retain(|id| id != &session_id);
                 if self.simulator_session_id.as_ref() == Some(&session_id) {
                     self.simulator_session_id = None;
+                    if self.watched {
+                        return self.ended_during_start();
+                    }
                 }
             }
             Stop {
@@ -212,13 +221,11 @@ impl State {
                 }
                 if command.as_deref() == Some("failed") {
                     return self.fail(classify(
-                        "Start debugging did not launch a Simulator session.",
+                        "VS Code did not start the Simulator's debug session.",
                     ));
                 }
                 if timed_out && !installing {
-                    return self.fail(classify(
-                        "Timed out waiting for the Simulator debug session.",
-                    ));
+                    return self.fail(classify("The Simulator did not start in time."));
                 }
                 return json!({"operation":"wait"});
             }
@@ -229,15 +236,16 @@ impl State {
                 if let Some(failure) = failure {
                     return self.fail(failure);
                 }
-                return json!({"operation":"stabilize"});
+                // Its program runs. Nobody waits for the watch that follows.
+                self.failure = None;
+                self.watched = true;
+                let mut running = success("Simulator running.");
+                running["watchMs"] = json!(WATCH_MS);
+                return running;
             }
             Stable { .. } => {
-                if self.simulator_session_id.is_none() {
-                    return self.ended_during_start();
-                }
                 self.launch_id = None;
-                self.failure = None;
-                return success("Simulator running.");
+                self.watched = false;
             }
             Failed { failure, .. } => return self.fail(failure),
         }
@@ -259,8 +267,10 @@ impl State {
             return stale(trust_devices::texts::controller::RUNTIME_BUSY);
         }
         if owns {
-            // Invalidate even a pending I/O reply before VS Code starts stopping.
+            // Invalidate even a pending I/O reply before VS Code starts stopping. The user ends it, so its end is
+            // no failure.
             self.launch_id = None;
+            self.watched = false;
         }
         self.stopping.push(id.clone());
         json!({"operation":"stop","sessionId":id})
@@ -273,6 +283,7 @@ impl State {
     fn fail(&mut self, failure: Value) -> Value {
         self.launch_id = None;
         self.starting = false;
+        self.watched = false;
         self.failure = Some(failure.clone());
         failed(failure)
     }

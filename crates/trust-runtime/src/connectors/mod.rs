@@ -17,4 +17,4 @@ pub use mapping::{
     ConnectorStatusProjection, EthercatProjection, ModbusProjection, MqttSessionProjection,
     OpcUaServerSnapshotState,
 };
-pub use report::ConnectorStatusBuilder;
+pub use report::{ConnectorStatusBuilder, PointReport};

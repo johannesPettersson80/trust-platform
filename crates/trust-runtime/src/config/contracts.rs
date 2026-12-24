@@ -601,7 +601,7 @@ impl Default for S7RuntimeConfig {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct IoConfig {
     pub drivers: Vec<IoDriverConfig>,
     pub safe_state: IoSafeState,
@@ -612,6 +612,20 @@ pub struct IoDriverConfig {
     pub name: SmolStr,
     pub params: toml::Value,
     pub enabled: bool,
+}
+
+impl IoDriverConfig {
+    /// A number for the driver's parameters, whatever their order in the file: a running driver
+    /// keeps it, so that a changed file is not taken for what runs (specification 11, fleet
+    /// topology). It is compared only within one process.
+    #[must_use]
+    pub(crate) fn settings_number(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        // The tables of a value are sorted by key.
+        self.params.to_string().hash(&mut hasher);
+        hasher.finish()
+    }
 }
 
 #[derive(Debug, Clone)]

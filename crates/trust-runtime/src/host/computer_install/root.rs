@@ -79,7 +79,10 @@ pub fn find_root(
         return Ok(Root::Account);
     }
     let refused = || {
-        format!("sudo on {computer} refused {user}; sign in as a user who may use sudo, or as root")
+        format!(
+            "{user} may not install software on {computer}. Sign in as a user who may use sudo, or \
+             as root."
+        )
     };
     let probe = remote.run(&posix(SUDO_PROBE), b"")?;
     if probe.success() {
@@ -90,7 +93,9 @@ pub fn find_root(
     }
     let password = match signed_in_with {
         Some(password) => password.to_string(),
-        None => ask().ok_or_else(|| format!("no password was given for {user} on {computer}"))?,
+        None => ask().ok_or_else(|| {
+            format!("No password was given for {user} on {computer}. Nothing was changed there.")
+        })?,
     };
     let probe = remote.run(
         &posix(SUDO_PASSWORD_PROBE),
@@ -103,8 +108,8 @@ pub fn find_root(
     }
 }
 
-/// `output` when its command ended with the status 0, else the failure in TARGET-11's words:
-/// `<command> ended with status <status> on <computer>: <its error output>`.
+/// `output` when its command ended with the status 0, else the failure in TARGET-11's words: the
+/// computer, the step, and what the computer said, or how the command ended when it said nothing.
 ///
 /// # Errors
 ///
@@ -113,13 +118,13 @@ pub fn succeeded(output: Output, command: &str, computer: &str) -> Result<Output
     if output.success() {
         return Ok(output);
     }
-    let status = output
-        .status
-        .map_or_else(|| String::from("none"), |status| status.to_string());
-    Err(format!(
-        "{command} ended with status {status} on {computer}: {}",
-        output.stderr_text()
-    ))
+    let said = output.stderr_text();
+    let why = match (said.trim(), output.status) {
+        ("", Some(status)) => format!("it ended with status {status}"),
+        ("", None) => String::from("it was interrupted"),
+        (said, _) => said.to_string(),
+    };
+    Err(format!("A step failed on {computer} ({command}): {why}"))
 }
 
 #[cfg(test)]

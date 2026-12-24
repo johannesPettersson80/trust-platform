@@ -97,6 +97,10 @@ impl DriverPeripherals {
 /// `the installed application uses the <name> driver, which the C6 does not carry out` for any
 /// other driver (specification 34 ARCH-13). What the driver claimed before the refusal is free
 /// again.
+///
+/// It stays a function of its own, so that its bytes count as the drivers' and not as those of its
+/// only caller (specification 52, RC-60).
+#[inline(never)]
 pub(crate) fn claim_driver(
     request: &DriverRequest<'_>,
     bank: &GpioBank,

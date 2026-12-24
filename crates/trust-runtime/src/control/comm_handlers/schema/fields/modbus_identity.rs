@@ -15,7 +15,7 @@ pub(super) fn expected_identity_fields() -> Vec<CommFieldSchema> {
             "string",
             json!(""),
             false,
-            "Vendor name that the device should report in its Modbus device identification. Leave empty to accept any. Only Compare with project uses it.",
+            "The maker that the device should say. Compare with project checks it; empty takes any.",
         ))),
         advanced(optional(field(
             "product_code",
@@ -23,7 +23,7 @@ pub(super) fn expected_identity_fields() -> Vec<CommFieldSchema> {
             "string",
             json!(""),
             false,
-            "Product code that the device should report in its Modbus device identification. Leave empty to accept any. Only Compare with project uses it.",
+            "The product code that the device should say. Compare with project checks it; empty takes any.",
         ))),
         advanced(optional(field(
             "revision",
@@ -31,7 +31,7 @@ pub(super) fn expected_identity_fields() -> Vec<CommFieldSchema> {
             "string",
             json!(""),
             false,
-            "Revision that the device should report in its Modbus device identification. Leave empty to accept any. Only Compare with project uses it.",
+            "The version that the device should say. Compare with project checks it; empty takes any.",
         ))),
     ]
 }

@@ -241,9 +241,10 @@ pub struct IoBindRecord {
     /// [`BIND_FLAT`], or [`BIND_HIERARCHICAL`] for a hierarchical address, whose `byte` is the
     /// offset of its text in `STRINGS`.
     pub kind: u8,
-    /// The codec in the low byte, [`BIND_RAW`] or [`BIND_TIME_MILLIS`], and above it, from bit
-    /// [`BIND_OFFSET_SHIFT`], the offset of the bound leaf within the variable: an element or a
-    /// member of a located array or structure (specification 10 §2.5).
+    /// The codec in the bits of [`BIND_CODEC`], [`BIND_RAW`] or [`BIND_TIME_MILLIS`], then
+    /// [`BIND_INITIAL`], and above them, from bit [`BIND_OFFSET_SHIFT`], the offset of the bound
+    /// leaf within the variable: an element or a member of a located array or structure
+    /// (specification 10 §2.5).
     pub flags: u32,
 }
 
@@ -252,6 +253,12 @@ pub const BIND_RAW: u32 = 0;
 /// An I/O binding's codec: a `TIME` in a double word as unsigned whole milliseconds, a negative
 /// value or one of 2^32 ms or more refused (specification 10 §2.5).
 pub const BIND_TIME_MILLIS: u32 = 1;
+/// The bits of an I/O binding's flags that hold its codec.
+pub const BIND_CODEC: u32 = 0x7F;
+/// The bit of an I/O binding's flags that says that the declaration gives the bound leaf an initial
+/// value, which counts over the default of a variable without one at an address that both overlap
+/// (specification 44 §7.7).
+pub const BIND_INITIAL: u32 = 0x80;
 /// The shift of the bound leaf's offset within its variable in an I/O binding's flags.
 pub const BIND_OFFSET_SHIFT: u32 = 8;
 /// An I/O binding's kind: an address of a process image.

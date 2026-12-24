@@ -22,6 +22,8 @@ pub(in crate::native) struct Local {
     /// Whether the variable is the call's own, which starts and ends with it: not the caller's, as
     /// a `VAR_IN_OUT` is, nor one that lies outside the frame, as a `VAR_STAT` does.
     pub(in crate::native) own: bool,
+    /// Whether a write of the variable is shared (`Place::shares`).
+    pub(in crate::native) shares: bool,
 }
 
 /// A variable of the frame's structure: its declared name, its field, its type and whether the
@@ -78,19 +80,27 @@ impl Lowerer<'_, '_> {
             ty,
             is_ref: false,
             own: true,
+            shares: false,
         });
         rust
     }
 
     /// Names `rust`, a variable that lies outside the frame, `name` in the body: a `VAR_STAT`
-    /// variable (specification 01 §3).
-    pub(in crate::native) fn bind_static(&mut self, name: &SmolStr, rust: String, ty: Ty) {
+    /// variable (specification 01 §3); `shares` as [`Place::shares`](super::Place).
+    pub(in crate::native) fn bind_static(
+        &mut self,
+        name: &SmolStr,
+        rust: String,
+        ty: Ty,
+        shares: bool,
+    ) {
         self.locals.push(Local {
             name: name.clone(),
             rust,
             ty,
             is_ref: false,
             own: false,
+            shares,
         });
     }
 
@@ -103,6 +113,7 @@ impl Lowerer<'_, '_> {
             ty,
             is_ref: true,
             own: false,
+            shares: self.model.types.reference_shares(ty),
         });
     }
 
@@ -126,6 +137,7 @@ impl Lowerer<'_, '_> {
             ty,
             is_ref: true,
             own: true,
+            shares: false,
         });
         (argument.to_string(), true)
     }

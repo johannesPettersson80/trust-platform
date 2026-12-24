@@ -19,11 +19,13 @@
 mod catalog;
 mod check;
 mod error;
+mod folder;
 mod model;
 mod sources;
 
 pub use catalog::Catalog;
 pub use error::{ChipFileError, Problem};
+pub use folder::{firmware_beside, FIRMWARE_FILES};
 pub use model::{
     ChipFile, Clock, Events, Family, Firmware, Flash, Fpu, Gpio, Identity, Interfaces, Layout,
     Memory, Part, PinReason, PortPins, Processor, RamRegion, Region, ReservedPin, SectorRun, Size,

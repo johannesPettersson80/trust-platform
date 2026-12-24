@@ -59,7 +59,7 @@ export async function openRenderedPlantSession(): Promise<RenderedPlantSession> 
   );
   const connection = await connectCdp(version.webSocketDebuggerUrl);
   try {
-    const sessionId = await attachNetworkCanvas(connection, port, 20_000);
+    const sessionId = await attachDevicesPanel(connection, port, 20_000);
     const inner = (body: string) => evaluateInWebview(connection, sessionId, body);
     return {
       connection,
@@ -145,19 +145,15 @@ export async function captureRenderedWorkbenchCdp(
 export async function beginPlantDraft(
   session: RenderedPlantSession
 ): Promise<{ add: string; plant: string }> {
-  await session.inner("var edit=d.querySelector('[data-canvas-edit]');if(edit&&edit.getAttribute('aria-pressed')!=='true')edit.click();return 'EDIT';");
   const add = await pollValue(
     "enabled Add action",
-    async () => session.inner("var button=d.querySelector('[data-canvas-add]');if(!button||button.disabled)return 'WAIT';button.click();return 'ADD';"),
+    async () => session.inner("var button=d.querySelector('.toolbar .button.primary');if(!button||button.disabled)return 'WAIT';button.click();return 'ADD';"),
     (value) => value === "ADD",
     10_000
   );
-  // The option stays disabled until the target runtime's topology says it simulates plants, a few
-  // tens of milliseconds after the pane opens; a click on it before then does nothing (29 October
-  // 2026: CPFIX-006 after CPFIX-003 failed 2 of 3 runs so, the editor never opening).
   const plant = await pollValue(
     "simulated plant picker",
-    async () => session.inner("var button=[...d.querySelectorAll('button,[role=button]')].find((x)=>/simulated plant/i.test(x.textContent||''));if(!button||button.disabled)return 'WAIT';button.click();return 'PLANT';"),
+    async () => session.inner("var button=[...d.querySelectorAll('button.kind')].find((x)=>/simulated plant/i.test(x.textContent||''));if(!button||button.disabled)return 'WAIT';button.click();return 'PLANT';"),
     (value) => value === "PLANT",
     10_000
   );
@@ -270,13 +266,13 @@ export function connectCdp(url: string, requestTimeoutMs = 8_000): Promise<CdpCo
   });
 }
 
-export async function attachNetworkCanvas(
+export async function attachDevicesPanel(
   connection: CdpConnection,
   port: number,
   timeoutMs: number
 ): Promise<string> {
   return pollValue(
-    "Network Canvas webview CDP target",
+    "Devices & Connections webview CDP target",
     async () => {
       const targets = await httpJson(port, "/json");
       for (const target of targets.filter((entry: any) => /index\.html/.test(entry.url ?? ""))) {
@@ -286,7 +282,7 @@ export async function attachNetworkCanvas(
           sessionId = typeof attached.sessionId === "string" ? attached.sessionId : undefined;
           if (!sessionId) continue;
           await connection.send("Runtime.enable", {}, sessionId);
-          const marker = await evaluateInWebview(connection, sessionId, "return String(Boolean(d.querySelector('[data-search-devices]')));");
+          const marker = await evaluateInWebview(connection, sessionId, "return String(Boolean(d.querySelector('main.dc .toolbar')));");
           if (marker === "true") return sessionId;
           await connection.send("Target.detachFromTarget", { sessionId });
         } catch {
@@ -356,21 +352,20 @@ export async function pollSave(
 ): Promise<void> {
   await pollValue(
     `${label} Save eligibility`,
-    async () => inner("var panel=[...d.querySelectorAll('aside')].find((x)=>/Plant properties/i.test(x.getAttribute('aria-label')||''));var save=panel&&[...panel.querySelectorAll('button')].find((x)=>(x.textContent||'').trim()==='Save');return JSON.stringify({disabled:save&&save.disabled,summary:(panel&&panel.querySelector('[data-plant-validation-summary]')?.textContent||'').trim()});"),
+    async () => inner("var panel=d.querySelector('.plant-window');var save=panel&&[...panel.querySelectorAll('button')].find((x)=>(x.textContent||'').trim()==='Save');return JSON.stringify({disabled:save&&save.disabled,summary:(panel&&panel.querySelector('[data-plant-validation-summary]')?.textContent||'').trim()});"),
     (value) => JSON.parse(value).disabled === disabled,
     10_000
   );
 }
 
 /**
- * Opens the setup editor of the plant whose node the test just clicked, the way a user does
- * (specification 47 §5, §6.1): the click shows the shared inspector, whose Configure plant opens
- * the editor.
+ * Opens the setup window of the plant whose card the test just clicked, the way a user does
+ * (specification 47 §5, §6.1): the click shows the plant's panel, whose Settings opens the window.
  */
 export async function pressConfigurePlant(inner: WebviewEvaluator): Promise<void> {
   await pollValue(
-    "the plant inspector's Configure plant",
-    () => inner("var button=d.querySelector('[data-plant-configure]');if(!button||button.disabled)return 'WAIT';button.click();return 'CONFIGURE';"),
+    "the plant's Settings",
+    () => inner("var button=d.querySelector('.side .button[data-action=settings]');if(!button||button.disabled)return 'WAIT';button.click();return 'CONFIGURE';"),
     (value) => value === "CONFIGURE",
     10_000
   );
@@ -390,4 +385,19 @@ export async function pollValue<T>(
     await sleep(100);
   }
   throw new Error(`Timed out waiting for ${label}: ${String(value)}`);
+}
+
+/** What the project's file holds of its plants, as Rust's `plant.read` answers it. */
+export function readPlants(workspace: string): Record<string, unknown> {
+  const answer = execFileSync(
+    requiredEnvironment("ST_RUNTIME_TEST_BIN"),
+    ["plant", "serve", "--project", workspace],
+    {
+      encoding: "utf8",
+      input: `${JSON.stringify({ id: 1, type: "plant.read", params: { contract: "trust.plant", schema_version: 1 } })}\n`,
+    }
+  );
+  const { ok, result, error } = JSON.parse(answer) as { ok: boolean; result: Record<string, unknown>; error?: string };
+  if (!ok) throw new Error(`plant.read: ${error}`);
+  return result;
 }

@@ -214,6 +214,57 @@ fn the_editor_refuses_a_write_for_the_programs_reason() {
     assert_eq!(answer(&editor, "Main.Limit"), constant);
 }
 
+/// A program whose globals the configuration and its resource declare, as most projects do.
+const CONFIGURED: &str = "
+PROGRAM Main
+VAR_EXTERNAL
+    Speed : REAL;
+    Rate : INT;
+END_VAR
+    Speed := Speed + 0.1;
+    Rate := Rate + 1;
+END_PROGRAM
+
+CONFIGURATION Plant
+VAR_GLOBAL
+    Speed : REAL := 1.5;
+END_VAR
+VAR_GLOBAL CONSTANT
+    Limit : INT := 10;
+END_VAR
+RESOURCE Line ON PLC
+    VAR_GLOBAL
+        Rate : INT;
+    END_VAR
+    TASK Fast (INTERVAL := T#10ms, PRIORITY := 1);
+    PROGRAM Main WITH Fast : Main;
+END_RESOURCE
+END_CONFIGURATION
+";
+
+/// A path names a global by its own name, wherever it is declared (§7 item 2). Catches the editor that
+/// said of every global of a configuration that it is not declared yet, so that a project whose display
+/// works opened with an error on each value.
+#[test]
+fn a_global_of_the_configuration_is_named_as_the_program_names_it() {
+    let paths = ["Speed", "Limit", "Rate"];
+    let differences = differences(CONFIGURED, &paths, Dialect::Iec);
+    assert!(differences.is_empty(), "{differences:#?}");
+
+    let editor = editor(CONFIGURED, Dialect::Iec);
+    assert_eq!(answer(&editor, "Speed"), Some(None));
+    assert_eq!(answer(&editor, "rate"), Some(None));
+    assert_eq!(
+        answer(&editor, "Limit"),
+        Some(Some("is a constant".to_string()))
+    );
+    let speed = editor.resolve("Speed").expect("the global");
+    assert_eq!(
+        (speed.path.as_str(), speed.type_name.as_str()),
+        ("Speed", "REAL")
+    );
+}
+
 /// A block and a class with a member in every section and of every access, and a program that
 /// calls the block with its in-out.
 const ACCESS: &str = "

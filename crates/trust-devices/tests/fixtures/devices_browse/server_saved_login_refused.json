@@ -1,0 +1,60 @@
+{
+  "again": {
+    "emphasis": "secondary",
+    "enabled": true,
+    "id": "read_again",
+    "label": "Read again",
+    "op": {
+      "kind": "ui",
+      "ui": {
+        "kind": "open",
+        "pane": {
+          "kind": "browse",
+          "request": {
+            "kind": "symbols",
+            "open": [],
+            "seq": 3,
+            "session": "dc-golden",
+            "source": {
+              "connection": "endpoint:line:opcua_client",
+              "connection_name": "Boiler house"
+            },
+            "trust_server_certificate": false
+          }
+        }
+      }
+    }
+  },
+  "close_label": "Close",
+  "id": "browse",
+  "kind": "nodes",
+  "loading": false,
+  "parts": [
+    {
+      "error": {
+        "actions": [
+          {
+            "emphasis": "secondary",
+            "enabled": true,
+            "id": "settings",
+            "label": "Settings",
+            "op": {
+              "kind": "ui",
+              "ui": {
+                "find": "password",
+                "item": "endpoint:line:opcua_client",
+                "kind": "settings"
+              }
+            }
+          }
+        ],
+        "detail": "The saved login does not open it. Change it in the settings.",
+        "title": "Boiler house asks for a login"
+      },
+      "id": "0",
+      "nodes": []
+    }
+  ],
+  "subtitle": "Boiler house",
+  "title": "Choose variables"
+}

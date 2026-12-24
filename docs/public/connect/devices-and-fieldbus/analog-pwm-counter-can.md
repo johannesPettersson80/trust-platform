@@ -6,6 +6,10 @@ runtime's own hardware: on a chip a pin or a peripheral (`GPIO2`, `TWAI0`), on
 Linux a kernel device and channel. macOS and Windows have no such hardware and
 refuse these drivers when the runtime starts, with the reason.
 
+In VS Code, choose **Add device** on the runtime in
+[Devices & Connections](../communication-panel.md). The form offers the channels and the CAN
+interfaces that the runtime's own computer has.
+
 ## What to verify first
 
 - every `line` names hardware this runtime has: a pin of the chip, or a Linux
@@ -31,6 +35,10 @@ refuse these drivers when the runtime starts, with the reason.
 A misspelt key, a second use of a line, or two entries of one list that share a
 byte are refused before the runtime starts, with the key, for example
 `pwm: outputs[1].frequency_hz: must be an integer from 1 to 1000000, not 0`.
+
+A line may wait for its variable. The program runs, what an input reads goes
+nowhere, and an output stays at 0 until a variable of the program has the
+address.
 
 ## On an ESP32-C6
 

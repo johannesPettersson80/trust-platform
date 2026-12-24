@@ -9,7 +9,7 @@ use trust_runtime::control::offline_comm_apply_json;
 
 use super::add::library;
 use crate::panes::forms::{
-    coerce_submission, connection_form, Catalog, CatalogProtocol, FormInputs,
+    coerce_change, coerce_submission, connection_form, At, Catalog, CatalogProtocol, FormInputs,
 };
 use crate::test_project::{runtime_toml, TempFolder};
 use crate::view::types::{FieldError, FieldKind, ItemId, ListEditor, RuntimeRef};
@@ -34,7 +34,15 @@ fn editor(catalog: &Catalog, protocol: &str, list: &str) -> ListEditor {
         catalog,
         runtime: &runtime,
         runtime_choices: &[],
-        reachable: true,
+        only_there: false,
+        at: At {
+            simulator: false,
+            system: "linux",
+            ..At::default()
+        },
+        update: None,
+        asks: true,
+        used: "",
         prefill: None,
         connection: None,
     };
@@ -56,10 +64,16 @@ fn object(value: Value) -> Map<String, Value> {
 }
 
 fn refused(field: &str, message: &str) -> Result<Map<String, Value>, Vec<FieldError>> {
-    Err(vec![FieldError {
-        field: field.to_owned(),
-        message: message.to_owned(),
-    }])
+    refused_all(&[(field, message)])
+}
+
+/// The refusal of several fields at once, so that nobody corrects them one by one.
+fn refused_all(fields: &[(&str, &str)]) -> Result<Map<String, Value>, Vec<FieldError>> {
+    let error = |(field, message): &(&str, &str)| FieldError {
+        field: (*field).to_owned(),
+        message: (*message).to_owned(),
+    };
+    Err(fields.iter().map(error).collect())
 }
 
 /// What the runtime says of the parameters `params` of `protocol`: `Ok` when its configuration
@@ -109,8 +123,8 @@ fn allowed_client_item_round_trips_and_the_parser_accepts_it() {
         shown,
         [
             ("ams_net_id", "AMS Net ID", vec![]),
-            ("source_ip", "Source IP", vec!["source_cidr"]),
-            ("source_cidr", "Source CIDR", vec!["source_ip"]),
+            ("source_ip", "IP address", vec!["source_cidr"]),
+            ("source_cidr", "Network", vec!["source_ip"]),
         ]
     );
     let ads_server = protocol(&catalog, "ads_server");
@@ -126,12 +140,15 @@ fn allowed_client_item_round_trips_and_the_parser_accepts_it() {
     let mut client = clients.item_template.clone();
     assert_eq!(
         submit(json!([client]), false),
-        refused("clients", "AMS Net ID is required.")
+        refused_all(&[
+            ("clients[0].ams_net_id", "Enter a value for AMS Net ID."),
+            ("clients[0].source_ip", "Enter IP address or Network."),
+        ])
     );
     client["ams_net_id"] = json!("5.23.91.12.1.1");
     assert_eq!(
         submit(json!([client]), false),
-        refused("clients", "Enter Source IP or Source CIDR.")
+        refused("clients[0].source_ip", "Enter IP address or Network.")
     );
     client["source_ip"] = json!("192.168.10.50");
     let params = submit(json!([client]), false).expect("a filled-in client");
@@ -153,7 +170,10 @@ fn allowed_client_item_round_trips_and_the_parser_accepts_it() {
                        "source_cidr": "192.168.10.0/24" });
     assert_eq!(
         submit(json!([both]), false),
-        refused("clients", "Enter only one of Source IP and Source CIDR.")
+        refused(
+            "clients[0].source_ip",
+            "Enter only one of IP address and Network."
+        )
     );
     assert!(runtime_validates("ads_server", &form(json!([both]), false)).is_err());
     let neither = json!({ "ams_net_id": "5.23.91.12.1.1" });
@@ -186,12 +206,15 @@ fn wan_write_rule_item_round_trips_and_the_parser_accepts_it() {
     let mut rule = rules.item_template.clone();
     assert_eq!(
         submit(json!([rule])),
-        refused("wan_allow_write", "Action is required.")
+        refused_all(&[
+            ("wan_allow_write[0].action", "Enter a value for Action."),
+            ("wan_allow_write[0].target", "Enter a value for Target."),
+        ])
     );
     rule["action"] = json!("cfg_apply");
     assert_eq!(
         submit(json!([rule])),
-        refused("wan_allow_write", "Target is required.")
+        refused("wan_allow_write[0].target", "Enter a value for Target.")
     );
     assert!(
         runtime_validates("runtime_cloud", &form(json!([rule]))).is_err(),
@@ -251,18 +274,31 @@ fn link_transport_item_round_trips_and_the_parser_accepts_it() {
     let mut link = transports.item_template.clone();
     assert_eq!(
         submit(json!([link])),
-        refused("link_transports", "Source is required.")
+        refused_all(&[
+            ("link_transports[0].source", "Enter a value for Source."),
+            ("link_transports[0].target", "Enter a value for Target."),
+            (
+                "link_transports[0].transport",
+                "Enter a value for Transport."
+            ),
+        ])
     );
     link["source"] = json!("line-1");
     link["target"] = json!("line-2");
     assert_eq!(
         submit(json!([link])),
-        refused("link_transports", "Transport is required.")
+        refused(
+            "link_transports[0].transport",
+            "Enter a value for Transport."
+        )
     );
     link["transport"] = json!("carrier-pigeon");
     assert_eq!(
         submit(json!([link])),
-        refused("link_transports", "Choose a listed value for Transport.")
+        refused(
+            "link_transports[0].transport",
+            "Choose one of the listed values for Transport."
+        )
     );
     assert!(
         runtime_validates("runtime_cloud", &form(json!([link]))).is_err(),
@@ -320,4 +356,119 @@ fn cpu_index_item_round_trips_and_the_parser_accepts_it() {
         "the items round-trip as numbers"
     );
     assert_eq!(runtime_validates("realtime_t0", &params), Ok(()));
+}
+
+/// `[[io.drivers]]` of `can` (specification 11 §6.5): a message is entered as the manual of a device
+/// writes it, `0x181`, and its number stands in the file. Catches a form that saves the text, which
+/// the driver refuses, one that sends an empty optional number, and an error that does not say which
+/// of five values it is about.
+#[test]
+fn a_can_message_is_entered_as_the_manual_of_a_device_writes_it() {
+    let catalog = catalog();
+    let messages = editor(&catalog, "can", "receive");
+    let property = |key: &str| {
+        messages
+            .properties
+            .iter()
+            .find(|property| property.key == key)
+            .unwrap_or_else(|| panic!("the property {key}"))
+    };
+    assert_eq!(property("id").kind, FieldKind::Number);
+    assert_eq!(property("id").placeholder.as_deref(), Some("0x181"));
+    assert_eq!(property("extended").kind, FieldKind::Boolean);
+    assert_eq!(
+        messages.item_template["length"], "8",
+        "nearly every message"
+    );
+
+    let can = protocol(&catalog, "can");
+    let submit = |message: &Value| {
+        coerce_submission(
+            can,
+            &object(json!({ "line": "can0", "bitrate": "500000", "receive": [message] })),
+        )
+    };
+    let mut message = messages.item_template.clone();
+    assert_eq!(
+        submit(&message),
+        refused_all(&[
+            ("receive[0].id", "Enter a value for Message ID."),
+            ("receive[0].address", "Enter a value for First input."),
+        ])
+    );
+    message["id"] = json!("0x181");
+    message["address"] = json!("%IB16");
+    let params = submit(&message).expect("a filled-in message");
+    assert_eq!(
+        params["receive"],
+        json!([{ "id": 385, "address": "%IB16", "length": 8 }])
+    );
+    assert_eq!(params["bitrate"], json!(500_000));
+    assert_eq!(runtime_validates("can", &params), Ok(()));
+
+    message["extended"] = json!(true);
+    message["timeout_ms"] = json!(" 100 ");
+    let params = submit(&message).expect("a message with everything");
+    assert_eq!(params["receive"][0]["extended"], json!(true));
+    assert_eq!(params["receive"][0]["timeout_ms"], json!(100));
+    assert_eq!(runtime_validates("can", &params), Ok(()));
+
+    message["length"] = json!("eight");
+    assert_eq!(
+        submit(&message),
+        refused("receive[0].length", "Enter a whole number for Bytes.")
+    );
+}
+
+/// The bit rates of a CAN bus are a choice whose value is a number in the file. Catches a rate that
+/// is saved as text, and one that no bus runs at.
+#[test]
+fn a_number_with_choices_is_one_of_them() {
+    let catalog = catalog();
+    let can = protocol(&catalog, "can");
+    let submit = |rate: Value| {
+        coerce_submission(can, &object(json!({ "line": "can0", "bitrate": rate })))
+            .map(|params| params["bitrate"].clone())
+    };
+    assert_eq!(submit(json!("250000")), Ok(json!(250_000)));
+    assert_eq!(submit(json!(1_000_000)), Ok(json!(1_000_000)));
+    for rate in [json!("123456"), json!(""), json!("fast")] {
+        assert_eq!(
+            submit(rate).expect_err("no rate of a bus")[0].message,
+            "Choose one of the listed values."
+        );
+    }
+}
+
+/// Specification 25 §5.14: "A value that has no name, as a project from before 23 December 2026 has it, may stay
+/// without one when the form changes something else", but a new or changed one needs its name. The page sends an
+/// empty text for the name that is not there. Catches a new address that is refused because of old values, and a
+/// nameless value that slips in with them.
+#[test]
+fn a_value_that_has_no_name_may_stay_without_one() {
+    let catalog = catalog();
+    let modbus = protocol(&catalog, "modbus_tcp");
+    let old = json!({ "function": "read_holding_registers", "address": 4, "data_type": "i16", "image_offset": 8 });
+    let stored = object(json!({ "address": "192.168.1.50:502", "input_points": [old] }));
+    let shown = |register: i32| {
+        let mut item = old.clone();
+        item["name"] = json!("");
+        item["address"] = json!(register);
+        item
+    };
+    let submit = |points: Value| {
+        let form = object(json!({ "address": "192.168.1.51:502", "input_points": points }));
+        coerce_change(modbus, &form, &stored)
+    };
+    let params = submit(json!([shown(4)])).expect("only the address is another one");
+    assert_eq!(
+        Value::Object(params),
+        json!({ "address": "192.168.1.51:502", "input_points": [old] })
+    );
+    for changed in [json!([shown(5)]), json!([shown(4), shown(9)])] {
+        let at = changed.as_array().map_or(0, Vec::len) - 1;
+        let refused = submit(changed).expect_err("a value without a name");
+        let fields: Vec<String> = refused.into_iter().map(|error| error.field).collect();
+        assert_eq!(fields, [format!("input_points[{at}].name")]);
+    }
 }

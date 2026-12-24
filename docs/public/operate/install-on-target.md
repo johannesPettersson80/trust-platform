@@ -34,32 +34,30 @@ The install checks all of this before it writes anything, and says what is missi
 
 ## Install From VS Code
 
-1. In the **truST** side panel, open **Devices & Connections** and click **Search for devices**.
-   Find the computer by name and address on the canvas, then choose **Add host**.
-   If it is missing, choose **Edit**, then **+** outside the computer frames and **Add computer by address**.
-   Include `:<port>` for a nonstandard SSH port.
-2. Check that the computer appears beside **This computer**. Adding it
-   saves it in this workspace without signing in or installing software. Existing programs appear automatically. To install another,
-   choose **Edit**, click the empty **+** inside that computer and choose **Install a runtime**. The installer uses that computer's address.
-3. Type the user name on that computer, such as `pi` or `debian`, and a name for the runtime. An
+1. Open [Devices & Connections](../connect/communication-panel.md) and choose **Search for devices**.
+   Choose **Install truST** on the computer. If it is missing, choose **Add**, then **truST runtime** and
+   **Another device**, and type its address, with `:<port>` for a nonstandard SSH port. truST finds that
+   no runtime is there yet and goes on.
+2. Type the user name on that computer, such as `pi` or `debian`, and a name for the runtime. An
    empty name gives `plc`.
-4. At the first connection VS Code shows the computer's host-key fingerprint. Compare it with the
+3. At the first connection VS Code shows the computer's host-key fingerprint. Compare it with the
    computer's own, which `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints on it, and choose
    **Trust and sign in**.
-5. Type the user's password when VS Code asks for it. truST uses it to sign in and for `sudo` during
+4. Type the user's password when VS Code asks for it. truST uses it to sign in and for `sudo` during
    this install only, and keeps it nowhere. It then adds its own key to that user, so that an
    update and a removal sign in without the password. Where that user's `sudo` asks for a
    password, they still ask for it, for `sudo` only.
 
-A notification shows each step: connecting, signing in, checking the computer, getting and sending
-the package, installing, starting the service and waiting for the runtime to answer. An install
-cannot be cancelled once it runs, because a stopped install would leave the computer half changed.
+The computer shows each step on the canvas: connecting, signing in, checking the computer, getting
+and sending the package, installing, starting the service and waiting for the runtime to answer. An
+install cannot be cancelled once it runs, because a stopped install would leave the computer half
+changed. If it fails, the computer says why and offers **Try again**.
 
-The runtime appears inside the computer you selected. To install another runtime there,
-use the next empty **+** inside that computer and give the new runtime a different name. To connect a runtime that already
-exists, choose **Edit**, click **+** inside the computer and choose **Connect existing runtime**.
-The Command Palette also offers **truST: Install truST on a Computer over SSH…**. VS Code keeps the runtime's control token in its secret storage and trusts the runtime's
-certificate, so the first connection has no warning.
+Then the runtime stands in its computer. VS Code keeps its control token in its secret storage and
+trusts its certificate, so **Connect** has nothing more to ask.
+
+A computer can have several runtimes, each with a program of its own. Choose **Add runtime** in the head of
+the computer to install another one under a different name.
 
 To run your program there, choose the runtime as the target in the truST side panel, connect, and
 press **Download**. VS Code builds the project for the computer's CPU and installs it. Press

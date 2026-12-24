@@ -1,0 +1,107 @@
+{
+  "again": {
+    "emphasis": "secondary",
+    "enabled": true,
+    "id": "read_again",
+    "label": "Read again",
+    "op": {
+      "kind": "ui",
+      "ui": {
+        "kind": "open",
+        "pane": {
+          "kind": "browse",
+          "request": {
+            "kind": "symbols",
+            "open": [],
+            "seq": 3,
+            "session": "dc-golden",
+            "source": {
+              "connection_name": "Boiler house",
+              "found": "found:1",
+              "protocol": "opcua_client",
+              "runtime": "runtime:line",
+              "target": {
+                "certificate_sha256": "0123456789abcdef",
+                "endpoint_url": "opc.tcp://192.168.10.5:4840"
+              }
+            },
+            "trust_server_certificate": false
+          }
+        }
+      }
+    }
+  },
+  "close_label": "Close",
+  "id": "browse",
+  "kind": "nodes",
+  "loading": false,
+  "parts": [
+    {
+      "error": {
+        "actions": [
+          {
+            "emphasis": "primary",
+            "enabled": true,
+            "id": "sign_in",
+            "label": "Sign in",
+            "op": {
+              "first": {
+                "action": "browse.sign_in",
+                "kind": "rust",
+                "payload": {
+                  "endpoint_url": "opc.tcp://192.168.10.5:4840",
+                  "pane": "browse"
+                }
+              },
+              "kind": "followed",
+              "then": {
+                "kind": "ui",
+                "ui": {
+                  "kind": "open",
+                  "pane": {
+                    "kind": "browse",
+                    "request": {
+                      "kind": "symbols",
+                      "open": [],
+                      "seq": 3,
+                      "session": "dc-golden",
+                      "source": {
+                        "connection_name": "Boiler house",
+                        "found": "found:1",
+                        "protocol": "opcua_client",
+                        "runtime": "runtime:line",
+                        "target": {
+                          "certificate_sha256": "0123456789abcdef",
+                          "endpoint_url": "opc.tcp://192.168.10.5:4840"
+                        }
+                      },
+                      "trust_server_certificate": false
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "detail": "Sign in with a user that may read its variables.",
+        "fields": [
+          {
+            "id": "username",
+            "label": "User name",
+            "secret": false
+          },
+          {
+            "id": "password",
+            "label": "Password",
+            "secret": true
+          }
+        ],
+        "title": "Boiler house asks for a login"
+      },
+      "id": "0",
+      "nodes": []
+    }
+  ],
+  "subtitle": "Boiler house",
+  "title": "Choose variables"
+}

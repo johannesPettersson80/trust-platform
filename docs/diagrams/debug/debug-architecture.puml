@@ -235,7 +235,9 @@ end note
 package "trust-runtime-client\n(the one control client, spec 11 6.8.0b)" as oneClient #PaleTurquoise {
     component "ControlClient::open / send\n(waits of 6.8.1, strict response id,\nversion check as request 0)" as controlClient
     component "Transports: a local socket,\ntcp, tls (the certificate trusted\nby its sum) and a serial port" as clientTransports
+    component "Lender (lent_link.rs)\nlends the connection that a program\nkeeps to a chip, which serves one\nclient at a time (spec 34 PORT-05)" as lender
     controlClient --> clientTransports
+    controlClient --> lender : another program\nhas the chip
 }
 
 ' ============================================================
@@ -344,8 +346,9 @@ note right of debugReplies
 end note
 
 remoteSession -down-> controlClient : attach: one connection
-remoteStop -down-> controlClient : its own connection
-remoteIo -down-> controlClient : its own connection
+remoteStop -down-> remoteSession : asks on the\nattach's connection
+remoteIo -down-> remoteSession : asks on the\nattach's connection
+lender -up-> remoteSession : relays a request of\nanother truST program
 clientTransports -down-> controlServer : JSON lines (debug.*)
 controlBridge -down-> controlServer : JSON IPC (debug.*)
 

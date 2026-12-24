@@ -11,7 +11,19 @@ pub const SEARCH_SCHEMA_VERSION: u32 = 1;
 
 /// A row of the source table: the IDs that `only` names, that `sources` reports, and the
 /// protocol of a result.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceId {
     /// truST runtimes.
@@ -101,9 +113,9 @@ pub enum SearchState {
 pub enum SourceState {
     /// Still running.
     Searching,
-    /// Finished before the search ended.
+    /// Finished: it asked everything that it asks, and listened until the search ended if it listens.
     Found,
-    /// Still running when the deadline passed; its results so far are kept.
+    /// It had more to ask when the deadline passed; its results so far are kept.
     TimedOut,
     /// Still running when the search was cancelled; its results so far are kept.
     Cancelled,

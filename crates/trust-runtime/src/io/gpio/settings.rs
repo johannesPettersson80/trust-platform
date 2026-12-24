@@ -21,9 +21,9 @@ pub(super) const BACKEND: [Choice; 2] = [
 /// What a line of an entry is (specification 11 §6.5; specification 34 TARGET-01).
 const LINE: &str = "The line's number, 0 to 4294967295, such as `17` for GPIO17 on a Raspberry \
                     Pi; a project for a microcontroller may give the name of one of its pins \
-                    instead, as text such as `\"PD12\"`, which a computer refuses. An entry gives \
-                    it or its older name `pin`, and no other entry of the driver uses the same \
-                    line.";
+                    instead, as text such as `\"GPIO18\"` or `\"PD12\"`, which a computer refuses. An \
+                    entry gives it or its older name `pin`, and no other entry of the driver uses \
+                    the same line.";
 /// What an entry's `pin` is.
 const PIN: &str = "An older name for `line`, read only where the entry has no `line`.";
 
@@ -117,8 +117,8 @@ fn entry(direction: &str) -> Value {
         "required": ["address", "line"],
         "properties": {
             "address": { "type": "string", "description": address },
-            "line": { "type": "integer", "description": LINE },
-            "pin": { "type": "integer", "description": PIN },
+            "line": { "anyOf": [{ "type": "integer" }, { "type": "string" }], "description": LINE },
+            "pin": { "anyOf": [{ "type": "integer" }, { "type": "string" }], "description": PIN },
             "invert": { "type": "boolean", "description": invert }
         }
     });

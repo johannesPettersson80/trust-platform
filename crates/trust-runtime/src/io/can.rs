@@ -279,6 +279,11 @@ impl IoDriver for CanDriver {
         let _ = self.write_outputs(outputs);
     }
 
+    /// Without a message there is nothing to read or write.
+    fn is_idle(&self) -> bool {
+        self.exchange.is_empty()
+    }
+
     /// The more severe of the input and the output path's health, the output path's on a tie.
     fn health(&self) -> IoDriverHealth {
         if health_severity(&self.input) > health_severity(&self.output) {

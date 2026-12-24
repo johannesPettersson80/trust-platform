@@ -1,5 +1,7 @@
 //! Test shell orchestration only; the real dependency policy runs in the batch.
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
+use std::{fs, path::PathBuf, process::Command};
+
+use trust_test_support::program::write_program;
 
 struct Fixture(PathBuf);
 impl Drop for Fixture {
@@ -71,9 +73,7 @@ fi
             "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$SLEEP_LOG\"\n",
         ),
     ] {
-        let path = root.join("bin").join(name);
-        fs::write(&path, body).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&root.join("bin").join(name), body);
     }
     Fixture(root)
 }
@@ -365,9 +365,8 @@ fn cached_ci_tools_are_replaced_by_the_selected_versions() {
         let fixture = fixture();
         let cargo_bin = fixture.0.join(".cargo/bin");
         fs::create_dir_all(&cargo_bin).unwrap();
-        let cargo = cargo_bin.join("cargo");
-        fs::write(
-            &cargo,
+        write_program(
+            &cargo_bin.join("cargo"),
             r#"#!/bin/sh
 if [ "$1" = install ]; then
   printf '%s\n' "$4" > "$HOME/$2-version"
@@ -377,16 +376,11 @@ else
   exit 19
 fi
 "#,
-        )
-        .unwrap();
-        fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
-        let wasm_pack = cargo_bin.join("wasm-pack");
-        fs::write(
-            &wasm_pack,
+        );
+        write_program(
+            &cargo_bin.join("wasm-pack"),
             "#!/bin/sh\nprintf 'wasm-pack %s\\n' \"$(cat \"$HOME/wasm-pack-version\")\"\n",
-        )
-        .unwrap();
-        fs::set_permissions(&wasm_pack, fs::Permissions::from_mode(0o755)).unwrap();
+        );
         for (tool, _) in expected {
             fs::write(fixture.0.join(format!("{tool}-version")), "0.0.1\n").unwrap();
         }

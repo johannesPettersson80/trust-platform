@@ -48,10 +48,7 @@ fn poison<T>(mutex: &Arc<Mutex<T>>) {
 }
 
 fn driver(name: &str, health: IoDriverHealth) -> IoDriverStatus {
-    IoDriverStatus {
-        name: SmolStr::new(name),
-        health,
-    }
+    IoDriverStatus::new(name, health)
 }
 
 #[test]

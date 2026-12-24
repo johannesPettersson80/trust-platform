@@ -6,6 +6,10 @@ mod ads_handlers;
 mod audit;
 mod auth;
 mod comm_handlers;
+pub(crate) use comm_handlers::replace_files;
+pub use comm_handlers::{
+    allow_address, restore_project_client_logins, with_declarations, write_project_files,
+};
 mod config_handlers;
 mod connectors_handlers;
 mod controller_handlers;
@@ -60,10 +64,11 @@ use serde::Deserialize;
 use serde_json::json;
 use smol_str::SmolStr;
 
-pub use self::ads_handlers::AdsDoctorJobStore;
+pub use self::ads_handlers::{AdsDoctorJobStore, ADS_DECLARATIONS};
 pub use self::controller_handlers::ControllerParameterService;
 pub use self::deployment_hold::DeploymentHoldHandle;
 pub use self::experiment_handlers::ControlExperimentService;
+pub use self::fleet_handlers::host::host_board;
 pub use self::local::LocalControl;
 pub use self::plant_service::PlantControlService;
 use self::policy::required_role_for_control_request;
@@ -187,6 +192,12 @@ pub fn offline_comm_schema_json(
     comm_handlers::static_comm_schema_value(params)
 }
 
+/// Whether this connection is an I/O driver stored in io.toml.
+#[must_use]
+pub fn is_io_protocol(protocol: &str) -> bool {
+    comm_handlers::protocol_to_driver(protocol).is_some()
+}
+
 /// Whether a `comm.apply` of `protocol` keeps a stored secret where its parameters give the marker
 /// `<redacted>` ([`crate::security::SECRET_MARKER`]): an `io.toml` driver's instance does, by the
 /// rules of the I/O configuration routes, so that the marker bears no secret there; a protocol that
@@ -194,7 +205,7 @@ pub fn offline_comm_schema_json(
 /// mutation and security).
 #[must_use]
 pub fn comm_apply_keeps_stored_secrets(protocol: &str) -> bool {
-    comm_handlers::protocol_to_driver(protocol).is_some()
+    is_io_protocol(protocol)
 }
 
 /// Apply a communication setup change directly to project files.
@@ -234,6 +245,12 @@ pub fn offline_ads_import_symbols_json(
     params: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     ads_handlers::import_symbols_from_params(project_root, params)
+}
+
+/// Create a TwinCAT route from this computer without a running runtime, as the `ads.route_add` control
+/// request does for the computer of a runtime (specification 25 §5.4). The login is kept nowhere.
+pub fn offline_ads_route_add_json(params: serde_json::Value) -> Result<serde_json::Value, String> {
+    ads_handlers::add_route(params).map_err(|refusal| refusal.message)
 }
 
 /// Run a communication `comm.test` request from this host without a running runtime.
@@ -369,6 +386,9 @@ pub struct ControlState {
     pub experiments: ControlExperimentService,
     pub controllers: ControllerParameterService,
     pub searches: search::SearchService,
+    /// The name of the resource that the process started with. It announces itself, joins the mesh and
+    /// names its servers with it as long as it runs; `program_resource` is the one that `status`
+    /// reports.
     pub resource_name: SmolStr,
     pub runtime_id: SmolStr,
     pub io_health: Arc<Mutex<Vec<IoDriverStatus>>>,
@@ -410,6 +430,16 @@ impl ControlState {
         &self,
     ) -> Option<Arc<trust_runtime_core::native::program::AdmittedImage>> {
         self.debug.program_image()
+    }
+
+    /// The name of the resource whose program the last start loaded, as a chip reports it: the one that
+    /// the process started with until a `restart` loads the program of another project (specification 34
+    /// STATE-08 and §11.2).
+    pub(crate) fn program_resource(&self) -> SmolStr {
+        let settings = self.settings.lock().ok();
+        settings
+            .and_then(|settings| settings.resource_name.clone())
+            .unwrap_or_else(|| self.resource_name.clone())
     }
 
     /// Records that the web listener is bound at `address` and serves the web interface at `url`,

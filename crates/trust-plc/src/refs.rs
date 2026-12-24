@@ -230,7 +230,8 @@ fn load_at<T, A: Plain + Place<T>>(
     })
 }
 
-/// Writes `item` into the variable `value` names, which lies as `A`, with the dereference's checks.
+/// Writes `item` into the variable `value` names, which lies as `A`, with the dereference's checks;
+/// the variables whose addresses overlap its own hold it at once (specification 44 §7.7).
 fn store_at<T, A: Plain + Place<T>>(
     raw: &mut trust_plc_abi::Cx,
     value: &RefValue,
@@ -238,9 +239,10 @@ fn store_at<T, A: Plain + Place<T>>(
     _: Reach,
 ) -> Result<(), Fault> {
     module::with_areas(raw, |raw, areas| {
-        areas
-            .deref::<A>(raw, value)
-            .map(|place| <A as Place<T>>::store(place, item))
+        let place = areas.deref::<A>(raw, value)?;
+        <A as Place<T>>::store(place, item);
+        areas.share(raw, place);
+        Ok(())
     })
 }
 
@@ -253,8 +255,8 @@ fn load_via<T, A: Plain, P: PlaceOf<A, T>>(
     module::with_areas(raw, |raw, areas| areas.deref::<A>(raw, value).map(P::load))
 }
 
-/// Writes `item` into the variable `value` names, which lies as `A`, through `P`, with the
-/// dereference's checks.
+/// Writes `item` into the variable `value` names, which lies as `A`, through `P`, as [`store_at`]
+/// writes one.
 fn store_via<T, A: Plain, P: PlaceOf<A, T>>(
     raw: &mut trust_plc_abi::Cx,
     value: &RefValue,
@@ -262,9 +264,10 @@ fn store_via<T, A: Plain, P: PlaceOf<A, T>>(
     _: Reach,
 ) -> Result<(), Fault> {
     module::with_areas(raw, |raw, areas| {
-        areas
-            .deref::<A>(raw, value)
-            .map(|place| P::store(place, item))
+        let place = areas.deref::<A>(raw, value)?;
+        P::store(place, item);
+        areas.share(raw, place);
+        Ok(())
     })
 }
 

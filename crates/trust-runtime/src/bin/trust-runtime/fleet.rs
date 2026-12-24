@@ -9,10 +9,11 @@ use smol_str::SmolStr;
 use toml_edit::{value, ArrayOfTables, DocumentMut, Item, Table, Value};
 use trust_runtime::bundle_template::{build_io_config_auto, render_io_toml, render_runtime_toml};
 use trust_runtime::config::fleet_manifest::{
-    load_manifest, validate_manifest, validate_runtime_name, FleetManifestRuntime,
+    free_port, load_manifest, validate_manifest, validate_runtime_name, FleetManifestRuntime,
     FleetRuntimeLifecycleResponse, FLEET_MANIFEST_FILE, FLEET_MANIFEST_SCHEMA_VERSION,
 };
 use trust_runtime::control::ControlEndpoint;
+use trust_runtime::new_project::PROJECT_TOML_SOURCE;
 
 use crate::cli::{FleetAction, FleetRuntimeAction, FleetRuntimeTemplateArg};
 
@@ -42,9 +43,10 @@ pub fn run_fleet(action: FleetAction) -> anyhow::Result<()> {
             FleetRuntimeAction::Start {
                 fleet_root,
                 name,
+                restart,
                 json,
             } => {
-                let response = start_runtime(&fleet_root, &name)?;
+                let response = start_runtime(&fleet_root, &name, &restart)?;
                 print_lifecycle_response(response, json)
             }
             FleetRuntimeAction::Stop {
@@ -238,6 +240,11 @@ fn write_runtime_project(
     fs::write(runtime_path.join("io.toml"), io_text)
         .with_context(|| format!("failed to write {}/io.toml", runtime_path.display()))?;
 
+    // The folder lies inside the user's project: without a project file of its own the editor
+    // takes its program for a part of that project.
+    fs::write(runtime_path.join("trust-lsp.toml"), PROJECT_TOML_SOURCE)
+        .with_context(|| format!("failed to write {}/trust-lsp.toml", runtime_path.display()))?;
+
     let src_dir = runtime_path.join("src");
     fs::create_dir_all(&src_dir)
         .with_context(|| format!("failed to create {}", src_dir.display()))?;
@@ -296,16 +303,7 @@ fn select_port(
         return Ok(port);
     }
 
-    for port in start..=u16::MAX {
-        if used.contains(&port) || port == 0 {
-            continue;
-        }
-        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
-            used.insert(port);
-            return Ok(port);
-        }
-    }
-    anyhow::bail!("no free {label} port found from {start}");
+    free_port(start, used).with_context(|| format!("no free {label} port found from {start}"))
 }
 
 fn validate_requested_port(port: u16, used: &BTreeSet<u16>, label: &str) -> anyhow::Result<()> {
@@ -417,6 +415,11 @@ fn print_lifecycle_response(
 ) -> anyhow::Result<()> {
     if json {
         outln!("{}", serde_json::to_string_pretty(&response)?);
+    }
+    if response.failure.is_some() {
+        anyhow::bail!("{}", response.message);
+    }
+    if json {
         return Ok(());
     }
     outln!(
@@ -466,6 +469,13 @@ mod tests {
         assert!(root.join("line_1/io.toml").is_file());
         assert!(root.join("line_1/src/main.st").is_file());
         assert!(root.join("fleet.toml").is_file());
+        // Specification 11 §6.8.3 and specification 14 §7.6: the editor takes a folder for a project
+        // of its own only when it holds a project file. Catches a runtime whose `PROGRAM Main`
+        // collides with the one of the project around it.
+        assert_eq!(
+            fs::read_to_string(root.join("line_1/trust-lsp.toml")).expect("read trust-lsp.toml"),
+            "[project]\ninclude_paths = [\"src\"]\n"
+        );
 
         let runtime_text =
             fs::read_to_string(root.join("line_1/runtime.toml")).expect("read runtime.toml");

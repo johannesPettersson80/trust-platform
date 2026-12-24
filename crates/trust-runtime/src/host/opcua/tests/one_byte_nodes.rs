@@ -123,7 +123,7 @@ fn a_node_of_one_byte_is_read_and_written_as_its_own_type() {
     assert_eq!(read(&wider), Value::Int(127));
 
     let (url, auth) = (&connection.endpoint_url, connection.auth.clone());
-    let found = browse_opcua_client_nodes(&pki, url, connection.security, auth, true, 1, 64);
+    let found = browse_opcua_client_nodes(&pki, url, connection.security, auth, true, None);
     let found = found.expect("the server's nodes").nodes;
     for (node, offered) in [(&offset, "sbyte"), (&mask, "byte")] {
         let node = found.iter().find(|found| found.id == node.to_string());

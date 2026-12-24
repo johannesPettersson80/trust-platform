@@ -9,7 +9,7 @@ pub(crate) mod ads;
 pub(crate) mod ads_ports;
 mod catalog;
 mod cloud_presence;
-mod computer;
+pub(super) mod computer;
 pub(crate) mod ethercat;
 mod find;
 pub(crate) mod gpio;
@@ -24,7 +24,7 @@ pub(crate) mod report;
 pub(crate) mod scope;
 mod serial;
 pub(crate) mod trust_runtimes;
-mod usb;
+pub(super) mod usb;
 
 use std::path::PathBuf;
 use std::sync::Arc;

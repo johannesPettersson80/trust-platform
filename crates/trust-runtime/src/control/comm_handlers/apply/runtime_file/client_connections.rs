@@ -14,6 +14,92 @@ use crate::opcua::{
     OPCUA_CLIENT_USERNAME_AUTH,
 };
 
+/// Restore masked OPC UA credentials under the same server and security
+/// checks as the communication form. A re-entered credential is explicit.
+///
+/// # Errors
+/// A changed destination or login requires fresh credentials.
+pub fn restore_project_client_logins(
+    stored: &str,
+    edited: &mut serde_json::Value,
+) -> Result<(), String> {
+    let Some(entries) = edited
+        .get_mut("connections")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return Ok(());
+    };
+    let previous = stored_connections(Some(stored));
+    for entry in entries {
+        let masked: Vec<_> = ["username", "password"]
+            .into_iter()
+            .filter(|key| entry[*key] == crate::security::SECRET_MARKER)
+            .collect();
+        if masked.is_empty() {
+            continue;
+        }
+        let mut candidate = super::json_to_toml(entry);
+        let connection = candidate
+            .as_table_mut()
+            .ok_or("Check the OPC UA connection.")?;
+        for key in &masked {
+            connection.remove(*key);
+        }
+        keep_login(connection, &previous);
+        for key in masked {
+            let value = connection
+                .get(key)
+                .and_then(Value::as_str)
+                .ok_or("The OPC UA destination or login changed. Enter replacement credentials.")?;
+            entry[key] = value.into();
+        }
+    }
+    Ok(())
+}
+
+/// `target`, the connection that a test or a browse reaches, with the login that the client file of
+/// the project at `project_root` stores for it. The panel never holds a stored login, so it names the
+/// connection and leaves the login out; [`keep_login`]'s rules decide whether the stored one goes to
+/// that server.
+pub(in crate::control::comm_handlers) fn with_stored_login(
+    project_root: Option<&std::path::Path>,
+    target: &serde_json::Value,
+) -> serde_json::Value {
+    let mut target = target.clone();
+    let stored = project_root.and_then(|root| {
+        let runtime = std::fs::read_to_string(root.join("runtime.toml")).ok()?;
+        let runtime = toml::from_str::<Map<String, Value>>(&runtime).ok()?;
+        let file = runtime
+            .get("runtime")
+            .and_then(|runtime| runtime.get("opcua_client"))
+            .and_then(|client| client.get("config_path"))
+            .and_then(Value::as_str)
+            .unwrap_or("opcua_client.toml");
+        let path = super::path_policy::project_sidecar_path(root, file).ok()?;
+        std::fs::read_to_string(path).ok()
+    });
+    let (Some(stored), Some(given)) = (stored, target.as_object_mut()) else {
+        return target;
+    };
+    for key in ["username", "password"] {
+        if given.get(key).and_then(serde_json::Value::as_str)
+            == Some(crate::security::SECRET_MARKER)
+        {
+            given.remove(key);
+        }
+    }
+    let mut candidate = super::json_to_toml(&serde_json::Value::Object(given.clone()));
+    if let Some(connection) = candidate.as_table_mut() {
+        keep_login(connection, &stored_connections(Some(&stored)));
+        for key in ["username", "password"] {
+            if let Some(value) = text(connection, key) {
+                given.insert(key.to_owned(), value.into());
+            }
+        }
+    }
+    target
+}
+
 /// The fact that the topology derives for a connection whose login it never gives: whether a user
 /// name is set.
 const USERNAME_SET: &str = "username_set";
@@ -25,14 +111,33 @@ const USERNAME_SET: &str = "username_set";
 pub(super) fn as_file_connections(connections: &mut [Value], stored: Option<&str>) {
     let stored = stored_connections(stored);
     for connection in connections.iter_mut().filter_map(Value::as_table_mut) {
-        connection.remove(USERNAME_SET);
-        if let Some(points) = connection.get_mut("points").and_then(Value::as_array_mut) {
-            for point in points.iter_mut().filter_map(Value::as_table_mut) {
-                drop_derived_writable(point);
-            }
-        }
+        drop_derived(connection);
         keep_login(connection, &stored);
     }
+}
+
+/// Takes the facts that the fleet topology derives out of `connection`.
+pub(super) fn drop_derived(connection: &mut Map<String, Value>) {
+    connection.remove(USERNAME_SET);
+    if let Some(points) = connection.get_mut("points").and_then(Value::as_array_mut) {
+        for point in points.iter_mut().filter_map(Value::as_table_mut) {
+            drop_derived_writable(point);
+        }
+    }
+}
+
+/// Whether `connection` may keep the password that `saved`, the same connection before a change,
+/// holds: it has a new one, or it goes to the same server, for the same user and with the same
+/// security. One without a saved password has none to keep.
+pub(super) fn keeps_login(
+    connection: &Map<String, Value>,
+    saved: &Map<String, Value>,
+    entered: bool,
+) -> bool {
+    let same = |key: &str| text(connection, key) == text(saved, key);
+    entered
+        || text(connection, "password").is_none()
+        || (same("endpoint_url") && same("username") && same_security(connection, saved))
 }
 
 /// The connections that an Add of `added` writes into the client file whose text is `stored`

@@ -1,10 +1,17 @@
-//! The list (specification 25 §5.14): the same items as the canvas in one table, computers,
-//! runtimes, connections and devices, each in one row. The columns are fixed here; each item fills
-//! the cells it has, and a cell it has no value for stays empty.
+//! The list (specification 25 §5.14): what the canvas draws as one table, each thing in one row: a
+//! device that one connection reaches is that connection's row, as it is its card. The columns are
+//! fixed here; each item fills the cells it has, and a cell it has no value for stays empty.
 
 use std::collections::BTreeMap;
 
-use super::types::{Column, ListCells, ListView};
+use super::branches::Between;
+use super::states;
+use super::types::{
+    Card, Column, Computer, ComputerKind, Device, ListCells, ListRow, ListView, Runtime, Symbol,
+};
+use crate::texts::cards;
+use crate::texts::connections::{self, protocol_name};
+use crate::texts::found::SIMULATED;
 use crate::texts::graph as texts;
 
 /// The item's kind in words.
@@ -30,10 +37,144 @@ pub(crate) const RESPONSE_TIME: &str = "response_time";
 /// Its identity: a computer's host name, a runtime's truST version and platform.
 pub(crate) const IDENTITY: &str = "identity";
 
+/// The table of what the canvas draws: every runtime, then what it offers and what is connected to
+/// it, a computer without a runtime, and at last the systems that several runtimes use.
+pub(crate) fn table(computers: &[Computer], devices: &[Device], between: &Between) -> ListView {
+    let mut rows = Vec::new();
+    for computer in computers.iter().filter(|computer| !computer.hidden) {
+        if computer.runtimes.is_empty() {
+            rows.push(ListRow {
+                item: computer.id.clone(),
+                symbol: Symbol::Computer {
+                    chip: computer.kind == ComputerKind::Chip,
+                },
+                state: computer.reachability.clone(),
+                cells: computer.list.cells.clone(),
+                dimmed: computer.dimmed,
+            });
+        }
+        for runtime in computer.runtimes.iter().filter(|runtime| !runtime.hidden) {
+            rows.push(ListRow {
+                item: runtime.id.clone(),
+                symbol: Symbol::Runtime { icon: runtime.icon },
+                state: runtime.state.clone(),
+                cells: runtime.list.cells.clone(),
+                dimmed: runtime.dimmed,
+            });
+            rows.extend(own_rows(runtime));
+            rows.extend(
+                runtime
+                    .branches
+                    .iter()
+                    .flat_map(|branch| branch.cards.iter().map(move |card| (branch, card)))
+                    .filter(|(_, card)| !card.hidden)
+                    .map(|(branch, card)| {
+                        let mut row = card_row(card, Some(runtime), devices);
+                        if branch.made_up {
+                            let detail = row.cells.entry(DETAIL.to_owned()).or_default();
+                            *detail = texts::joined(&[detail.as_str(), SIMULATED]);
+                        }
+                        row
+                    }),
+            );
+        }
+    }
+    rows.extend(
+        between
+            .shared
+            .iter()
+            .flat_map(|shared| &shared.branch.cards)
+            .filter(|card| !card.hidden)
+            .map(|card| card_row(card, None, devices)),
+    );
+    ListView {
+        rows,
+        ..list_view()
+    }
+}
+
+/// The rows of what belongs to the runtime itself: its built-in I/O and what others reach it by.
+fn own_rows(runtime: &Runtime) -> impl Iterator<Item = ListRow> + '_ {
+    runtime
+        .built_in
+        .iter()
+        .chain(&runtime.services)
+        .filter(|service| !service.hidden)
+        .map(|service| {
+            let mut cells = runtime
+                .connections
+                .iter()
+                .find(|connection| connection.id == service.item)
+                .map(|connection| connection.list.cells.clone())
+                .unwrap_or_default();
+            let kind = if states::is_built_in(&service.protocol) {
+                cards::BUILT_IN.to_owned()
+            } else {
+                protocol_name(&service.protocol)
+            };
+            cells.insert(NAME.to_owned(), service.name.clone());
+            cells.insert(TYPE.to_owned(), kind);
+            cells.remove(DETAIL);
+            ListRow {
+                item: service.item.clone(),
+                symbol: Symbol::Protocol {
+                    protocol: service.protocol.clone(),
+                },
+                state: service.state.clone(),
+                cells,
+                dimmed: service.dimmed,
+            }
+        })
+}
+
+/// The row of a device's card: the facts of its item under the name that the card shows.
+fn card_row(card: &Card, runtime: Option<&Runtime>, devices: &[Device]) -> ListRow {
+    let mut cells = runtime
+        .and_then(|runtime| {
+            runtime
+                .connections
+                .iter()
+                .find(|connection| connection.id == card.item)
+        })
+        .map(|connection| connection.list.cells.clone())
+        .or_else(|| {
+            devices
+                .iter()
+                .find(|device| device.id == card.item)
+                .map(|device| device.list.cells.clone())
+        })
+        .unwrap_or_default();
+    cells.insert(NAME.to_owned(), card.name.clone());
+    cells.insert(TYPE.to_owned(), protocol_name(&card.protocol));
+    cells.insert(STATE.to_owned(), card.state.word.clone());
+    // What every device of a stopped runtime waits for is said once, by the runtime.
+    cells.remove(DETAIL);
+    // A terminal's card says what it has where another card says its address.
+    let (address, has) = match card.position {
+        Some(place) => (Some(connections::at_place(place)), card.address.clone()),
+        None => (card.address.clone(), None),
+    };
+    for (column, value) in [
+        (ADDRESS, address),
+        (DETAIL, card.note.clone().or(has)),
+        (BELONGS_TO, runtime.map(|runtime| runtime.name.clone())),
+    ] {
+        if let Some(value) = value {
+            cells.insert(column.to_owned(), value);
+        }
+    }
+    ListRow {
+        item: card.item.clone(),
+        symbol: card.symbol.clone(),
+        state: card.state.clone(),
+        cells,
+        dimmed: card.dimmed,
+    }
+}
+
 /// The columns, in their order.
 pub(crate) fn list_view() -> ListView {
     let columns = [
-        (KIND, texts::COLUMN_KIND),
         (NAME, texts::COLUMN_NAME),
         (STATE, texts::COLUMN_STATE),
         (ADDRESS, texts::COLUMN_ADDRESS),
@@ -53,6 +194,7 @@ pub(crate) fn list_view() -> ListView {
                 label: label.to_owned(),
             })
             .collect(),
+        rows: Vec::new(),
     }
 }
 
@@ -110,7 +252,7 @@ pub(crate) fn computer_cells(computer: &ComputerCells<'_>) -> ListCells {
             (NAME, Some(computer.name)),
             (STATE, Some(computer.state)),
             (ADDRESS, computer.address),
-            (TYPE, computer.platform),
+            (TYPE, computer.platform.or(Some(word))),
             (BELONGS_TO, computer.network),
             (LAST_SEEN, computer.last_seen),
             (IDENTITY, computer.host_name),
@@ -127,8 +269,6 @@ pub(crate) struct RuntimeCells<'a> {
     pub(crate) state: &'a str,
     /// Its control address.
     pub(crate) address: Option<&'a str>,
-    /// Its kind: the simulator, a runtime on a computer or on a chip.
-    pub(crate) kind: &'a str,
     /// The heading of its computer.
     pub(crate) computer: &'a str,
     /// Its detail.
@@ -152,7 +292,7 @@ pub(crate) fn runtime_cells(runtime: &RuntimeCells<'_>) -> ListCells {
             (NAME, Some(runtime.name)),
             (STATE, Some(runtime.state)),
             (ADDRESS, runtime.address),
-            (TYPE, Some(runtime.kind)),
+            (TYPE, Some(texts::RUNTIME_KIND)),
             (BELONGS_TO, Some(runtime.computer)),
             (DETAIL, Some(runtime.detail)),
             (IDENTITY, Some(identity.as_str())),

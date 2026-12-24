@@ -79,6 +79,9 @@ pub(super) struct Place {
     pub(super) ty: Ty,
     /// Whether `expr` is a reference (`&T`) rather than the storage itself.
     pub(super) is_ref: bool,
+    /// Whether a write of it can change a variable whose address overlaps another one's, which then
+    /// takes what they share (`after_write`; specification 44 §7.7).
+    pub(super) shares: bool,
 }
 
 impl Place {
@@ -570,6 +573,7 @@ impl<'m, 'a> Lowerer<'m, 'a> {
             expr: temp,
             ty,
             is_ref: false,
+            shares: false,
         })
     }
 
@@ -636,6 +640,7 @@ impl<'m, 'a> Lowerer<'m, 'a> {
                         field = member.field()
                     ));
                 }
+                self.after_write(place);
                 Ok(())
             }
             Kind::Array { .. }
@@ -786,15 +791,16 @@ impl<'m, 'a> Lowerer<'m, 'a> {
         // A release image holds the control variable in a local when nothing in the body but the
         // loop can write it, and writes it at the start of each pass, so the variable holds the
         // pass's value wherever the scan can end; a debug image's debugger can write it at any
-        // statement (§6.6).
-        let held = if !self.hooks && self.holds_control(node, &call::ident(&control)) {
-            let local = self.temp();
-            self.line(&format!("let mut {local} = {start};"));
-            Some(local)
-        } else {
-            self.store_scalar(&place, &start);
-            None
-        };
+        // statement, and a write of another variable at its address (§6.6).
+        let held =
+            if !self.hooks && !place.shares && self.holds_control(node, &call::ident(&control)) {
+                let local = self.temp();
+                self.line(&format!("let mut {local} = {start};"));
+                Some(local)
+            } else {
+                self.store_scalar(&place, &start);
+                None
+            };
         self.labels += 1;
         let exit = format!("'l{}", self.labels);
         let next = format!("'n{}", self.labels);

@@ -33,19 +33,46 @@ pub(in crate::control) fn handle_ads_route_add(
     params: Option<serde_json::Value>,
     _state: &ControlState,
 ) -> ControlResponse {
-    let params: RouteAddControlParams = match params {
-        Some(value) => match serde_json::from_value(value) {
-            Ok(parsed) => parsed,
-            Err(error) => return ControlResponse::error(id, format!("invalid params: {error}")),
-        },
-        None => return ControlResponse::error(id, "missing params".into()),
+    let Some(params) = params else {
+        return ControlResponse::error(id, "missing params".into());
     };
+    match add_route(params) {
+        Ok(value) => ControlResponse::ok(id, value),
+        Err(RouteRefusal {
+            message,
+            code: Some(code),
+        }) => ControlResponse::error_with_code(id, message, code),
+        Err(RouteRefusal { message, .. }) => ControlResponse::error(id, message),
+    }
+}
+
+/// Why a route was not created.
+pub(in crate::control) struct RouteRefusal {
+    pub(in crate::control) message: String,
+    code: Option<&'static str>,
+}
+
+impl From<String> for RouteRefusal {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            code: None,
+        }
+    }
+}
+
+/// Creates the route from this computer to the TwinCAT system that `params` names, with the login
+/// that they give, which is kept nowhere.
+pub(in crate::control) fn add_route(
+    params: serde_json::Value,
+) -> Result<serde_json::Value, RouteRefusal> {
+    let params: RouteAddControlParams =
+        serde_json::from_value(params).map_err(|error| format!("invalid params: {error}"))?;
     if !params.channel.permits_credentials() {
-        return ControlResponse::error_with_code(
-            id,
-            "automatic ADS route-add is disabled for this credential channel".to_string(),
-            "untrusted_credential_channel",
-        );
+        return Err(RouteRefusal {
+            message: "automatic ADS route-add is disabled for this credential channel".to_string(),
+            code: Some("untrusted_credential_channel"),
+        });
     }
     let request = RouteAddRequest {
         route_name: params.route_name,
@@ -60,23 +87,17 @@ pub(in crate::control) fn handle_ads_route_add(
     #[cfg(feature = "ads-wire")]
     {
         let mut wire = crate::ads::onboarding::AdsRsOnboardingWire::default();
-        match crate::ads::onboarding::add_route_with_channel_policy(
-            &mut wire,
-            &request,
-            params.channel,
-        ) {
-            Ok(()) => ControlResponse::ok(id, serde_json::json!({ "status": "route_added" })),
-            Err(error) => ControlResponse::error(id, error.to_string()),
-        }
+        crate::ads::onboarding::add_route_with_channel_policy(&mut wire, &request, params.channel)
+            .map_err(|error| error.to_string())?;
+        Ok(serde_json::json!({ "status": "route_added" }))
     }
 
     #[cfg(not(feature = "ads-wire"))]
     {
         let _ = request;
-        ControlResponse::error(
-            id,
-            "automatic ADS route-add needs an ads-wire build".to_string(),
-        )
+        Err("automatic ADS route-add needs an ads-wire build"
+            .to_string()
+            .into())
     }
 }
 

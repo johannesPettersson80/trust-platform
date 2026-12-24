@@ -6,6 +6,7 @@ import { getBinaryPath } from "./binary";
 // Specification 44 §4.6: the toolchain bundle that compiles programs. Rust owns where it lies,
 // its download and its check (`trust-runtime toolchain status|install`); this module asks for the
 // status before a debug launch, starts the install when none is installed, and shows its progress.
+// The bundle that the package carries is installed as soon as a truST project is open.
 
 export const INSTALL_TOOLCHAIN_COMMAND = "trust-lsp.toolchain.install";
 export const INSTALL_TOOLCHAIN_FROM_FILE_COMMAND =
@@ -22,6 +23,7 @@ export interface ToolchainStatus {
 /** One line of `trust-runtime toolchain install --json`. */
 type InstallEvent =
   | { readonly event: "download"; readonly bytes: number; readonly total: number | null }
+  | { readonly event: "unpack"; readonly bytes: number; readonly total: number }
   | { readonly event: "verify" }
   | { readonly event: "installed"; readonly folder: string }
   | { readonly event: "failed"; readonly error: string };
@@ -70,6 +72,45 @@ export function toolchainStatus(
   });
 }
 
+/** The installations that are at work. */
+let working = 0;
+const workingEmitter = new vscode.EventEmitter<void>();
+/** Fires when an installation of the toolchain begins or ends its work. */
+export const onDidChangeToolchainInstall = workingEmitter.event;
+
+/** Whether the toolchain is being installed now, which every Start waits for. */
+export function installingToolchain(): boolean {
+  return working > 0;
+}
+
+/** The installation of what the package carries, which began when the project opened. */
+let preparing: Promise<void> = Promise.resolve();
+
+/**
+ * Installs the bundle that the package carries, so that the first Start finds the compiler there (specification 44
+ * §4.6). Rust decides whether there is anything to do. Its progress stands in the status bar; a failure is left to the
+ * next build, which tries again and says why.
+ */
+export function prepareToolchain(context: vscode.ExtensionContext): Promise<void> {
+  let shown = false;
+  let report: ((event: InstallEvent) => void) | undefined;
+  const finished: Promise<string | undefined> = runInstall(context, ["--carried"], (event) => {
+    if (event.event === "unpack" && !shown) {
+      shown = true;
+      void vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Window, title: "truST: preparing the compiler" },
+        (progress) => {
+          report = reporter(progress);
+          return finished;
+        }
+      );
+    }
+    report?.(event);
+  });
+  preparing = finished.then(() => undefined);
+  return preparing;
+}
+
 /** The `ensureToolchain` that runs now, if any. */
 let ensuring: Promise<boolean> | undefined;
 
@@ -101,6 +142,8 @@ export async function ensureToolchain(
 }
 
 async function checkAndInstall(context: vscode.ExtensionContext): Promise<boolean> {
+  // What the opened project has begun is not begun a second time.
+  await preparing;
   const status = await toolchainStatus(context);
   if (!status) {
     return false;
@@ -119,10 +162,6 @@ export function installToolchain(
   context: vscode.ExtensionContext,
   from?: string
 ): Thenable<boolean> {
-  const args = ["toolchain", "install", "--json"];
-  if (from) {
-    args.push("--from", from);
-  }
   return vscode.window
     .withProgress(
       {
@@ -130,69 +169,104 @@ export function installToolchain(
         title: "Installing the truST toolchain",
         cancellable: true,
       },
-      (progress, token) =>
-        new Promise<string | undefined>((resolve) => {
-          const child = spawn(runtimeBinary(context), args);
-          token.onCancellationRequested(() => child.kill());
-          let failure: string | undefined = "the install stopped";
-          let pending = "";
-          let shown = 0;
-          child.stdout.on("data", (chunk: Buffer) => {
-            pending += chunk.toString();
-            const lines = pending.split("\n");
-            pending = lines.pop() ?? "";
-            for (const line of lines) {
-              let event: InstallEvent;
-              try {
-                event = JSON.parse(line) as InstallEvent;
-              } catch {
-                continue;
-              }
-              switch (event.event) {
-                case "download": {
-                  const mb = Math.floor(event.bytes / 1048576);
-                  if (event.total) {
-                    const percent = Math.floor((event.bytes * 100) / event.total);
-                    progress.report({
-                      message: `${mb} of ${Math.floor(event.total / 1048576)} MB`,
-                      increment: percent - shown,
-                    });
-                    shown = percent;
-                  } else {
-                    progress.report({ message: `${mb} MB` });
-                  }
-                  break;
-                }
-                case "verify":
-                  progress.report({ message: "checking the files" });
-                  break;
-                case "installed":
-                  failure = undefined;
-                  break;
-                case "failed":
-                  failure = event.error;
-                  break;
-              }
-            }
-          });
-          child.on("error", (error) => resolve(error.message));
-          child.on("close", (code) =>
-            resolve(code === 0 ? failure : (failure ?? `exit ${code}`))
-          );
-        })
+      (progress, token) => runInstall(context, from ? ["--from", from] : [], reporter(progress), token)
     )
-    .then(async (failure) => {
+    .then((failure) => {
       if (failure === undefined) {
         vscode.window.showInformationMessage("The truST toolchain is installed.");
         return true;
       }
-      const choice = await vscode.window.showWarningMessage(
-        `The truST toolchain was not installed: ${failure}`,
-        "Install Toolchain from File"
-      );
-      if (choice) {
-        await vscode.commands.executeCommand(INSTALL_TOOLCHAIN_FROM_FILE_COMMAND);
-      }
+      // Nobody has to answer: VS Code hides an unanswered message after a few seconds, and the
+      // Start that waits for this install must end with its reason instead of waiting for ever.
+      void offerInstallFromFile(failure);
       return false;
     });
+}
+
+/** Runs `trust-runtime toolchain install --json` with `options` and passes its events on. Resolves with why it failed,
+ * or with nothing. */
+function runInstall(
+  context: vscode.ExtensionContext,
+  options: string[],
+  told: (event: InstallEvent) => void,
+  token?: vscode.CancellationToken
+): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const child = spawn(runtimeBinary(context), ["toolchain", "install", "--json", ...options]);
+    token?.onCancellationRequested(() => child.kill());
+    let failure: string | undefined = "the install stopped";
+    let atWork = false;
+    let pending = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      pending += chunk.toString();
+      const lines = pending.split("\n");
+      pending = lines.pop() ?? "";
+      for (const line of lines) {
+        let event: InstallEvent;
+        try {
+          event = JSON.parse(line) as InstallEvent;
+        } catch {
+          continue;
+        }
+        if (event.event === "installed") {
+          failure = undefined;
+        } else if (event.event === "failed") {
+          failure = event.error;
+        } else if (!atWork) {
+          atWork = true;
+          working += 1;
+          workingEmitter.fire();
+        }
+        told(event);
+      }
+    });
+    const end = (why: string | undefined): void => {
+      if (atWork) {
+        atWork = false;
+        working -= 1;
+        workingEmitter.fire();
+      }
+      resolve(why);
+    };
+    child.on("error", (error) => end(error.message));
+    child.on("close", (code) => end(code === 0 ? failure : (failure ?? `exit ${code}`)));
+  });
+}
+
+/** Shows how far an installation is in `progress`. */
+function reporter(
+  progress: vscode.Progress<{ message?: string; increment?: number }>
+): (event: InstallEvent) => void {
+  let shown = 0;
+  return (event) => {
+    if (event.event === "verify") {
+      progress.report({ message: "checking the files" });
+    } else if (event.event === "unpack") {
+      const percent = Math.floor((event.bytes * 100) / event.total);
+      progress.report({ message: `${percent}%`, increment: Math.max(0, percent - shown) });
+      shown = percent;
+    } else if (event.event === "download") {
+      const mb = Math.floor(event.bytes / 1048576);
+      if (event.total) {
+        const percent = Math.floor((event.bytes * 100) / event.total);
+        progress.report({
+          message: `${mb} of ${Math.floor(event.total / 1048576)} MB`,
+          increment: percent - shown,
+        });
+        shown = percent;
+      } else {
+        progress.report({ message: `${mb} MB` });
+      }
+    }
+  };
+}
+
+async function offerInstallFromFile(failure: string): Promise<void> {
+  const choice = await vscode.window.showWarningMessage(
+    `The truST toolchain was not installed: ${failure}`,
+    "Install Toolchain from File"
+  );
+  if (choice) {
+    await vscode.commands.executeCommand(INSTALL_TOOLCHAIN_FROM_FILE_COMMAND);
+  }
 }

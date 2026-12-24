@@ -17,6 +17,8 @@ use crate::watchdog::{FaultPolicy, HangAction, RetainMode, WatchdogPolicy};
 
 #[derive(Debug, Clone)]
 pub struct RuntimeSettings {
+    /// `resource.name` of the project whose program the last start loaded; none without a project.
+    pub resource_name: Option<SmolStr>,
     pub cycle_interval: Duration,
     pub execution_backend_source: ExecutionBackendSource,
     pub log_level: SmolStr,
@@ -66,6 +68,7 @@ impl RuntimeSettings {
         simulation: SimulationSettings,
     ) -> Self {
         Self {
+            resource_name: None,
             cycle_interval,
             execution_backend_source: ExecutionBackendSource::Default,
             log_level: base.log_level,
@@ -146,6 +149,7 @@ impl RuntimeSettings {
                 warning: SmolStr::new(""),
             },
         );
+        settings.resource_name = Some(config.resource_name.clone());
         settings.execution_backend_source = config.execution_backend_source;
         settings.watchdog_hang_action = config.watchdog_hang_action;
         settings.event_capacity = config.event_store_capacity();

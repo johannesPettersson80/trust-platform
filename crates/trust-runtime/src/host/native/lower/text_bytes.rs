@@ -124,6 +124,7 @@ impl Lowerer<'_, '_> {
             expr,
             ty: target,
             is_ref: true,
+            shares: self.model.types.reference_shares(target),
         }
     }
 
@@ -136,10 +137,28 @@ impl Lowerer<'_, '_> {
             .map(|(_, reference)| reference.clone())
     }
 
+    /// What follows a write into `place`: the variables whose addresses overlap that of the variable
+    /// written take what they share (`Areas::share`, specification 44 §7.7), and a string's length
+    /// follows the bytes that were written into it. The first is one step with the store: nothing
+    /// that ends the call lies between them.
+    pub(in crate::native) fn after_write(&mut self, place: &Place) {
+        if place.shares {
+            let written = if place.is_overlap_region() {
+                format!("{}.bytes(0, {})", place.expr, self.info(place.ty).size)
+            } else if place.is_overlap_member() {
+                format!("{}.bytes()", place.expr)
+            } else {
+                place.reference()
+            };
+            self.line(&format!("w.areas.share(cx, {written});"));
+        }
+        self.after_text_bytes(place);
+    }
+
     /// After a write into `place`: when a pointer that may name a string's bytes gave the place, the
     /// string's length follows the bytes written (`Areas::bytes_written`), which sets nothing when
     /// the pointer names a variable of its own.
-    pub(super) fn after_write(&mut self, place: &Place) {
+    pub(super) fn after_text_bytes(&mut self, place: &Place) {
         if let Some(reference) = self.bytes_reference(place) {
             let size = self.info(place.ty).size;
             self.line(&format!(

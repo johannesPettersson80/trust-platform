@@ -37,6 +37,34 @@ pub(super) fn start(
     Ok(())
 }
 
+/// Writes the starting value of the variable at `place`, as [`start`] works it out, where one outlives
+/// the call and holds what was last written: whole, and shared with the variables whose addresses
+/// overlap its own in the same step (specification 44 §7.7).
+///
+/// # Errors
+///
+/// As [`start`].
+pub(super) fn write(
+    lowerer: &mut Lowerer<'_, '_>,
+    place: &Place,
+    type_id: TypeId,
+    initializer: Option<&Expr>,
+    name: &str,
+) -> Result<(), NativeError> {
+    let bytes = starting_bytes(lowerer.model, place.ty, type_id, initializer, name)?;
+    let rust = lowerer.info(place.ty).rust.clone();
+    let mut lines = vec![format!("let value: {rust} = <{rust} as Plain>::ZEROED;")];
+    statements(lowerer.model, "value", place.ty, &bytes, 0, &mut lines)?;
+    lowerer.line("{");
+    for line in lines {
+        lowerer.line(&line);
+    }
+    lowerer.line(&format!("Assign::assign(&{}, &value);", place.expr));
+    lowerer.after_write(place);
+    lowerer.line("}");
+    Ok(())
+}
+
 /// The value an input a call leaves out takes, as the Rust argument of its scalar type `ty`: its
 /// default `initializer`, else its type's default (IEC §6.6.1.2.2).
 ///

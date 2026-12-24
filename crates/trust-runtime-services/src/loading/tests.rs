@@ -215,7 +215,7 @@ pub(super) fn record_of(program: &[u8]) -> DeploymentRecord {
 
 /// The complete `TRSTA002` container a transfer of `program` carries. Its sequence is zero: the
 /// device writes its own sequence before the commit.
-pub(super) fn transfer_of(program: &[u8]) -> Vec<u8> {
+pub(crate) fn transfer_of(program: &[u8]) -> Vec<u8> {
     let record = record_of(program).encode().expect("the record encodes");
     encode_image(0, program, &record).expect("the container encodes")
 }

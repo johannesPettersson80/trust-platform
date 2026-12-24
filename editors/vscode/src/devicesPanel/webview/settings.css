@@ -1,0 +1,448 @@
+/* The settings of an item (specification 25 §5.9): a quiet list with the name at the left, the value at the
+   right, and below them the sentence that says what the setting does. */
+
+.settings {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.find-setting {
+  position: relative;
+  display: block;
+}
+
+.find-setting svg {
+  position: absolute;
+  top: 10px;
+  left: 11px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.dc .find-setting .input {
+  padding-left: 33px;
+}
+
+.setting-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.setting-list {
+  overflow: clip;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+}
+
+.setting-list > * + * {
+  border-top: 1px solid var(--line);
+}
+
+/* A line that opens something: a section, an entry, a group. */
+.setting-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 7px 12px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.setting-line:hover {
+  background: var(--raised);
+}
+
+.setting-line:focus-visible,
+.more-settings:focus-visible {
+  outline-offset: -2px;
+}
+
+.setting-line > svg,
+.more-settings > svg {
+  flex: none;
+  color: var(--muted);
+  transition: transform 140ms;
+}
+
+.setting-line[aria-expanded="true"] > svg,
+.more-settings[aria-expanded="true"] > svg:first-child {
+  transform: rotate(90deg);
+}
+
+.setting-label {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--strong);
+  overflow-wrap: anywhere;
+}
+
+.setting-line > .setting-label {
+  flex: none;
+  max-width: 72%;
+}
+
+.setting-summary {
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--muted);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.section-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-left: -7px;
+}
+
+.section-head h3 {
+  font-size: 15px;
+  line-height: 28px;
+}
+
+.section-head p {
+  color: var(--muted);
+}
+
+/* One setting: the name takes the room that the value leaves, and its sentence the whole width. */
+.setting {
+  display: grid;
+  grid-template-columns: minmax(min-content, 1fr) minmax(0, max-content);
+  align-items: center;
+  gap: 4px 14px;
+  min-height: 48px;
+  padding: 8px 12px 9px;
+}
+
+.setting:is([data-kind="text"], [data-kind="secret"]) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 60%);
+}
+
+.setting[data-wide="true"],
+.setting:has(> .setting-value:first-child) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.setting > :is(.setting-help, .setting-details, .field-error, .setting-place, .suggestions) {
+  grid-column: 1 / -1;
+}
+
+/* A name breaks between its words, and the value beside it gives way first. */
+.setting > .setting-label {
+  max-width: 230px;
+  overflow-wrap: break-word;
+}
+
+.setting:is([data-wide="true"], :has(> .setting-value:first-child)) > .setting-label {
+  max-width: none;
+}
+
+.setting > .suggestions {
+  justify-content: flex-end;
+  margin-top: 2px;
+}
+
+/* The button beside the name opens more about it, which stands under the value and its sentence. */
+.setting > .setting-details {
+  order: 1;
+}
+
+.setting-place {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.setting-value {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  min-width: 0;
+}
+
+.setting[data-wide="true"] .setting-value {
+  justify-content: flex-start;
+}
+
+.setting-value .input {
+  flex: 1;
+  min-height: 32px;
+}
+
+.setting[data-kind="choice"] .setting-value select.input {
+  width: auto;
+  max-width: 210px;
+}
+
+.setting[data-kind="number"] .setting-value .input {
+  width: 118px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.setting-value .secret {
+  flex: 1;
+  min-width: 0;
+}
+
+.setting-value .segments {
+  flex-wrap: nowrap;
+}
+
+.setting-value .segments button {
+  min-height: 26px;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+
+.setting-value .unit {
+  flex: none;
+  min-width: 22px;
+  color: var(--muted);
+}
+
+.setting-help,
+.setting-details {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.setting-details {
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+}
+
+.setting-details code {
+  font: 11px var(--mono);
+}
+
+.setting-details p + code {
+  display: block;
+  margin-top: 4px;
+}
+
+.setting-fold-body > .setting-help {
+  padding: 9px 12px 0 24px;
+}
+
+/* The buttons of a line come with the pointer or the keyboard; the names stay calm. */
+.setting :is(.help, .reset),
+.setting-entries .help {
+  width: 24px;
+  height: 24px;
+  opacity: 0;
+}
+
+.setting:is(:hover, :focus-within) :is(.help, .reset),
+.setting-entries:is(:hover, :focus-within) > .setting-label > .help,
+.settings .help[aria-expanded="true"] {
+  opacity: 1;
+}
+
+/* A finger does not hover. */
+@media (hover: none) {
+  .setting :is(.help, .reset),
+  .setting-entries .help {
+    opacity: 1;
+  }
+}
+
+/* The setting that a button led to. */
+[data-sought="true"] {
+  animation: sought 2.6s ease-out;
+}
+
+@keyframes sought {
+  from {
+    background: color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+}
+
+.setting[data-changed="true"] {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.setting[data-invalid="true"] {
+  box-shadow: inset 3px 0 0 var(--error);
+}
+
+.mark-changed {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.mark-problem {
+  flex: none;
+  color: var(--error);
+}
+
+.setting-note {
+  padding: 10px 12px;
+  color: var(--muted);
+}
+
+.secret-saved {
+  display: flex;
+  gap: 14px;
+}
+
+.secret-saved > span {
+  color: var(--muted);
+}
+
+/* The settings that few users need. */
+.more-settings {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  min-height: 28px;
+  margin-top: -6px;
+  padding: 0 8px 0 4px;
+  border: 0;
+  border-radius: 7px;
+  color: var(--muted);
+  background: none;
+  cursor: pointer;
+}
+
+.dc .more-settings:hover {
+  color: var(--strong);
+}
+
+.setting-fold-body > .more-settings {
+  margin: 4px 0 6px 8px;
+}
+
+/* A list, its entries, and what one of them holds. */
+.setting-entries {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 10px 12px 12px;
+}
+
+.setting-entries > .button {
+  align-self: flex-start;
+  margin-top: 9px;
+}
+
+.setting-entries > .setting-label {
+  min-height: 24px;
+}
+
+.setting-entries > .setting-details {
+  margin: 4px 0 6px;
+}
+
+.setting-entries > :is(.setting-fold, .setting) {
+  margin: 0 -12px;
+  border-top: 1px solid var(--line);
+}
+
+.setting-entries > .setting-help + :is(.setting-fold, .setting) {
+  margin-top: 8px;
+}
+
+.setting-name {
+  display: flex;
+  gap: 8px;
+  margin-top: 9px;
+}
+
+.setting-fold-head {
+  display: flex;
+  align-items: center;
+}
+
+.setting-fold-head > .setting-line {
+  flex: 1;
+}
+
+.setting-fold-head > .quiet-icon {
+  margin-right: 8px;
+}
+
+.setting-fold-body {
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--fg) 3%, var(--card));
+}
+
+.setting-fold-body > .setting-list {
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.setting-fold-body > .setting-list > :is(.setting, .setting-entries, .setting-fold) {
+  padding-left: 24px;
+}
+
+.setting-fold-body .setting-fold > .setting-fold-head > .setting-line {
+  padding-left: 0;
+}
+
+/* The changes that wait, and what came of the last save. */
+.save-bar {
+  position: sticky;
+  z-index: 3;
+  bottom: -24px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: auto -20px -24px;
+  padding: 12px 20px 14px;
+  border-top: 1px solid var(--line-strong);
+  background: var(--panel);
+}
+
+.save-bar > p {
+  color: var(--muted);
+}
+
+.save-bar .form-buttons > strong {
+  color: var(--tone);
+}
+
+.problem-link {
+  display: flex;
+  align-items: flex-start;
+  align-self: flex-start;
+  gap: 7px;
+  text-align: left;
+}
+
+.problem-link > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.dc .problem-link {
+  color: var(--error);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .setting-line > svg,
+  .more-settings > svg {
+    transition: none;
+  }
+}

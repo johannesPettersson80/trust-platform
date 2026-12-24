@@ -40,9 +40,8 @@ fn an_online_runtime_without_a_session_is_told_to_connect() {
     );
 }
 
-/// Catches: a runtime that keeps debugging disabled told to Connect again, which changes nothing,
-/// instead of why it has no session: §5.1 names `debug_enabled` under `[runtime.control]` in its
-/// `runtime.toml`.
+/// Catches: a runtime that keeps debugging turned off told to Connect again, which changes nothing, instead
+/// of why it has no session, in the words that `Debug` has for it on every surface (specification 25 §5.1).
 #[test]
 fn a_runtime_that_keeps_debugging_disabled_says_why() {
     let answer = unavailable(json!({
@@ -50,10 +49,10 @@ fn a_runtime_that_keeps_debugging_disabled_says_why() {
         "failure": debug_disabled_at(ENDPOINT),
     }));
     assert_eq!(answer["debugDisabled"], true);
-    let message = answer["message"].as_str().expect("a message");
-    for named in ["debug_enabled", "[runtime.control]", "runtime.toml"] {
-        assert!(message.contains(named), "{message} names {named}");
-    }
+    assert_eq!(
+        answer["message"],
+        "Debugging is turned off on this runtime. Turn on Allow debugging in its settings."
+    );
 }
 
 /// Catches: the debugging-disabled reason of another runtime applied to the selected one.

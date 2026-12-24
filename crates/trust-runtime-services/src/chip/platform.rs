@@ -446,8 +446,8 @@ impl<C: ChipProfile, W> WallClock for ChipPlatform<C, W> {
 }
 
 impl<C: ChipProfile, W> StatusPort for ChipPlatform<C, W> {
-    fn resource_name(&self) -> &str {
-        self.resource_name.as_str()
+    fn resource_name(&self) -> SmolStr {
+        self.resource_name.clone()
     }
 
     /// The chip's name (specification 11, `status`).

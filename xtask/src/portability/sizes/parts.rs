@@ -101,6 +101,7 @@ const PARTS: &[(&str, Part)] = &[
     ("trust_runtime_services::method_call", CONTROL),
     ("trust_runtime_services::metrics", CONTROL),
     ("trust_runtime_services::ports", CONTROL),
+    ("trust_runtime_services::project_clients", DEPLOY),
     ("trust_runtime_services::protocol", CONTROL),
     ("trust_runtime_services::resource", CONTROL),
     ("trust_runtime_services::runner", ENGINE),

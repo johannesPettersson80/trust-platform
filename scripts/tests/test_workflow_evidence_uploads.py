@@ -23,6 +23,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 NEEDED = (
     "gate-*",  # the markers that the Release Gate Report requires
     "firmware-${{ matrix.chip }}",  # the image that Chip Bench flashes
+    "chip-firmware-${{ matrix.chip }}",  # the firmware that every package carries (specification 34 TARGET-04)
     "vsix-${{ matrix.platform }}",  # the packages and archives that the release files take
     "runtime-${{ matrix.platform }}",
     "trust-lsp-${{ matrix.platform }}",

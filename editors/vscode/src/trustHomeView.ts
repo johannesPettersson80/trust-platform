@@ -6,6 +6,7 @@ import { selectRunTarget } from "./runTargetSelection";
 import { getSelectedRuntimeId, onDidChangeSelectedRuntime } from "./selectedRuntime";
 import { CHECK_PROGRAM_COMMAND, onDidCheckProgram } from "./checkProgram";
 import { onDidDebugReload } from "./debug";
+import { projectRequest } from "./projectRequest";
 import {
   compileGate,
   type CompileGate,
@@ -16,7 +17,13 @@ import {
   summarizeCheck,
   type CheckProgramResponse,
 } from "./checkProgramModel";
-import { controllerModel, displayProjectName, type ControllerControl, type ControllerView } from "./controllerBar";
+import {
+  controllerModel,
+  displayProjectName,
+  type ControllerControl,
+  type ControllerView,
+  type ControlOrigin,
+} from "./controllerBar";
 import { performControl, type ControlHooks, type ControlOutcome } from "./controllerActions";
 import { CONTROLLER_BAR_MARKUP, CONTROLLER_BAR_SCRIPT, CONTROLLER_BAR_STYLE } from "./controllerBarView";
 import { onDidChangeSimulationSpeed } from "./simulationSpeed";
@@ -345,22 +352,26 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  /** Runs a toolbar action or a restart selected from the side panel's title menu. */
-  async control(id: string): Promise<void> {
+  /** Runs a toolbar action, a restart selected from the side panel's title menu, or a control that Devices &
+   * Connections asks for. */
+  async control(id: string, origin?: ControlOrigin): Promise<ControlOutcome | undefined> {
     // Do not wait for the compile gate's language-server read before dispatching Stop.
     this.controlMessage = undefined;
     void this.render();
-    this.show(await performControl(this.context, id, this.hooks(), this.drawn));
+    const outcome = await performControl(this.context, id, this.hooks(origin), this.drawn);
+    this.show(outcome);
     await this.render();
+    return outcome;
   }
 
-  private hooks(): ControlHooks {
+  private hooks(origin?: ControlOrigin): ControlHooks {
     const revision = this.controlRevision;
     return {
+      origin,
       confirm: async (question, action) => (await this.ask(question, action)) === action,
       pick: (control) => this.pick(control),
       offer: (message, actions) => this.showWarning(message, ...actions),
-      startSimulator: () => this.startSimulator(revision),
+      startSimulator: () => this.startSimulator(revision, origin),
       updateSimulator: () => this.applyChanges(),
     };
   }
@@ -380,27 +391,41 @@ class TrustHomeProvider implements vscode.WebviewViewProvider {
     return (await vscode.window.showQuickPick(items, { title: control.label }))?.item;
   }
 
-  /** The Simulator's Start: Compile, then the launch with the saved project (§6.5), then Live Values. */
-  private async startSimulator(revision: number): Promise<ControlOutcome | undefined> {
+  /** The Simulator's Start: Compile, then the launch with the saved project (§6.5), then Live Values. With `origin`,
+   * Devices & Connections asked for it: the project it shows starts, the user stays there, and a failure is told
+   * there. */
+  private async startSimulator(revision: number, origin?: ControlOrigin): Promise<ControlOutcome | undefined> {
     if (!this.currentControls(revision)) return undefined;
-    const compile = await vscode.commands.executeCommand<CheckProgramResponse | undefined>(CHECK_PROGRAM_COMMAND);
+    const compile = await vscode.commands.executeCommand<CheckProgramResponse | undefined>(CHECK_PROGRAM_COMMAND, {
+      project: origin?.project,
+      quiet: origin !== undefined,
+    });
     if (!this.currentControls(revision)) return undefined;
     if (compile) {
       this.setCompileState(compile);
+      const kept = await projectRequest<{ told: boolean }>("trust-lsp.runTargets", {
+        action: "simulatorChecked",
+        project: compile.project,
+        check: compile,
+      });
       if (!compile.ok) {
         const summary = compileSummary(compile);
-        void this.showWarning(summary);
-        return { message: summary, failed: true };
+        if (origin === undefined) {
+          void this.showWarning(summary);
+        }
+        return { message: summary, failed: true, told: kept.ok && kept.told };
       }
     }
     // A failed start is the lifecycle's failure, which the bar shows while the Simulator stays stopped (§6.1).
-    const result = await runtimeLifecycleService.startLocalSimulator();
+    const result = await runtimeLifecycleService.startLocalSimulator(compile?.project);
     if (!result.ok) {
-      return undefined;
+      return origin === undefined ? undefined : { message: result.failure.message, failed: true, told: true };
     }
     // A fresh Start compiles the saved source: nothing waits for an update (§6.3).
     this.sourceChanged = false;
-    void vscode.commands.executeCommand("trust-lsp.debug.openIoPanel");
+    if (!origin) {
+      void vscode.commands.executeCommand("trust-lsp.debug.openIoPanel");
+    }
     return undefined;
   }
 
@@ -721,8 +746,18 @@ ${CONTROLLER_BAR_SCRIPT}
   }
 }
 
+let registered: TrustHomeProvider | undefined;
+
+/** Runs a control of the selected target's bar for another view, by the side panel's own way: the same questions,
+ * the same Compile before a start, and the same words afterwards. The user stays in that view, and the control acts for
+ * the project and the runtime that it shows. */
+export async function runControllerControl(id: string, origin: ControlOrigin): Promise<ControlOutcome | undefined> {
+  return registered?.control(id, origin);
+}
+
 export function registerTrustHome(context: vscode.ExtensionContext): void {
   const provider = new TrustHomeProvider(context);
+  registered = provider;
   context.subscriptions.push(
     vscode.commands.registerCommand("trust-lsp.openSettings", () =>
       vscode.commands.executeCommand(

@@ -35,7 +35,7 @@ What gets created:
 
 ```text
 my-first-plc/
-  trust-lsp.toml      # project settings (include_paths = ["src"])
+  trust-lsp.toml      # project settings ([project] include_paths = ["src"])
   runtime.toml        # runtime configuration (control endpoint, simulator defaults)
   io.toml             # I/O wiring, set to simulated so it runs with no hardware
   .gitignore          # keeps the runtime's endpoint folder and the build folder out of version control

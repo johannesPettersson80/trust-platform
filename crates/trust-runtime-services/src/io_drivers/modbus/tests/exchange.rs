@@ -384,3 +384,26 @@ fn the_exception_code_follows_the_reported_failure() {
     assert!(refused.exchange.read_inputs(5, &mut [0; 2]).is_err());
     assert_eq!(refused.exchange.exception_code(), None);
 }
+
+/// Specification 11, fleet topology: the driver says that it has nothing to exchange only while the
+/// images hold neither an input nor an output for the server. An input image of 2 bytes is one
+/// register to read. Catches an ok health of a server that nobody has asked, and a driver called
+/// idle that reads or writes.
+#[test]
+fn an_exchange_without_inputs_and_outputs_is_idle() {
+    let mut bench = Bench::new("");
+    assert!(
+        !bench.exchange.is_idle(),
+        "before the first cycle nothing is known"
+    );
+    let _ = bench.exchange.request_inputs(0, 0);
+    let _ = bench.exchange.write_outputs(0, &[]);
+    assert!(bench.exchange.is_idle());
+    assert_eq!(bench.exchange.health(), IoDriverHealth::Ok);
+
+    let _ = bench.exchange.request_inputs(10, 2);
+    assert!(!bench.exchange.is_idle(), "it reads");
+    let _ = bench.exchange.request_inputs(20, 0);
+    let _ = bench.exchange.write_outputs(20, &[1, 2]);
+    assert!(!bench.exchange.is_idle(), "it writes");
+}

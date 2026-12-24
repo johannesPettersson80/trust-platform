@@ -39,7 +39,7 @@ impl ProgramState {
         }
     }
 
-    fn read(word: &str) -> Option<Self> {
+    pub(crate) fn read(word: &str) -> Option<Self> {
         match word.trim().to_ascii_lowercase().as_str() {
             "running" => Some(Self::Running),
             "paused" => Some(Self::Paused),
@@ -70,6 +70,8 @@ pub(crate) enum ProgramControl {
 pub(crate) struct RuntimeStatus {
     /// The runtime's identity (`runtime_id`), when it reports one.
     pub(crate) runtime_id: Option<String>,
+    /// The resource whose program its last start loaded.
+    pub(crate) resource: Option<String>,
     /// The program's state.
     pub(crate) state: Option<ProgramState>,
     /// What a stopped runtime reported in `program.active`, when asked.
@@ -121,6 +123,19 @@ impl RuntimeStatus {
             && self.program_control == ProgramControl::KeepsControl
     }
 
+    /// Whether the runtime waits for its first program: it is stopped, and its store holds none.
+    pub(crate) fn has_no_program(&self) -> bool {
+        self.state == Some(ProgramState::Stopped) && self.installed == Installed::Empty
+    }
+
+    /// Whether its program is started, so that its cycle and its time mean something.
+    pub(crate) fn is_started(&self) -> bool {
+        !matches!(
+            self.state,
+            Some(ProgramState::Boot | ProgramState::Ready | ProgramState::Stopped)
+        )
+    }
+
     /// Reads a `status` result.
     pub(crate) fn read(value: &Value) -> Self {
         let text = |key: &str| {
@@ -149,6 +164,7 @@ impl RuntimeStatus {
         };
         Self {
             runtime_id: text("runtime_id"),
+            resource: text("resource"),
             state: value
                 .get("state")
                 .and_then(Value::as_str)

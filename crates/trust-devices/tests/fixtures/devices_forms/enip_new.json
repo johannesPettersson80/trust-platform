@@ -1,0 +1,290 @@
+{
+  "id": "enip@runtime:local",
+  "protocol": "enip",
+  "title": "Rockwell Logix",
+  "purpose": "Read and write the tags of a CompactLogix or ControlLogix, over EtherNet/IP.",
+  "runtime": {
+    "id": "runtime:local",
+    "name": "Simulator"
+  },
+  "runtime_choices": [
+    {
+      "id": "runtime:local",
+      "name": "Simulator",
+      "action": {
+        "id": "runtime:local",
+        "label": "Simulator",
+        "enabled": true,
+        "emphasis": "secondary",
+        "op": {
+          "kind": "rust",
+          "action": "form.open",
+          "payload": {
+            "form": "enip@runtime:local",
+            "protocol": "enip",
+            "runtime": "runtime:local"
+          }
+        }
+      }
+    }
+  ],
+  "sections": [
+    {
+      "collapsed": false,
+      "fields": [
+        {
+          "id": "name",
+          "label": "Name",
+          "required": true,
+          "required_mark": " *",
+          "kind": "text",
+          "value": "",
+          "options": [],
+          "help": "What you call this PLC. Use letters, digits, - and _.",
+          "placeholder": "Press_1",
+          "forget_after_post": false
+        },
+        {
+          "id": "host",
+          "label": "Address",
+          "required": true,
+          "required_mark": " *",
+          "kind": "text",
+          "value": "",
+          "options": [],
+          "help": "The controller's IP address, or that of its Ethernet module.",
+          "placeholder": "192.168.0.10",
+          "forget_after_post": false
+        },
+        {
+          "id": "points",
+          "label": "Variables",
+          "required": false,
+          "kind": "list",
+          "value": [],
+          "options": [],
+          "help": "Each one links a variable of your program to a tag of the controller.",
+          "list": {
+            "item_title": "Variable",
+            "first_number": 1,
+            "add_label": "Add",
+            "empty_text": "No variable yet. Add one for each value that your program needs.",
+            "can_add": true,
+            "item_kind": "object",
+            "item_template": {
+              "access": "read",
+              "tag": "",
+              "type": "",
+              "var": ""
+            },
+            "properties": [
+              {
+                "key": "var",
+                "label": "Variable",
+                "help": "The global variable of your program.",
+                "kind": "text",
+                "required": true,
+                "options": [],
+                "placeholder": "Boiler_Temperature",
+                "alternatives": []
+              },
+              {
+                "key": "tag",
+                "label": "Tag in the controller",
+                "help": "Such as Boiler.Temperature or Program:Main.Speed.",
+                "kind": "text",
+                "required": true,
+                "options": [],
+                "placeholder": "Boiler.Temperature",
+                "alternatives": []
+              },
+              {
+                "key": "type",
+                "label": "Type",
+                "help": "How the controller declares it.",
+                "kind": "choice",
+                "required": true,
+                "options": [
+                  {
+                    "value": "BOOL",
+                    "label": "BOOL"
+                  },
+                  {
+                    "value": "SINT",
+                    "label": "SINT"
+                  },
+                  {
+                    "value": "INT",
+                    "label": "INT"
+                  },
+                  {
+                    "value": "DINT",
+                    "label": "DINT"
+                  },
+                  {
+                    "value": "LINT",
+                    "label": "LINT"
+                  },
+                  {
+                    "value": "USINT",
+                    "label": "USINT"
+                  },
+                  {
+                    "value": "UINT",
+                    "label": "UINT"
+                  },
+                  {
+                    "value": "UDINT",
+                    "label": "UDINT"
+                  },
+                  {
+                    "value": "ULINT",
+                    "label": "ULINT"
+                  },
+                  {
+                    "value": "REAL",
+                    "label": "REAL"
+                  },
+                  {
+                    "value": "LREAL",
+                    "label": "LREAL"
+                  },
+                  {
+                    "value": "BYTE",
+                    "label": "BYTE"
+                  },
+                  {
+                    "value": "WORD",
+                    "label": "WORD"
+                  },
+                  {
+                    "value": "DWORD",
+                    "label": "DWORD"
+                  },
+                  {
+                    "value": "LWORD",
+                    "label": "LWORD"
+                  },
+                  {
+                    "value": "STRING",
+                    "label": "STRING"
+                  }
+                ],
+                "alternatives": []
+              },
+              {
+                "key": "access",
+                "label": "Direction",
+                "help": "Whether the program gets the value or sets it.",
+                "kind": "choice",
+                "required": false,
+                "options": [
+                  {
+                    "value": "read",
+                    "label": "From the PLC"
+                  },
+                  {
+                    "value": "write",
+                    "label": "To the PLC"
+                  },
+                  {
+                    "value": "read_write",
+                    "label": "Both ways"
+                  }
+                ],
+                "alternatives": []
+              }
+            ]
+          },
+          "forget_after_post": false
+        }
+      ]
+    },
+    {
+      "heading": "More settings",
+      "collapsed": true,
+      "fields": [
+        {
+          "id": "slot",
+          "label": "Slot",
+          "required": true,
+          "kind": "number",
+          "value": 0,
+          "options": [],
+          "help": "Where the controller is in the chassis. It is 0 for a CompactLogix.",
+          "forget_after_post": false
+        },
+        {
+          "id": "port",
+          "label": "Port",
+          "required": true,
+          "kind": "number",
+          "value": 44818,
+          "options": [],
+          "help": "The TCP port of the controller.",
+          "forget_after_post": false
+        },
+        {
+          "id": "cycle_ms",
+          "label": "Reads every (ms)",
+          "required": true,
+          "kind": "number",
+          "value": 100,
+          "options": [],
+          "help": "How often the variables are read. A shorter time costs the controller more work.",
+          "forget_after_post": false
+        },
+        {
+          "id": "timeout_ms",
+          "label": "Timeout (ms)",
+          "required": true,
+          "kind": "number",
+          "value": 1000,
+          "options": [],
+          "help": "How long the runtime waits for an answer.",
+          "forget_after_post": false
+        },
+        {
+          "id": "retry_ms",
+          "label": "Tries again after (ms)",
+          "required": true,
+          "kind": "number",
+          "value": 5000,
+          "options": [],
+          "help": "How long the runtime waits after a failure before it connects again.",
+          "forget_after_post": false
+        }
+      ]
+    }
+  ],
+  "buttons": [
+    {
+      "id": "save",
+      "label": "Add",
+      "enabled": true,
+      "emphasis": "primary",
+      "op": {
+        "kind": "rust",
+        "action": "connection.save",
+        "payload": {
+          "form": "enip@runtime:local",
+          "protocol": "enip",
+          "runtime": "runtime:local"
+        }
+      }
+    },
+    {
+      "id": "cancel",
+      "label": "Cancel",
+      "enabled": true,
+      "emphasis": "secondary",
+      "op": {
+        "kind": "ui",
+        "ui": {
+          "kind": "close_inspector"
+        }
+      }
+    }
+  ],
+  "note": "The Simulator uses a saved change the next time it starts. The card of the PLC then says whether it answers."
+}

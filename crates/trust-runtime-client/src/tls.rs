@@ -131,6 +131,16 @@ fn provider() -> Arc<CryptoProvider> {
         .clone()
 }
 
+/// 32 bytes of the crypto provider's secure random source as 64 lowercase hexadecimal digits.
+pub(crate) fn random_hex() -> std::io::Result<String> {
+    let mut bytes = [0; 32];
+    provider()
+        .secure_random
+        .fill(&mut bytes)
+        .map_err(|_| std::io::Error::other("the operating system gives no random bytes"))?;
+    Ok(crate::trace::hex(&bytes))
+}
+
 /// The certificates that this computer trusts, read once: the system's store on Windows and macOS,
 /// and on Linux the files that OpenSSL reads, or those that `SSL_CERT_FILE` and `SSL_CERT_DIR`
 /// name. A certificate that rustls cannot read is left out, and a store that cannot be read gives
@@ -192,20 +202,37 @@ fn server_name(host: &str) -> Result<ServerName<'static>, ControlError> {
         .map_err(|_| ControlError::transport(format!("{host} is not a host name or an address")))
 }
 
+/// The pinned certificate's refusal that ended a handshake with `error`, if one did.
+fn mismatch(error: &io::Error) -> Option<&NotThePinnedCertificate> {
+    let TlsError::InvalidCertificate(CertificateError::Other(other)) =
+        error.get_ref()?.downcast_ref::<TlsError>()?
+    else {
+        return None;
+    };
+    other.0.downcast_ref()
+}
+
+/// The SHA-256 sum of the certificate that the server at `address` presents, for the user to
+/// compare before it is trusted; `None` where nothing speaks TLS. No certificate has the empty sum
+/// that is pinned here, so the handshake ends at the certificate and no request is ever sent.
+pub(crate) fn presented_certificate(address: &str, timeout: Duration) -> Option<String> {
+    let (name, socket) = dial_target(address).ok()?;
+    let mut stream = TcpStream::connect_timeout(&socket, timeout).ok()?;
+    stream.set_timeout(timeout).ok()?;
+    let mut connection = ClientConnection::new(client_config(Some("")).ok()?, name).ok()?;
+    while connection.is_handshaking() {
+        if let Err(error) = connection.complete_io(&mut stream) {
+            return mismatch(&error).map(|refused| refused.presented.clone());
+        }
+    }
+    None
+}
+
 /// The error of a handshake that failed with `error`: the specification's words for a certificate
 /// that is not the pinned one, the client's own words for a wait that ran out, and the TLS error
 /// otherwise.
 fn handshake_error(address: &str, timeout: Duration, error: &io::Error) -> ControlError {
-    let not_pinned = error
-        .get_ref()
-        .and_then(|inner| inner.downcast_ref::<TlsError>())
-        .and_then(|error| match error {
-            TlsError::InvalidCertificate(CertificateError::Other(other)) => {
-                other.0.downcast_ref::<NotThePinnedCertificate>()
-            }
-            _ => None,
-        });
-    if let Some(mismatch) = not_pinned {
+    if let Some(mismatch) = mismatch(error) {
         return ControlError::Transport {
             message: mismatch.to_string(),
             kind: Some(io::ErrorKind::InvalidData),

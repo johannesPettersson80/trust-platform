@@ -116,8 +116,8 @@ impl CompiledRuntime {
         self.hmi.set_exchange(exchange);
     }
 
-    /// Adds the `io.toml` driver `driver` named `name`, which runs the link `link` (specification
-    /// 42, §2), after the others.
+    /// Adds the driver `driver` named `name`, which runs the link `link` (specification 42, §2),
+    /// after the others.
     pub fn add_io_driver_with_link(
         &mut self,
         name: impl Into<smol_str::SmolStr>,
@@ -126,7 +126,7 @@ impl CompiledRuntime {
     ) {
         self.cycle
             .process_io_mut()
-            .add_driver_with_link(name, link, driver);
+            .add_configured_driver(name, Some(link.into()), None, driver);
     }
 
     /// Notes the link of an `io.toml` driver configured with `enabled = false`, which reads Disabled

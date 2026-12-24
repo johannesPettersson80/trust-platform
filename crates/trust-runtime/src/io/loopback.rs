@@ -1,11 +1,35 @@
 //! Loopback I/O driver for development.
 
+use super::sampled::{fill_bits, Sampling};
 use crate::error::RuntimeError;
 use crate::io::IoDriver;
+use crate::value::Duration;
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct LoopbackIoDriver {
     last_outputs: Vec<u8>,
+    held: Vec<u8>,
+    bits: usize,
+    hold_ns: Option<u64>,
+    sampling: Sampling,
+}
+
+impl Default for LoopbackIoDriver {
+    fn default() -> Self {
+        Self::new(usize::MAX, None)
+    }
+}
+
+impl LoopbackIoDriver {
+    pub(super) fn new(bits: usize, hold_ns: Option<u64>) -> Self {
+        Self {
+            last_outputs: Vec::new(),
+            held: Vec::new(),
+            bits,
+            hold_ns,
+            sampling: Sampling::default(),
+        }
+    }
 }
 
 impl IoDriver for LoopbackIoDriver {
@@ -13,21 +37,44 @@ impl IoDriver for LoopbackIoDriver {
         true
     }
     fn read_inputs(&mut self, inputs: &mut [u8]) -> Result<(), RuntimeError> {
-        let len = inputs.len().min(self.last_outputs.len());
-        inputs[..len].copy_from_slice(&self.last_outputs[..len]);
+        let output = if self.hold_ns.is_some() {
+            &self.held
+        } else {
+            &self.last_outputs
+        };
+        let len = inputs.len().min(output.len());
+        fill_bits(&mut inputs[..len], self.bits, |i| output[i]);
         Ok(())
+    }
+
+    fn read_inputs_at(&mut self, inputs: &mut [u8], now: Duration) -> Result<(), RuntimeError> {
+        if let Some(period) = self.hold_ns
+            && self.sampling.advance(now, period)
+        {
+            self.held.clone_from(&self.last_outputs);
+        }
+        self.read_inputs(inputs)
     }
 
     fn write_outputs(&mut self, outputs: &[u8]) -> Result<(), RuntimeError> {
         self.last_outputs.clear();
-        self.last_outputs.extend_from_slice(outputs);
+        let len = outputs.len().min(self.bits.div_ceil(8));
+        self.last_outputs.extend_from_slice(&outputs[..len]);
+        Ok(())
+    }
+
+    fn write_safe_outputs(&mut self, outputs: &[u8]) -> Result<(), RuntimeError> {
+        self.write_outputs(outputs)?;
+        if self.hold_ns.is_some() {
+            self.held.clone_from(&self.last_outputs);
+        }
         Ok(())
     }
 
     /// The input image from its start as far as the output image reaches, which it copies over
     /// the inputs (specification 42, §5 item 4); nothing without an output image.
     fn input_bytes_with_outputs(&self, outputs: usize) -> Vec<std::ops::Range<usize>> {
-        crate::io::declared_inputs::loopback(outputs)
+        crate::io::declared_inputs::loopback(outputs.min(self.bits.div_ceil(8)))
     }
 }
 

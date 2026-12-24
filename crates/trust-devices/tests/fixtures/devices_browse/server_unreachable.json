@@ -1,0 +1,86 @@
+{
+  "again": {
+    "emphasis": "secondary",
+    "enabled": true,
+    "id": "read_again",
+    "label": "Read again",
+    "op": {
+      "kind": "ui",
+      "ui": {
+        "kind": "open",
+        "pane": {
+          "kind": "browse",
+          "request": {
+            "kind": "symbols",
+            "open": [],
+            "seq": 3,
+            "session": "dc-golden",
+            "source": {
+              "connection": "endpoint:line:opcua_client",
+              "connection_name": "Boiler house"
+            },
+            "trust_server_certificate": false
+          }
+        }
+      }
+    }
+  },
+  "close_label": "Close",
+  "id": "browse",
+  "kind": "nodes",
+  "loading": false,
+  "parts": [
+    {
+      "error": {
+        "actions": [
+          {
+            "emphasis": "secondary",
+            "enabled": true,
+            "id": "read_again",
+            "label": "Read again",
+            "op": {
+              "kind": "ui",
+              "ui": {
+                "kind": "open",
+                "pane": {
+                  "kind": "browse",
+                  "request": {
+                    "kind": "symbols",
+                    "open": [],
+                    "seq": 3,
+                    "session": "dc-golden",
+                    "source": {
+                      "connection": "endpoint:line:opcua_client",
+                      "connection_name": "Boiler house"
+                    },
+                    "trust_server_certificate": false
+                  }
+                }
+              }
+            }
+          },
+          {
+            "emphasis": "secondary",
+            "enabled": true,
+            "id": "settings",
+            "label": "Settings",
+            "op": {
+              "kind": "ui",
+              "ui": {
+                "find": "endpoint",
+                "item": "endpoint:line:opcua_client",
+                "kind": "settings"
+              }
+            }
+          }
+        ],
+        "detail": "Check that it is switched on, that its address is right and that both are on the same network.",
+        "title": "Boiler house does not answer"
+      },
+      "id": "0",
+      "nodes": []
+    }
+  ],
+  "subtitle": "Boiler house",
+  "title": "Choose variables"
+}

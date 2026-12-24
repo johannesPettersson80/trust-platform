@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use smol_str::SmolStr;
 use trust_runtime_services::io_drivers::counter::{CounterInput, CounterMode, CounterParams, Edge};
+use trust_runtime_services::io_drivers::set_input_word;
 
 use crate::error::RuntimeError;
 use crate::io::{IoDriver, IoDriverHealth};
@@ -89,6 +90,11 @@ impl IoDriver for CounterDriver {
     /// A counter driver has no outputs.
     fn write_outputs(&mut self, _outputs: &[u8]) -> Result<(), RuntimeError> {
         Ok(())
+    }
+
+    /// Without a channel there is nothing to read or write.
+    fn is_idle(&self) -> bool {
+        self.inputs.is_empty()
     }
 
     fn health(&self) -> IoDriverHealth {
@@ -196,20 +202,7 @@ impl CountChannel {
         };
         self.total = self.total.wrapping_add(change);
         self.last = now;
-        let len = image.len();
-        let word = image
-            .get_mut(self.byte..)
-            .and_then(|rest| rest.first_chunk_mut::<4>())
-            .ok_or_else(|| {
-                RuntimeError::IoDriver(
-                    format!(
-                        "{NAME}: %ID{} is outside the input image of {len} bytes",
-                        self.byte
-                    )
-                    .into(),
-                )
-            })?;
-        *word = self.total.to_le_bytes();
+        set_input_word(image, self.byte, &self.total.to_le_bytes());
         Ok(())
     }
 }
@@ -460,6 +453,22 @@ mod tests {
         assert_eq!(sysfs.get(&attribute("function")), "increase");
         assert_eq!(sysfs.get(&attribute("signal0_action")), "falling edge");
         assert_eq!(sysfs.get(&attribute("enable")), "1");
+    }
+
+    /// Specification 11 §6.5, "An address that the program does not use": with the empty image of a new
+    /// project the count goes on and nothing takes it, so that a program which an online change gives
+    /// the variable has all 5 edges. Catches a program that a counter without a variable stops, and
+    /// edges that are lost meanwhile.
+    #[test]
+    fn a_count_that_the_program_does_not_use_goes_on() {
+        let sysfs = count("counter-unused", "1000\n");
+        let mut driver = open(&sysfs, Edge::Rising);
+
+        sysfs.set(&attribute("count"), "1005\n");
+        driver.read_inputs(&mut []).expect("no double word to fill");
+
+        assert_eq!(driver.health(), IoDriverHealth::Ok);
+        assert_eq!(read(&mut driver), [5, 0, 0, 0]);
     }
 
     /// Specification 11 §6.5: the input is the number of edges since the driver started, read as

@@ -513,8 +513,9 @@ fn declared_values(
         let typed = start_value(model, own.type_id, own.initial.as_ref()).map_err(failed)?;
         let given = start_value(model, own.type_id, Some(value)).map_err(failed)?;
         let field = format!("{place}.{}", member.field());
-        write(model, &field, member.ty, &typed, &mut before)?;
-        write(model, &field, member.ty, &given, &mut after)?;
+        let shares = model.types.member_shares(member);
+        write(model, &field, member.ty, &typed, shares, &mut before)?;
+        write(model, &field, member.ty, &given, shares, &mut after)?;
     }
     Ok((before, after))
 }
@@ -570,16 +571,26 @@ fn declares_fb_init(model: &Model<'_>, def: &str) -> bool {
     false
 }
 
-/// The statements that give the variable at `place` of type `ty` the value `value`.
+/// The statements that give the variable at `place` of type `ty` the value `value`; one that
+/// `shares` holds it at once, so that the variables that overlap it take no part of it alone.
 fn write(
     model: &mut Model<'_>,
     place: &str,
     ty: Ty,
     value: &Value,
+    shares: bool,
     out: &mut Vec<String>,
 ) -> Result<(), NativeError> {
     let bytes = super::init::value_bytes(model, value, ty)?;
     let rust = model.types.info(ty).rust.clone();
+    if shares {
+        out.push(format!("{{ let value: {rust} = <{rust} as Plain>::ZEROED;"));
+        super::frame_init::statements(model, "value", ty, &bytes, 0, out)?;
+        out.push(format!(
+            "Assign::assign(&{place}, &value); w.areas.share(cx, &{place}); }}"
+        ));
+        return Ok(());
+    }
     // Zero first: the value is written from its parts that are not zero.
     out.push(format!(
         "{{ let zero: {rust} = <{rust} as Plain>::ZEROED; Assign::assign(&{place}, &zero); }}"

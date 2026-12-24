@@ -8,6 +8,7 @@
 //! the starting memory (`init`); the toolchain compiles and links the crate (`toolchain`), the
 //! module is checked (`module`) and the image is written (`tables`).
 
+mod addresses;
 mod application;
 mod assembly;
 mod bindings;
@@ -56,6 +57,7 @@ mod self_calls;
 pub mod service_bindings;
 mod service_table;
 mod settings;
+mod shared;
 mod signing;
 mod stack;
 mod std_blocks;

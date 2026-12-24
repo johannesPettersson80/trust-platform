@@ -314,6 +314,21 @@ impl Failure {
         )
     }
 
+    /// What the `text` of [`Failure::not_in_connect`] or [`Failure::not_in_listen`] asks for: the
+    /// list of `[runtime.sockets]`, `connect` or `listen`, and the entry that allows it. `None` for
+    /// every other text, and for one whose end was cut (§7 item 3).
+    #[must_use]
+    pub fn missing_entry(text: &str) -> Option<(&'static str, &str)> {
+        let refused = text.strip_prefix("not allowed: ")?;
+        let (list, place) = ["connect", "listen"].into_iter().find_map(|list| {
+            let place = refused.strip_suffix(list)?;
+            Some((list, place.strip_suffix(" is not in [runtime.sockets] ")?))
+        })?;
+        // A well-known port has its protocol's name behind it: `port 102 (S7 communication)`.
+        let place = place.strip_prefix("port ").unwrap_or(place);
+        place.split(' ').next().map(|entry| (list, entry))
+    }
+
     /// A server's `LocalHost` `0.0.0.0`, which is no address of the computer (§5 item 1).
     #[must_use]
     pub fn unspecified_local_host() -> Self {

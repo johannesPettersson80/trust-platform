@@ -26,7 +26,7 @@ Marker (`%M`) address variants:
 - `%MW<byte>` (word), example: `%MW50`
 - `%MD<byte>` (double word), example: `%MD200`
 - `%ML<byte>` (long word), example: `%ML8`
-- `%M*` (wildcard, resolved by `VAR_CONFIG`)
+- `%M*` (wildcard, completed by `VAR_CONFIG`, see "Addresses in function blocks")
 
 The number of a byte, word, double word or long word address is its first byte, in `%I` and
 `%Q` too: `%MW50` takes bytes 50 and 51, so `%MW51` shares byte 51 with it, and `%IW0` holds
@@ -38,6 +38,69 @@ Runtime cycle semantics for `%M` bindings:
 
 - Cycle start: `%M` process image is read into bound variables.
 - Cycle end: bound variable values are written back to `%M` process image.
+
+### Variables that share an address
+
+Two variables whose addresses overlap hold one value in the bits that they share. What the
+program writes to one of them, the next statement reads in the other, in every program and
+function block:
+
+```iecst
+PROGRAM Main
+VAR
+  Status AT %QW4 : WORD;
+  Fault AT %QX4.3 : BOOL;
+  FaultSeen : BOOL;
+END_VAR
+Status := 16#0009;     // bits 0 and 3: Fault is TRUE from here on
+FaultSeen := Fault;    // TRUE
+Fault := FALSE;        // clears bit 3 alone: Status is 16#0001
+END_PROGRAM
+```
+
+The compiler warns about such variables all the same (W017), because an overlap is often a
+mistyped address.
+
+### Addresses in function blocks
+
+A variable that a function block declares at a complete address, such as `AT %QX0.1`, lies there
+in every instance of the block. To give each instance an address of its own, leave the address
+open with `*` and complete it in `VAR_CONFIG`, one line for each instance:
+
+```iecst
+FUNCTION_BLOCK Lamp
+VAR_INPUT
+  Command : BOOL;
+END_VAR
+VAR
+  Lit AT %Q* : BOOL;
+END_VAR
+Lit := Command;
+END_FUNCTION_BLOCK
+
+PROGRAM Main
+VAR
+  Lamps : ARRAY[1..2] OF Lamp;
+END_VAR
+Lamps[1](Command := FALSE);
+Lamps[2](Command := TRUE);
+END_PROGRAM
+
+CONFIGURATION Plant
+RESOURCE Station ON PLC
+  TASK Fast (INTERVAL := T#10ms, PRIORITY := 1);
+  PROGRAM P1 WITH Fast : Main;
+END_RESOURCE
+VAR_CONFIG
+  P1.Lamps[1].Lit AT %QX0.1 : BOOL;
+  P1.Lamps[2].Lit AT %QX0.2 : BOOL;
+END_VAR
+END_CONFIGURATION
+```
+
+A path begins with the program instance, here `P1`, or with the name of a global variable. The
+function block, the program and the configuration may stand in different files. The build stops
+at an instance that no line completes, and names it.
 
 ## 2) io.toml Structure (v1)
 

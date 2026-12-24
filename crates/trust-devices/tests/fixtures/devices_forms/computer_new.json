@@ -1,0 +1,64 @@
+{
+  "id": "computer",
+  "protocol": "computer",
+  "title": "Computer",
+  "purpose": "Where truST reaches it, and what the canvas calls it.",
+  "runtime_choices": [],
+  "sections": [
+    {
+      "collapsed": false,
+      "fields": [
+        {
+          "id": "address",
+          "label": "Address",
+          "required": true,
+          "required_mark": " *",
+          "kind": "text",
+          "value": "",
+          "options": [],
+          "help": "Its IP address or its name, such as raspberrypi.local.",
+          "placeholder": "192.168.1.30",
+          "forget_after_post": false
+        },
+        {
+          "id": "name",
+          "label": "Name",
+          "required": false,
+          "kind": "text",
+          "value": "",
+          "options": [],
+          "help": "What the canvas calls it.",
+          "placeholder": "Filling line",
+          "forget_after_post": false
+        }
+      ]
+    }
+  ],
+  "buttons": [
+    {
+      "id": "add_runtime",
+      "label": "Save",
+      "enabled": true,
+      "emphasis": "primary",
+      "op": {
+        "kind": "rust",
+        "action": "computer.save",
+        "payload": {
+          "form": "computer"
+        }
+      }
+    },
+    {
+      "id": "cancel",
+      "label": "Cancel",
+      "enabled": true,
+      "emphasis": "secondary",
+      "op": {
+        "kind": "ui",
+        "ui": {
+          "kind": "close_inspector"
+        }
+      }
+    }
+  ]
+}

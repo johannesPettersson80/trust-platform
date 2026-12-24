@@ -25,7 +25,7 @@ use crate::transfer::{TransferSession, PART_BYTES};
 const HUNG: &str = "resource scan thread did not return; the runtime process must be restarted";
 
 /// Asserts a refusal with its text and its stable code, which is `None` when it has none.
-fn assert_refusal(response: &ControlResponse, error: &str, code: Option<&str>) {
+pub(crate) fn assert_refusal(response: &ControlResponse, error: &str, code: Option<&str>) {
     assert!(!response.ok, "a refusal is not ok: {response:?}");
     assert_eq!(response.error.as_deref(), Some(error));
     assert_eq!(response.error_code.as_deref(), code);
@@ -33,7 +33,7 @@ fn assert_refusal(response: &ControlResponse, error: &str, code: Option<&str>) {
 
 /// A stopped platform with a program store that commits what the checks admit. Its commit gives the
 /// program sequence 3, the SHA-256 of 32 bytes of `0x11` and the fixture's 6,412 bytes.
-fn store_host() -> FakeHost {
+pub(crate) fn store_host() -> FakeHost {
     let mut host = FakeHost::running();
     host.state.set(ResourceState::Stopped);
     host.has_program_store = true;
@@ -48,7 +48,7 @@ fn store_host() -> FakeHost {
 
 /// Uploads `container` as one complete transfer of `host` in parts of at most a part's length, and
 /// returns its id as the request names it.
-fn upload(host: &FakeHost, container: &[u8]) -> String {
+pub(crate) fn upload(host: &FakeHost, container: &[u8]) -> String {
     let id = host
         .with_transfers(|session| session.begin(container.len() as u64, sha256(container)))
         .expect("the platform gives out its session")
@@ -64,7 +64,7 @@ fn upload(host: &FakeHost, container: &[u8]) -> String {
 }
 
 /// `program.install {transfer}` through the shared rule, for the upload `transfer`.
-fn install_of(host: &FakeHost, id: u64, transfer: &str) -> ControlResponse {
+pub(crate) fn install_of(host: &FakeHost, id: u64, transfer: &str) -> ControlResponse {
     request(id, Some(&json!({ "transfer": transfer })), host)
 }
 

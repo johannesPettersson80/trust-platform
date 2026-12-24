@@ -204,6 +204,51 @@ pub fn discover_targets<W: AdsOnboardingWire>(
     Ok(results)
 }
 
+/// Discovers ADS targets as [`discover_targets`] does, with a wire of its own for the known addresses
+/// and for each subnet, all at the same time. An address that does not answer takes its whole reply
+/// window, which is longer than the budget of a round: asked one after the other, this computer without
+/// a `TwinCAT` of its own would leave no time for the network, and one network none for the next.
+///
+/// # Errors
+/// A known address did not answer, and no subnet was asked.
+pub fn discover_targets_at_once<W: AdsOnboardingWire>(
+    wire: impl Fn() -> W + Sync,
+    request: &DiscoveryRequest,
+) -> Result<Vec<DiscoveryResult>, OnboardingWireError> {
+    let known = DiscoveryRequest {
+        broadcast_targets: Vec::new(),
+        ..request.clone()
+    };
+    let subnets = request
+        .broadcast_targets
+        .iter()
+        .filter(|_| request.include_broadcast)
+        .map(|subnet| DiscoveryRequest {
+            target: None,
+            directed_targets: Vec::new(),
+            broadcast_targets: vec![subnet.clone()],
+            ..request.clone()
+        });
+    let rounds: Vec<_> = std::iter::once(known).chain(subnets).collect();
+    std::thread::scope(|scope| {
+        let wire = &wire;
+        let asked: Vec<_> = rounds
+            .iter()
+            .map(|round| scope.spawn(move || discover_targets(&mut wire(), round)))
+            .collect();
+        let mut results = Vec::new();
+        for answer in asked {
+            let found = answer
+                .join()
+                .unwrap_or_else(|payload| std::panic::resume_unwind(payload))?;
+            for result in found {
+                push_unique(&mut results, result);
+            }
+        }
+        Ok(results)
+    })
+}
+
 /// Computes the directed broadcast target for an IPv4 interface address.
 pub fn directed_broadcast_target(ip: &str, prefix_len: u8) -> Option<String> {
     if prefix_len > 32 {
@@ -373,10 +418,13 @@ mod tests {
         );
     }
 
-    /// A wire whose identify never answers, and that takes `delay` for each attempt.
+    /// A wire that takes `delay` for each identify, which only the controllers of `answers` answer:
+    /// the subnet in which each is, and its AMS Net ID.
+    #[derive(Default)]
     struct SlowWire {
         delay: Duration,
         calls: usize,
+        answers: &'static [(&'static str, &'static str)],
     }
 
     impl AdsOnboardingWire for SlowWire {
@@ -390,6 +438,23 @@ mod tests {
                 crate::ads::onboarding::OnboardingWireErrorKind::UdpIdentifyBlocked,
                 "target did not answer",
             ))
+        }
+
+        fn udp_identify_all(
+            &mut self,
+            subnet: &str,
+        ) -> Result<Vec<TargetIdentity>, OnboardingWireError> {
+            let silent = self.udp_identify(subnet);
+            let answered: Vec<_> = self
+                .answers
+                .iter()
+                .filter(|(place, _)| *place == subnet)
+                .map(|(_, ams_net_id)| result("", ams_net_id, 851).target)
+                .collect();
+            if answered.is_empty() {
+                return silent.map(|target| vec![target]);
+            }
+            Ok(answered)
         }
 
         fn tcp_probe_48898(&mut self, _target_ip: &str) -> Result<(), OnboardingWireError> {
@@ -478,7 +543,7 @@ mod tests {
         // E22: the identify round ends at its bound even when no target ever answers.
         let mut wire = SlowWire {
             delay: Duration::from_millis(50),
-            calls: 0,
+            ..SlowWire::default()
         };
         let request = DiscoveryRequest {
             target: None,
@@ -505,5 +570,44 @@ mod tests {
             elapsed < Duration::from_secs(1),
             "the round ignored its bound: {elapsed:?}"
         );
+    }
+
+    /// Specification 11, "Communication discovery": an identify round asks this computer and every
+    /// subnet at the same time. Catches a search that never finds a controller, because the wait for
+    /// this computer, on which no `TwinCAT` runs, took the 150 ms of the round.
+    #[test]
+    fn a_silent_address_takes_no_time_from_the_subnets() {
+        let wire = || SlowWire {
+            delay: Duration::from_millis(300),
+            answers: &[
+                ("192.168.77.255", "5.23.91.12.1.1"),
+                ("10.0.0.255", "5.23.91.40.1.1"),
+            ],
+            ..SlowWire::default()
+        };
+        let request = DiscoveryRequest {
+            include_broadcast: true,
+            broadcast_targets: vec!["192.168.77.255".to_string(), "10.0.0.255".to_string()],
+            timeout_ms: Some(150),
+            ..DiscoveryRequest::manual("127.0.0.1")
+        };
+
+        let found: Vec<_> = discover_targets_at_once(wire, &request)
+            .expect("a round")
+            .into_iter()
+            .map(|result| result.target.ams_net_id)
+            .collect();
+
+        assert_eq!(found, ["5.23.91.12.1.1", "5.23.91.40.1.1"]);
+    }
+
+    /// The same without a subnet: a known address that does not answer is an error, as before.
+    #[test]
+    fn a_known_address_that_is_silent_is_an_error() {
+        let round = discover_targets_at_once(
+            SlowWire::default,
+            &DiscoveryRequest::manual("192.168.77.11"),
+        );
+        assert!(round.is_err(), "{round:?}");
     }
 }

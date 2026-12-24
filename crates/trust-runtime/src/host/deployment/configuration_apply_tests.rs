@@ -379,6 +379,41 @@ flight_recorder = 8
     )
 }
 
+/// Specification 34 §11.2: an installed program brings the resource, its cycle and tasks, the control mode, the
+/// log level, the event store, the retain, watchdog and fault settings and the flight recorder, its clients
+/// and the addresses that it may reach; "every other setting stays as the computer has it". Catches a tool
+/// that promises a computer's web page or token with the next download.
+#[test]
+fn a_download_brings_what_the_program_needs_and_nothing_of_the_computer() {
+    let brought = |path: &str| brought_by_a_download(&path.split('.').collect::<Vec<_>>());
+    for path in [
+        "resource.name",
+        "resource.cycle_interval_ms",
+        "resource.tasks.0.interval_ms",
+        "runtime.control.mode",
+        "runtime.control.debug_enabled",
+        "runtime.watchdog.timeout_ms",
+        "runtime.retain.mode",
+        "runtime.fault.policy",
+        "runtime.s7.enabled",
+        "runtime.sockets.connect.0",
+    ] {
+        assert!(brought(path), "{path}");
+    }
+    for path in [
+        "resource.max_statements_per_scan",
+        "runtime.control.endpoint",
+        "runtime.control.auth_token",
+        "runtime.retain.path",
+        "runtime.identify.output",
+        "runtime.web.listen",
+        "runtime.opcua.enabled",
+        "runtime.mesh.publish.0",
+    ] {
+        assert!(!brought(path), "{path}");
+    }
+}
+
 /// Spec 34 §11.2: a download brings the project's value at every key of section 7 (`runtime.toml`
 /// and `io.toml` both) and keeps the computer's everything else. The computer is the first project
 /// that `trust-runtime computer install` writes (`plc`, port 9901). The project's values, by hand:

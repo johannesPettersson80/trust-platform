@@ -48,6 +48,25 @@ fn the_specifications_example_reads_with_the_defaults_of_the_table() {
     assert_eq!(config.connections[0].points[0].access, Access::Read);
 }
 
+/// Catches a `type` that is lost or taken for another one, and a type that no global of a point has.
+#[test]
+fn a_points_type_is_one_of_the_types_of_a_single_value() {
+    let typed = EXAMPLE.replace(
+        "tag = \"Line1_Speed\"",
+        "tag = \"Line1_Speed\"\ntype = \"real\"",
+    );
+    let points = &parse_enip_toml(&typed).expect("valid").connections[0].points;
+    assert_eq!(points[0].ty, Some("REAL"));
+    assert_eq!(points[1].ty, None, "the program declares this one itself");
+    let refused = parse_enip_toml(&typed.replace("real", "FLOAT")).expect_err("no IEC type");
+    assert!(
+        refused
+            .to_string()
+            .contains("point 'line1_speed': type 'FLOAT': write one of BOOL"),
+        "{refused}"
+    );
+}
+
 /// Catches a refusal that does not name what is wrong: each of these says the connection, the point
 /// where there is one, and the key. The numbers are the table's limits: `cycle_ms` at least 10,
 /// `timeout_ms` at least 10, `retry_ms` at least 100, `slot` 0 to 255.

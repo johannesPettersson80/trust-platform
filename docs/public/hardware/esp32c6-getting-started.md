@@ -26,17 +26,22 @@ No other tool is needed: `trust-runtime` writes the firmware through the chip's 
 
 ## 1. Install truST On The Chip
 
+In VS Code, open [Devices & Connections](../connect/communication-panel.md) and plug the board in. It
+appears under **Found around this computer**. Choose **Install truST**, give the chip a name and, if
+you want, your Wi-Fi network, and wait until its runtime stands on the canvas. The rest of this page
+does the same, and more, on the command line.
+
 Connect the board and run:
 
 ```bash
-trust-runtime firmware install --chip esp32c6 ./trust-firmware-esp32c6
+trust-runtime firmware install --chip esp32c6
 ```
 
 The command finds the board by the USB ID of its USB-Serial/JTAG controller, `303A:1001`. With no
 such port, or two, it stops and asks for the port:
 
 ```bash
-trust-runtime firmware install --chip esp32c6 --port /dev/ttyACM0 ./trust-firmware-esp32c6
+trust-runtime firmware install --chip esp32c6 --port /dev/ttyACM0
 ```
 
 It writes the boot loader, the partition table and the firmware, and resets the chip:
@@ -74,8 +79,9 @@ the chip's device settings set a control token, a request over USB acts with the
 ## 3. Build A Project For The Chip
 
 A project for the chip is the same as for `trust-runtime` on a computer: `runtime.toml`, `io.toml`
-and the program. Start from a project such as `examples/communication/gpio`, whose program copies
-`%IX0.0` to `%QX0.0` ([GPIO](../connect/devices-and-fieldbus/gpio.md)).
+and the program. A new project runs on the chip as it is, with simulated inputs and outputs that need
+no pins. To use the chip's pins, start from a project such as `examples/communication/gpio`, whose
+program copies `%IX0.0` to `%QX0.0` ([GPIO](../connect/devices-and-fieldbus/gpio.md)).
 
 On the chip, the `gpio` driver's `line` names a pin of the chip as `GPIO<n>`. On the
 ESP32-C6-DevKitC-1 this `io.toml` reads the BOOT button, `GPIO9`, which is low while it is pressed,
@@ -94,8 +100,8 @@ address = "%QX0.0"
 value = "FALSE"
 ```
 
-`gpio` is the only `io.toml` driver the chip carries out today. [Supported Chips](supported-chips.md)
-lists the pins the firmware keeps.
+See [Supported Chips](supported-chips.md) for the other C6 drivers, their
+limits and the pins the firmware reserves.
 
 Build the program image for the chip:
 
@@ -245,7 +251,8 @@ state=running fault=none rt_profile=disabled rt_active=false
 - Every `ctl` command works over this endpoint as over USB, `install` included.
 - The chip serves one network client at a time. A second client is told `server busy`
   (`server_busy`); `ctl` connects again a few times within about a second and a half before it
-  reports the busy chip.
+  reports the busy chip. While VS Code's debugger has the connection, truST's other tools on the
+  same computer share it, over the network as over USB.
 - The chip reads its USB link and its network connection in turn, and answers each request on the
   link it came from.
 
@@ -254,6 +261,7 @@ state=running fault=none rt_profile=disabled rt_active=false
 | Symptom | Check |
 | --- | --- |
 | `firmware install` finds no port | the cable is on the board's native USB port; give `--port` |
+| `another program uses it` | a serial terminal or another program has the chip's port: close it. While VS Code's debugger is attached to the chip, truST's other tools on the same computer share its connection |
 | `serial port <name> went away ...` | the chip reset, lost power or was unplugged; run the command again once its port is back |
 | `resource_not_running` from `install`, `device-set` or `device-reset`, or `stop it first` from `firmware` | the program runs: `ctl shutdown` first |
 | `missing auth token` | the chip has a control token: give `--token` or set `TRUST_CTL_TOKEN` |

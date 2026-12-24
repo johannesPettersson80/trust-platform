@@ -32,6 +32,10 @@ fn vsix_contract_rejects_unlocked_tool_missing_target_and_missing_binaries() {
             "scripts/wait_for_run_artifact.py \\\n            --run \"${{ github.run_id }}\" \\\n            --artifact \"toolchain-${{ matrix.platform }}\"",
             "name: toolchain-${{ matrix.platform }}\n          path: editors/vscode/bin",
             "wanted = f\"extension/bin/trust-toolchain-{platform}.tar.gz\"",
+            // Every package carries the firmware of the chips that truST installs (specification 34 TARGET-04).
+            "--artifact \"chip-firmware-esp32c6\"",
+            "cp -R chip-firmware/. \"${programs}/firmware/\"",
+            "f\"extension/bin/firmware/esp32c6/{name}.bin\"",
         ]
         .into_iter()
         .map(|fragment| {
@@ -52,6 +56,7 @@ fn vsix_contract_rejects_unlocked_tool_missing_target_and_missing_binaries() {
             let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
             assert_eq!(result["embedded_binaries"], 3);
             assert_eq!(result["carried_toolchain"], true);
+            assert_eq!(result["carried_firmware"], serde_json::json!(["esp32c6"]));
             // Specification 24: an extension for each of the release's six platforms, linux-armhf
             // among them.
             assert_eq!(result["targets"].as_array().unwrap().len(), 6);

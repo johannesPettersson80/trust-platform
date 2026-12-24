@@ -65,50 +65,6 @@ pub fn health_of(result: &Result<(), String>) -> IoDriverHealth {
     }
 }
 
-/// Writes `bytes` into `image` from byte `byte`, the place of `address` (`%IW4`).
-///
-/// # Errors
-///
-/// `<address> lies outside the process image of <n> bytes`, and nothing is written.
-pub fn write_image(
-    image: &mut [u8],
-    byte: usize,
-    bytes: &[u8],
-    address: &str,
-) -> Result<(), String> {
-    let place = byte
-        .checked_add(bytes.len())
-        .and_then(|end| image.get_mut(byte..end));
-    match place {
-        Some(place) => {
-            place.copy_from_slice(bytes);
-            Ok(())
-        }
-        None => Err(outside(address, image.len())),
-    }
-}
-
-/// The `N` bytes of `image` from byte `byte`, the place of `address` (`%QW4`).
-///
-/// # Errors
-///
-/// `<address> lies outside the process image of <n> bytes`.
-pub fn read_image<const N: usize>(
-    image: &[u8],
-    byte: usize,
-    address: &str,
-) -> Result<[u8; N], String> {
-    byte.checked_add(N)
-        .and_then(|end| image.get(byte..end))
-        .and_then(|bytes| <[u8; N]>::try_from(bytes).ok())
-        .ok_or_else(|| outside(address, image.len()))
-}
-
-/// The error of an address that does not fit the process image of `len` bytes.
-fn outside(address: &str, len: usize) -> String {
-    format!("{address} lies outside the process image of {len} bytes")
-}
-
 /// A peripheral of the board that one driver at a time holds (specification 34 STATE-08). The
 /// peripheral stays in the slot; a driver holds a [`Lease`] on it, and a second claim is refused
 /// until that lease is dropped.

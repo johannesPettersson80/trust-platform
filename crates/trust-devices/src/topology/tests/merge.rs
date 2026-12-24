@@ -1,6 +1,6 @@
 //! The snapshot merge, the project's configuration over its live runtime, and the connector
 //! reports (specification 25 §5.6; specification 11, "Connector status and discovery truth
-//! contract"), ported from `network-canvas.test.ts` and `connector-status-contract.test.ts`.
+//! contract").
 
 use serde_json::{json, Value};
 use trust_runtime::connectors::{
@@ -21,8 +21,7 @@ use crate::topology::{
 const SIMULATOR: &str = "unix:///tmp/trust-local-sim.sock";
 /// The control endpoint of the runtime of `fleet_topology()`.
 const LINE: &str = "tcp://192.168.77.10:5680";
-pub(super) const RESTART_TO_APPLY: &str =
-    "Configured in project files; restart the runtime to apply this change.";
+pub(super) const RESTART_TO_APPLY: &str = "Saved. Restart the runtime to use it.";
 
 /// A report of one runtime on this computer.
 pub(super) fn one_runtime(schema: u64, runtime: Value) -> Value {
@@ -313,15 +312,10 @@ fn configured_overlay_on_running_simulator_says_restart_required() {
     );
     assert_eq!(simulator.mode, "simulate");
     let ads = endpoint(simulator, "ads");
-    assert!(
-        ads.detail
-            .to_lowercase()
-            .contains("restart the runtime to apply"),
-        "the configured endpoint should tell the user to restart/apply, not claim the runtime is \
-         not running: {}",
-        ads.detail
+    assert_eq!(
+        ads.detail, RESTART_TO_APPLY,
+        "it says what helps, and does not claim that the runtime is not running"
     );
-    assert_eq!(ads.detail, RESTART_TO_APPLY);
     assert_eq!(ads.health, "configured_policy");
 }
 
@@ -472,6 +466,101 @@ fn configured_connections_fold_by_their_place() {
     );
 }
 
+/// Specification 25 §5.6: a PLC that gets a new name in the project stays one connection while the
+/// program still runs it under the old one. Catches one PLC drawn twice, `press` connected and `kiln`
+/// waiting, and two PLCs taken for each other because one of them has a new name.
+#[test]
+fn a_renamed_plc_stays_one_connection() {
+    let plc = |runtime: &str, name: &str, address: &str, health: &str| {
+        let mut endpoint = endpoint_of(runtime, "s7", health, "", Some("self"));
+        endpoint["id"] = json!(format!("endpoint:{runtime}:s7:{name}"));
+        endpoint["name"] = json!(name);
+        endpoint["address"] = json!(address);
+        endpoint
+    };
+    let mut live = one_runtime(
+        4,
+        json!({
+            "runtime_id": "RESOURCE", "name": "RESOURCE", "mode": "simulate", "cycle_ms": 20,
+            "health": "simulate", "detail": "Online", "source": "self",
+        }),
+    );
+    live["hosts"][0]["runtimes"][0]["endpoints"] = json!([
+        plc("RESOURCE", "press", "10.0.0.5:102", "connected"),
+        plc("RESOURCE", "oven", "10.0.0.6:102", "error"),
+    ]);
+    let shown = |configured: Value| {
+        let configured = configuration("Line", configured);
+        let mut merged = topology::merge(&simulator_round(live.clone(), configured));
+        topology::settle(&mut merged, |_| Some("simulator".to_owned()));
+        let simulator = runtime(&merged, "RESOURCE");
+        let shown: Vec<(String, String, String)> = simulator
+            .endpoints
+            .iter()
+            .map(|endpoint| {
+                (
+                    topology::connection_instance_id(&endpoint.id).unwrap_or_default(),
+                    endpoint.name.clone(),
+                    endpoint.health.clone(),
+                )
+            })
+            .collect();
+        shown
+    };
+    let row = |name: &str, health: &str| (format!("s7:{name}"), name.to_owned(), health.to_owned());
+    let waiting = "configured_policy";
+    assert_eq!(
+        shown(json!([
+            plc("Line", "kiln", "10.0.0.5:102", waiting),
+            plc("Line", "oven", "10.0.0.6:102", waiting),
+        ])),
+        [row("kiln", "connected"), row("oven", "error")]
+    );
+    // Another address is another PLC, and so is a second one at an address that has its own.
+    assert_eq!(
+        shown(json!([
+            plc("Line", "kiln", "10.0.0.7:102", waiting),
+            plc("Line", "oven", "10.0.0.6:102", waiting),
+            plc("Line", "oven_b", "10.0.0.6:102", waiting),
+        ])),
+        [
+            row("press", "connected"),
+            row("oven", "error"),
+            row("kiln", waiting),
+            row("oven_b", waiting),
+        ]
+    );
+}
+
+/// Specification 25 §5.6: a connection that waits for a restart is one of the running runtime, also
+/// when the runtime calls itself otherwise than the project does. Catches a device whose Settings,
+/// Remove and Turn off find nothing, because it was added while the simulator runs.
+#[test]
+fn a_connection_that_waits_for_a_restart_has_its_place_in_the_file() {
+    let live = one_runtime(
+        4,
+        json!({
+            "runtime_id": "RESOURCE", "name": "RESOURCE", "mode": "simulate", "cycle_ms": 20,
+            "health": "simulate", "detail": "Online", "source": "self",
+        }),
+    );
+    let at = |suffix: &str| {
+        let protocol = suffix.split(':').next().expect("a protocol");
+        let mut endpoint = endpoint_of("Line", protocol, "configured_policy", "", Some("self"));
+        endpoint["id"] = json!(format!("endpoint:Line:{suffix}"));
+        endpoint
+    };
+    let waiting = json!([at("modbus_tcp"), at("mqtt:1"), at("s7:s7"), at("opcua")]);
+    let mut merged = topology::merge(&simulator_round(live, configuration("Line", waiting)));
+    topology::settle(&mut merged, |_| Some("simulator".to_owned()));
+    let places: Vec<String> = runtime(&merged, "RESOURCE")
+        .endpoints
+        .iter()
+        .filter_map(|endpoint| topology::connection_instance_id(&endpoint.id))
+        .collect();
+    assert_eq!(places, ["modbus_tcp:0", "mqtt:1", "s7:s7", "opcua:0"]);
+}
+
 /// The project's runtime runs other settings than its files hold (specification 25 §5.9): a
 /// configured connection that folds into the live one keeps the parameters that the runtime
 /// reported, which the canvas shows, and has the files' parameters as the project's; a configured
@@ -591,7 +680,7 @@ fn invalid_connector_report_keeps_the_peer_and_raises_an_issue() {
 }
 
 /// The peer stays with its raw topology, and the operator sees the validation failure; the other
-/// configured peers stay too (`connector-status-contract.test.ts`).
+/// configured peers stay too.
 fn peer_keeps_its_topology() {
     let peer_report = json!({
         "schema_version": 3, "links": [], "shared": [], "external": [],
@@ -633,7 +722,7 @@ fn peer_keeps_its_topology() {
         [TopologyIssue {
             item: Some(mqtt.id.clone()),
             project: false,
-            text: "peer-a connector status: unknown connector confidence: certainly_healthy"
+            text: "peer-a does not say how its devices are: unknown connector confidence: certainly_healthy"
                 .to_owned(),
         }]
     );
@@ -675,7 +764,9 @@ fn project_runtime_keeps_its_topology() {
         [TopologyIssue {
             item: Some(endpoint(line, "mqtt").id.clone()),
             project: true,
-            text: format!("{LINE} connector status: unknown connector state: exploded"),
+            text: format!(
+                "{LINE} does not say how its devices are: unknown connector state: exploded"
+            ),
         }]
     );
 
@@ -692,7 +783,7 @@ fn project_runtime_keeps_its_topology() {
         [TopologyIssue {
             item: Some(runtime(&merged, "Line runtime").id.clone()),
             project: true,
-            text: format!("{LINE} connector status: connection reset by peer"),
+            text: format!("{LINE} does not say how its devices are: connection reset by peer"),
         }]
     );
 }

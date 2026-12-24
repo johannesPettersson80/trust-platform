@@ -168,6 +168,58 @@ fn running_source_reports_timed_out_with_its_results() {
     );
 }
 
+/// Specification 11, "Search": a source that has asked everything and only listens until the end has
+/// finished, and one that had more to ask has not. Catches a search that calls the listening for
+/// announcements, which always lasts until the end, unfinished.
+#[test]
+fn a_source_that_only_listens_has_finished_at_the_deadline() {
+    let source = |only_listens: bool| {
+        SourcePlan::Run(Box::new(move |sink: &SourceSink| {
+            if only_listens {
+                sink.only_listens();
+            }
+            while !sink.ended() {
+                sink.wait(Duration::from_millis(10));
+            }
+            // Too late: what is said after the end changes nothing.
+            sink.only_listens();
+        }))
+    };
+    let registry = SearchRegistry::new();
+    let start = |deadline: Duration| {
+        let plans = vec![
+            (SourceId::TrustRuntime, source(true)),
+            (SourceId::ModbusTcp, source(false)),
+        ];
+        registry
+            .start_plans(SearchOrigin::ThisHost, deadline, plans)
+            .expect("start")
+    };
+
+    let search_id = start(Duration::from_millis(1_000));
+    let running = registry.status(&search_id, None).expect("kept search");
+    assert_eq!(running.sources[0].state, SourceState::Searching);
+    let status = wait_for_end(&registry, &search_id);
+    std::thread::sleep(Duration::from_millis(100));
+    for status in [
+        status,
+        registry.status(&search_id, None).expect("kept search"),
+    ] {
+        assert_eq!(
+            source_states(&status),
+            [
+                (SourceId::TrustRuntime, SourceState::Found, Some(0)),
+                (SourceId::ModbusTcp, SourceState::TimedOut, Some(0)),
+            ]
+        );
+    }
+
+    let search_id = start(Duration::from_secs(30));
+    registry.cancel(&search_id).expect("kept search");
+    let status = registry.status(&search_id, None).expect("kept search");
+    assert_eq!(status.sources[0].state, SourceState::Cancelled);
+}
+
 #[test]
 fn status_since_returns_only_changed_devices() {
     let (send, results) = mpsc::channel::<ProtocolFind>();

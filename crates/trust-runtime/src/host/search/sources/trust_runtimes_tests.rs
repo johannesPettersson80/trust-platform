@@ -188,8 +188,8 @@ fn runtime_source_listens_until_the_search_deadline() {
     );
     assert_eq!(
         status.sources[0].state,
-        SourceState::TimedOut,
-        "the source was still listening when the deadline passed"
+        SourceState::Found,
+        "the source listened until the end and left nothing unasked"
     );
     assert_eq!(status.sources[0].count, Some(1));
     assert_eq!(status.devices.len(), 1);

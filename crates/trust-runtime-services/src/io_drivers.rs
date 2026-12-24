@@ -8,6 +8,8 @@
 pub mod analog;
 pub mod can;
 pub mod counter;
+#[cfg(test)]
+mod image_tests;
 pub mod modbus;
 pub mod mqtt;
 pub mod pwm;
@@ -39,6 +41,27 @@ pub struct ParamsError {
 impl fmt::Display for ParamsError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{}: {}", self.key, self.reason)
+    }
+}
+
+/// The `N` bytes of the output `image` from byte `byte`, for a line of `analog` or `pwm`. A byte past
+/// the image is 0: no variable of the program uses it (specification 11 §6.5, "An address that the
+/// program does not use").
+#[must_use]
+pub fn output_word<const N: usize>(image: &[u8], byte: usize) -> [u8; N] {
+    let mut word = [0; N];
+    for (to, from) in word.iter_mut().zip(image.iter().skip(byte)) {
+        *to = *from;
+    }
+    word
+}
+
+/// Writes `word`, what a line of `analog` or `counter` read, into the input `image` from byte `byte`.
+/// A byte past the image goes nowhere: no variable of the program uses it (specification 11 §6.5, "An
+/// address that the program does not use").
+pub fn set_input_word(image: &mut [u8], byte: usize, word: &[u8]) {
+    for (to, from) in image.iter_mut().skip(byte).zip(word) {
+        *to = *from;
     }
 }
 
@@ -83,7 +106,7 @@ pub struct EntryBytes {
 /// The bytes that the entries of the driver `name` with the parameters `params` take: a word for
 /// each analog input and output and each PWM output, a double word for each counter, its `length`
 /// bytes for each CAN frame, and for `modbus-tcp` and `mqtt` each point's bytes, or the whole
-/// image of a direction that has no points (its raw image), none for a direction an `mqtt` driver
+/// image of a direction that it exchanges whole (its raw image), none for a direction that it
 /// does not exchange; `None` for any other driver.
 ///
 /// # Errors
@@ -138,10 +161,10 @@ pub fn entry_bytes(name: &str, params: &str) -> Option<Result<Vec<EntryBytes>, P
                 bytes: offset..offset.saturating_add(kind.image_bytes()),
             };
             let mut entries = Vec::new();
-            if driver.input_points.is_empty() {
+            if driver.whole_input {
                 entries.push(whole(IoArea::Input));
             }
-            if driver.output_points.is_empty() {
+            if driver.whole_output {
                 entries.push(whole(IoArea::Output));
             }
             entries.extend(
@@ -321,11 +344,11 @@ impl<'a> Table<'a> {
         value.ok_or_else(|| self.refuse(key, format!("is required, {what}")))
     }
 
-    /// The value of `key` when the key is given, which must be `what`, a non-empty string.
+    /// The value of `key` when the key is given, which must be `what`, a string that is not blank.
     fn text(&self, key: &str, what: &str) -> Result<Option<SmolStr>, ParamsError> {
         match self.get(key) {
             None => Ok(None),
-            Some(Value::String(text)) if !text.is_empty() => Ok(Some(SmolStr::new(text))),
+            Some(Value::String(text)) if !text.trim().is_empty() => Ok(Some(SmolStr::new(text))),
             Some(other) => Err(self.refuse(key, format!("must be {what}, not {other}"))),
         }
     }

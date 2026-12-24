@@ -222,11 +222,19 @@ Controllers Data Access", for the Logix tag services.
    |---|---|---|
    | `var` | required | a global of the program; each global is bound once in the file, whatever the case of its name |
    | `tag` | required | the tag (§4 item 1) |
+   | `type` | none | the elementary type of the tag: `BOOL`, `SINT`, `INT`, `DINT`, `LINT`, `USINT`, `UINT`, `UDINT`, `ULINT`, `REAL`, `LREAL`, `BYTE`, `WORD`, `DWORD`, `LWORD` or `STRING`. With it, truST declares the global (specification 11, "Communication apply mutation and security") |
    | `access` | `read` | `read` (from the controller into the global), `write` (from the global to the controller) or `read_write` |
 
    Any other key, a duplicate name or `var`, a malformed tag, a value out of range, a file with no
    connection and a connection with no point are refused when the file is read, naming the
    connection, the point and the key.
+
+   Nobody knows the type of a tag before the controller answers, so a point can say it: Devices &
+   Connections asks for the type of each variable and declares the global in
+   `src/generated/ethernet_ip.st`, unless the program declares it itself. A point without a `type`,
+   such as an array, needs a global that the program declares. The type of the global stays the one
+   that counts (§4 item 2): `type` declares, it converts nothing. (22 December 2026: a controller
+   added on the canvas gave a runtime that refused to start until the user wrote the global.)
 3. **Binding at start.** Each `var` names a global of the program, of a type of §4 item 2;
    otherwise the start fails, naming the point. A global `<var>_quality` of type
    `Comm.PointQuality` (`Stale` 0, `Good` 1, `Error` 2), when the program declares one, takes the
@@ -263,7 +271,10 @@ Controllers Data Access", for the Logix tag services.
      sent. The point shows `Error` with `BadInput` and the text `<var> is not a finite number`
      until a finite value is written, even if it is the same number that waited;
    - a point whose tag the controller reads in more than one reply (a long array or a string
-     array) is read alone, never packed with other points.
+     array) is read alone, never packed with other points;
+   - a session that sent nothing for 1 s, as one whose points are only written, reads the tag of
+     its first point, so that a controller that is gone shows there too; any answer shows that the
+     controller is there.
 5. **Quality.** `Good`: the point's latest read succeeded within `timeout_ms` plus two cycles;
    for a `write` point, which has no value to age, the connection is open, its type was learned
    and its latest write did not fail. `Stale`: no value yet, the connection is down, or the
@@ -482,7 +493,7 @@ one named `enip_msg:<path>`, `<path>` its instance path:
 | State | Cyclic connection | Message block |
 |---|---|---|
 | `Unknown` | | before its first message |
-| `Connecting` | connecting or registering its session | its message is connecting |
+| `Connecting` | connecting or registering its session, before its first failure | its message is connecting |
 | `Connected` | the session is open and no point is in `Error` | its session is open |
 | `Degraded` | the session is open and a point is in `Error` | |
 | `Failed` | after a failure, until it connects again | after a failed message, until one succeeds |
@@ -551,4 +562,4 @@ the allow list, and how many connections and blocks a chip file gives (build ste
 - A route through more than one module (`path`), for a controller behind a second chassis.
 - Micro800 controllers, which take a request without a route.
 - Whole structures and reading a structure's template, and the generic CIP service of MSG.
-- `enip.toml` in the language server's hover and in Devices & Connections' forms.
+- Language server hover for `enip.toml`. Specification 25 §5.9 covers its editor.

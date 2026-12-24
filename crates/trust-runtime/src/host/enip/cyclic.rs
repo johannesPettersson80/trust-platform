@@ -18,6 +18,10 @@ use super::tags::{is_point_failure, TagData, MAX_CIP_BYTES};
 use crate::runtime::Standstill;
 use crate::value::Value;
 
+/// How long a session is quiet before the worker asks the controller whether it is still there (§5
+/// item 4).
+const QUIET: Duration = Duration::from_secs(1);
+
 /// How a connection stands (§9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -269,7 +273,7 @@ fn connect_until_stopped(shared: &Shared) -> Option<u64> {
             if state.stop {
                 return None;
             }
-            state.phase = Phase::Connecting;
+            // The phase stays: a lost controller is lost until it connects again (§9).
             state.next_attempt = None;
         }
         let attempt = Instant::now() + config.timeout;
@@ -420,9 +424,26 @@ fn cycle(shared: &Shared, session: &mut Session) -> Result<(), Failure> {
         session.exchanged = false;
         write_pending(shared, session)?;
         read_points(shared, session)?;
-        if !stopping(shared) {
-            session.check_idle()?;
+        if stopping(shared) {
+            continue;
         }
+        session.check_idle()?;
+        if session.quiet_for() >= QUIET {
+            ask(shared, session)?;
+        }
+    }
+}
+
+/// Reads the tag of the first point, whose value and refusal tell nothing new: that the controller
+/// answers shows that it is still there.
+fn ask(shared: &Shared, session: &mut Session) -> Result<(), Failure> {
+    let tag = shared.lock().points.first().map(|point| point.tag.clone());
+    let Some(tag) = tag else {
+        return Ok(());
+    };
+    match session.read_tag(deadline(shared), &tag, 1) {
+        Err(failure) if !is_point_failure(failure.cause()) => Err(failure),
+        _ => Ok(()),
     }
 }
 

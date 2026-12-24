@@ -15,8 +15,9 @@ END_RESOURCE
 END_CONFIGURATION
 "#;
 
-/// `trust-lsp.toml` as the extension wrote it at HEAD.
-const EXTENSION_PROJECT_TOML: &str = "include_paths = [\"src\"]\n";
+/// `trust-lsp.toml`: the program is the `src` folder. The extension wrote the key without its table, where
+/// no reader of the file looks for it.
+const EXTENSION_PROJECT_TOML: &str = "[project]\ninclude_paths = [\"src\"]\n";
 
 /// `runtime.toml` as the extension wrote it at HEAD, without its `endpoint` line. It names the
 /// configuration's resource `MainRes`, the web server on this computer and RETAIN values in
@@ -83,7 +84,7 @@ policy = "halt"
 
 /// `io.toml` as the extension wrote it at HEAD.
 const EXTENSION_IO_TOML: &str = r#"# Simulated I/O so the project runs with no hardware or brokers, on any machine. Devices & Connections
-# ("Set up runtime…" → add a device) writes real drivers here when you wire one up.
+# ("+ Add") writes the real devices here when you add them.
 [io]
 driver = "simulated"
 params = {}
@@ -174,6 +175,20 @@ fn the_project_files_parse_with_the_runtime_config_parser() {
     let runtime = RuntimeConfig::load(project.join("runtime.toml")).expect("runtime.toml parses");
     assert!(runtime.control_endpoint.is_none());
     IoConfig::load(project.join("io.toml")).expect("io.toml parses");
+}
+
+/// Specification 34 TARGET-01: a new project runs on a board as it is. Wrong behaviour caught: the real
+/// ESP32-C6 of 24 December 2026, which looked for a driver called `simulated` and so started no new project.
+#[test]
+fn a_chip_needs_no_hardware_for_a_new_project() {
+    let scratch = Scratch::new("chip");
+    let project = create_project(scratch.path(), "my-plc", false).expect("create project");
+    let record = crate::deployment::project_configuration(&project).expect("its record");
+    assert_eq!(record.io_drivers.len(), 1, "its simulated I/O");
+    assert_eq!(
+        trust_runtime_services::chip::process_io::record_drivers(&record),
+        Ok(Vec::new())
+    );
 }
 
 #[test]

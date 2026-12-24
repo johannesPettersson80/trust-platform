@@ -71,7 +71,7 @@ class UiAcceptanceTests(unittest.TestCase):
             "workflow_candidate_ids": ["WORKFLOW_CANDIDATE_1"],
             "invariant_ids": ["UI_STATUS_001"],
             "supporting_test_ids": ["TEST_RENDER"],
-            "implementation_paths": ["editors/vscode/src/networkCanvas/panel.ts"],
+            "implementation_paths": ["editors/vscode/src/devicesPanel/panel.ts"],
             "source_transformation": False,
             "runner_paths": ["runner.js"],
             "source_commit": "a" * 40,
@@ -125,7 +125,7 @@ class UiAcceptanceTests(unittest.TestCase):
         self.assertIn("screenshot digest mismatch", "\n".join(self._validate(tampered)))
 
         failures = self._validate(
-            changed={"J-01": ["editors/vscode/src/networkCanvas/panel.ts"]}
+            changed={"J-01": ["editors/vscode/src/devicesPanel/panel.ts"]}
         )
         self.assertIn("visible implementation changed after evidence capture", "\n".join(failures))
 
@@ -133,7 +133,7 @@ class UiAcceptanceTests(unittest.TestCase):
         stale = copy.deepcopy(self.document)
         stale["journeys"][0]["status"] = "stale"
         stale["journeys"][0]["stale_reason"] = "Panel implementation changed."
-        changed = {"J-01": ["editors/vscode/src/networkCanvas/panel.ts"]}
+        changed = {"J-01": ["editors/vscode/src/devicesPanel/panel.ts"]}
         self.assertEqual([], self._validate(stale, changed=changed))
         self.assertIn("stale journey has no changed implementation path", "\n".join(self._validate(stale)))
 

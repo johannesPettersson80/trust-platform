@@ -299,6 +299,22 @@ function sessionLimit(minutes: number): { stop: () => void; reached: () => boole
   };
 }
 
+/** Removes what the sessions wrote. A window that closed soon after it opened its project leaves the installation of
+ *  the compiler at work for some seconds (specification 44 §4.6), which still writes there. */
+async function removeScratch(scratch: string): Promise<void> {
+  for (let second = 0; ; second += 1) {
+    try {
+      fs.rmSync(scratch, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (second === 60) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+    }
+  }
+}
+
 async function main(): Promise<number> {
   const { vsix, out, only } = options(process.argv.slice(2));
   const sessions = SESSIONS.filter((entry) => !only.length || only.includes(entry.name));
@@ -411,7 +427,7 @@ async function main(): Promise<number> {
     console.log(`   ${last.passed ? "passed" : `FAILED: ${last.error}`} (${last.seconds} s)`);
   }
   fs.writeFileSync(path.join(out, "summary.json"), JSON.stringify(results, null, 2));
-  fs.rmSync(scratch, { recursive: true, force: true });
+  await removeScratch(scratch);
   const failed = results.filter((result) => !result.passed);
   console.log(`acceptance: ${results.length - failed.length} of ${results.length} sessions passed`);
   return failed.length ? 1 : 0;

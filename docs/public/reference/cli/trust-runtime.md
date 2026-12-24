@@ -389,7 +389,7 @@ Usage: trust-runtime discover [OPTIONS]
 ```
 
 `discover` searches for devices, truST runtimes, ADS, Modbus TCP, MQTT, OPC UA,
-EtherCAT, GPIO and computers, as the Discover pane of Devices & Connections
+EtherCAT, GPIO and computers, as **Search for devices** in Devices & Connections
 does, and prints what it finds by source.
 
 - `--only`: search only these sources, one or several, comma-separated or
@@ -404,7 +404,7 @@ does, and prints what it finds by source.
 - `--endpoint` and `--token`: run the search inside the runtime at that control
   endpoint, a chip on USB (`serial:///dev/ttyACM0`) too, instead of on this
   computer.
-- `--project`: use the choices that the project's Discover pane remembers
+- `--project`: use the choices that the project keeps for its search
   (`.trust-runtime/devices.toml`); `--show-ignored` shows the devices it
   ignores, and `--compare` compares the search with the project's configured
   devices instead of listing what it found.
@@ -445,7 +445,8 @@ Usage: trust-runtime fleet <COMMAND>
 - `fleet runtime add` scaffolds a runtime project under the root and registers
   it; `fleet runtime start` starts a registered project as a managed background
   process, `stop` stops it through its control endpoint, and `status` and `logs`
-  report on it.
+  report on it. A start is a cold start; `--restart warm` keeps the `RETAIN`
+  values that the runtime saved.
 - `fleet list` lists the runtimes that `fleet.toml` registers (`--json`).
 
 [Fleet Rollout And Templating](../../operate/fleet-rollout-and-templating.md)
@@ -480,11 +481,10 @@ trust-runtime registry publish --registry ./registry --project ./my-lib --versio
 Usage: trust-runtime plant serve --project <PROJECT>
 ```
 
-`plant serve` is the stopped-project plant session of the VS Code extension
-(specification 47 §20.7): it reads one control request a line on the standard
-input and answers each on the standard output, on the plants of the project's
-`simulation.toml`, without starting the program or a listener. It is for trusted
-local tools; the extension's plant editor runs it.
+`plant serve` is a plant session for a stopped project (specification 47 §20.7):
+it reads one control request a line on the standard input and answers each on the
+standard output, on the plants of the project's `simulation.toml`, without
+starting the program or a listener. It is for trusted local tools and tests.
 
 ### Bench
 
@@ -506,22 +506,32 @@ trust-runtime bench t0-shm --samples 2000 --output json
 ### Firmware
 
 ```text
-Usage: trust-runtime firmware install [OPTIONS] --chip <CHIP> <FOLDER>
+Usage: trust-runtime firmware install [OPTIONS] --chip <CHIP> [FOLDER]
 ```
 
 `firmware install` installs truST's firmware on a chip on USB through the chip's
-own boot loader: the first install, which needs no truST on the chip. Its
-folder is the release's firmware folder for the chip, with `bootloader.bin`,
-`partitions.bin` and `firmware.bin`; `--chip` names the chip (`esp32c6`),
-`--port` its USB serial port, found by the chip's USB identity when it is the
-only one, and `--reset-settings` also erases the chip's device settings and
-pairings, so that it boots without a control token, pairing tokens or network.
+own boot loader: the first install, which needs no truST on the chip. It takes
+the firmware that came with this truST, or the folder that you name, with
+`bootloader.bin`, `partitions.bin` and `firmware.bin`.
+
+- `--chip`: the chip, `esp32c6`.
+- `--port`: its USB serial port, found by the chip's USB identity when it is the
+  only one.
+- `--name`: what the chip is called in its network, up to 32 letters, digits and
+  hyphens.
+- `--wifi`: the name of the Wi-Fi network that it joins. The command asks for the
+  password, which stays empty for an open network. The chip then gets a control
+  token, which the command prints once and every later connection needs.
+- `--reset-settings`: also erases the chip's device settings and pairings, so that
+  it boots without a control token, pairing tokens or network.
+- `--json`: reports each step as a line of JSON.
+
 Later updates go over the control connection, `trust-runtime ctl firmware`
 ([Control](#control)); [Install And Update truST On A
 Chip](../../hardware/chip-install-and-update.md) walks through both.
 
 ```text
-trust-runtime firmware install --chip esp32c6 ./trust-firmware-esp32c6
+trust-runtime firmware install --chip esp32c6 --name oven --wifi "Plant network"
 ```
 
 ### TLS
@@ -969,7 +979,7 @@ loader, and the command says so. The first install on a chip that does not run t
 through the chip's own boot loader:
 
 ```text
-trust-runtime firmware install --chip esp32c6 ./trust-firmware-esp32c6
+trust-runtime firmware install --chip esp32c6
 trust-runtime ctl --endpoint serial:///dev/ttyACM0 shutdown
 trust-runtime ctl --endpoint serial:///dev/ttyACM0 firmware ./trust-firmware-esp32c6/firmware.bin
 ```
@@ -1119,10 +1129,12 @@ through it with its outputs.
 - `install` installs this release's toolchain bundle: the one beside the tools,
   as the VS Code extension carries it, else downloaded from the release and
   checked against its `SHA256SUMS`. `--from <file>` installs a bundle file
-  instead, without the download. Every file is checked against the bundle's
-  manifest before the toolchain is moved into place. With `--json` it writes one
-  object per line: `download` (with `bytes` and `total`), `verify`, and
-  `installed` (with `folder`) or `failed` (with `error`).
+  instead, without the download. `--carried` installs only the bundle beside
+  the tools: it never downloads, and does nothing when there is none. Every file
+  is checked against the bundle's manifest before the toolchain is moved into
+  place. With `--json` it writes one object per line: `download` and `unpack`
+  (each with `bytes` and `total`), `verify`, and `installed` (with `folder`) or
+  `failed` (with `error`).
 - `bundle <folder> <archive>` writes the bundle of this computer from a
   development toolchain folder (`scripts/native/build_toolchain_libraries.sh`).
   It refuses a folder whose compiler is one for another platform's computers,

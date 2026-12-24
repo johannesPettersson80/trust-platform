@@ -1,0 +1,384 @@
+/* What stands around this computer (specification 25 §5.2): the shelf under the canvas, its cards, and
+   the options of the search. */
+
+.stage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* The canvas or the list. */
+.scene {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.shelf {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 48%;
+  padding: 8px 14px 0;
+  border-top: 1px solid var(--line-strong);
+  background: var(--panel);
+  animation: rise 220ms ease-out;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+}
+
+.shelf-progress {
+  position: absolute;
+  top: -2px;
+  left: 0;
+  height: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--accent);
+  transition: width 420ms linear;
+}
+
+.shelf header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding-left: 4px;
+}
+
+.shelf header > svg {
+  flex: none;
+  color: var(--accent);
+}
+
+.shelf header > .spin {
+  animation-duration: 2.4s;
+}
+
+.shelf h2 {
+  color: var(--strong);
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.shelf .spacer {
+  flex: 1;
+}
+
+.shelf-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Quiet, so that the cards are what is seen. */
+.shelf-actions > .button {
+  min-height: 30px;
+  padding: 0 10px;
+  border-color: transparent;
+  font-weight: 500;
+}
+
+.shelf-text {
+  max-width: 78ch;
+  padding: 0 4px 14px;
+  color: var(--muted);
+}
+
+.shelf-text[data-tone="error"] {
+  color: var(--error);
+}
+
+/* What does not fit fades out at the lower edge, where the rest is scrolled into view. */
+.shelf-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding-bottom: 14px;
+  overflow: auto;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
+}
+
+.shelf-cards {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 318px), 1fr));
+  gap: 10px;
+}
+
+/* What the canvas shows already is no news: one quiet line. */
+.shelf-known {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: 10px;
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.shelf-known > span {
+  flex: none;
+}
+
+.shelf-known ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.known-thing {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 11px 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.known-thing svg {
+  color: var(--ok);
+}
+
+.known-thing:hover {
+  background: var(--raised);
+}
+
+/* A card ---------------------------------------------------------------------------------------- */
+
+.found-card {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--card) 70%, transparent);
+  animation: appear 200ms ease-out;
+}
+
+.found-card:hover {
+  border-color: var(--neutral);
+  background: var(--card);
+}
+
+/* What the canvas shows already has arrived. */
+.found-card[data-known="true"] {
+  border-style: solid;
+  border-color: var(--line);
+}
+
+.found-card .card-text {
+  gap: 1px;
+}
+
+/* The buttons in the corner stand beside it. */
+.found-name {
+  display: -webkit-box;
+  padding-right: 48px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--strong);
+  overflow-wrap: anywhere;
+}
+
+.found-what,
+.found-place,
+.found-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.found-place .card-address {
+  margin-left: 8px;
+}
+
+/* Where it is, and its button: beside it, or below it when the address is long. */
+.found-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px 8px;
+  min-height: 28px;
+}
+
+.found-note {
+  margin-top: 3px;
+  line-height: 1.35;
+}
+
+.found-known {
+  margin-top: 3px;
+  font-size: 12px;
+}
+
+.found-known > svg {
+  margin-right: 5px;
+  color: var(--ok);
+  vertical-align: -2px;
+}
+
+.found-known .link {
+  padding: 0 4px;
+}
+
+.found-corner {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: flex;
+}
+
+.found-corner .quiet-icon {
+  width: 24px;
+  height: 24px;
+}
+
+.found-add {
+  gap: 5px;
+  min-height: 28px;
+  margin-left: auto;
+  padding: 0 10px 0 8px;
+  color: var(--strong);
+  background: var(--card);
+}
+
+.found-add svg {
+  color: var(--accent);
+}
+
+/* The options of the search ------------------------------------------------------------------------ */
+
+.search-options section,
+.search-targets {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.ticks {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ticks legend {
+  margin-bottom: 6px;
+  padding: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.tick {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  cursor: pointer;
+}
+
+.tick input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+.tick small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.tick[data-off="true"] {
+  color: var(--muted);
+  cursor: default;
+}
+
+.results {
+  margin: 0;
+}
+
+.results > div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 14px;
+  padding: 6px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--fg) 9%, var(--bg));
+}
+
+.results dd {
+  margin: 0;
+}
+
+.results .field-help {
+  grid-column: 1 / -1;
+}
+
+.compared {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.compared h4 {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.compared li {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+}
+
+.compared li strong {
+  color: var(--strong);
+}
+
+.compared li span {
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shelf,
+  .found-card {
+    animation: none;
+  }
+
+  .shelf-progress {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .shelf,
+  .found-card {
+    border-color: CanvasText;
+  }
+}

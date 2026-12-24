@@ -37,8 +37,8 @@ impl SystemTools {
     ///
     /// The user has no data folder: no `HOME` (`LOCALAPPDATA` on Windows).
     pub fn new(key: Option<PathBuf>, from: Option<PathBuf>) -> Result<Self, String> {
-        let folder =
-            data_folder().ok_or_else(|| String::from("the user has no data folder for truST"))?;
+        let folder = data_folder()
+            .ok_or_else(|| String::from("This computer has no folder for your data."))?;
         Ok(Self::in_folder(folder, key, from))
     }
 
@@ -116,8 +116,8 @@ impl Tools for SystemTools {
         let file = self.known_runtimes_file();
         if let Err(error) = known_runtimes::record(&file, endpoint, cert_sha256) {
             self.warnings.push(format!(
-                "{} could not be written ({error}): give trust-runtime ctl --cert-sha256 \
-                 {cert_sha256} for {endpoint}",
+                "truST could not write {} ({error}). The first connection to {endpoint} asks \
+                 whether you trust its certificate; its SHA-256 is {cert_sha256}.",
                 file.display()
             ));
         }
@@ -127,7 +127,7 @@ impl Tools for SystemTools {
         let file = self.known_runtimes_file();
         if let Err(error) = known_runtimes::forget_computer(&file, computer) {
             self.warnings.push(format!(
-                "{} could not be written ({error}): remove the lines of {computer} from it",
+                "truST could not write {} ({error}). Remove the lines of {computer} from it.",
                 file.display()
             ));
         }

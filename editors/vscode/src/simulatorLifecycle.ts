@@ -22,9 +22,10 @@ type Event =
   | { kind: "clearFailure" };
 
 export type SimulatorDirective =
-  | { operation: "done"; result: RuntimeLifecycleResult }
+  /** `watchMs`: the Simulator runs, and the event `stable` follows after that time. */
+  | { operation: "done"; result: RuntimeLifecycleResult; watchMs?: number }
   | { operation: "readIo" | "stop"; sessionId: string }
-  | { operation: "none" | "launch" | "wait" | "stabilize" };
+  | { operation: "none" | "launch" | "wait" };
 
 /** Serialize only reducer messages. A start, a stop, its DAP events and the controller's
  * background status requests never have to wait for a VS Code operation in this queue. */

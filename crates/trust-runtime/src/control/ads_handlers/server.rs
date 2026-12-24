@@ -521,6 +521,7 @@ fn ads_server_status_from_state(
             degraded_points: 0,
             last_good_value_ms: None,
             symbol_version: None,
+            points: Vec::new(),
             summary: format!("ADS server exposes {point_count} symbol(s)."),
         }],
         summary: "ADS server runtime status is unavailable.".to_string(),

@@ -116,10 +116,13 @@ mappings = [
 "#,
     );
     let error = invalid_runtime
-        .add_io_config(&trust_runtime::config::IoConfig {
-            drivers: vec![invalid],
-            safe_state: trust_runtime::io::IoSafeState::default(),
-        })
+        .add_io_config(
+            &trust_runtime::config::IoConfig {
+                drivers: vec![invalid],
+                safe_state: trust_runtime::io::IoSafeState::default(),
+            },
+            std::path::Path::new("."),
+        )
         .expect_err("unknown tag must reject the complete mapping batch");
     assert!(
         error.to_string().contains("MainInstance.Missing"),

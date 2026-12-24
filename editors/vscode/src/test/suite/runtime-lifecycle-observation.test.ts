@@ -112,6 +112,25 @@ suite("Runtime lifecycle I/O observations", () => {
     } finally { h.dispose(); }
   });
 
+  test("the canvas is told which runtimes a debug session is attached to", async () => {
+    // Specification 25 §5.2: their panels offer End Debug. Catches Debug offered again at a runtime that is debugged,
+    // End Debug at one that is not, and the Simulator's launch counted as an attachment.
+    const h = harness();
+    try {
+      h.start("simulator");
+      const packing = h.attach("packing", "tcp://127.0.0.1:3100");
+      const filling = h.attach("filling", "tcp://127.0.0.1:3101");
+      await h.idle();
+      assert.deepStrictEqual([...h.service.attachedEndpoints()].sort(), ["tcp://127.0.0.1:3100", "tcp://127.0.0.1:3101"]);
+      h.end(packing);
+      await h.idle();
+      assert.deepStrictEqual([...h.service.attachedEndpoints()], ["tcp://127.0.0.1:3101"]);
+      h.end(filling);
+      await h.idle();
+      assert.deepStrictEqual([...h.service.attachedEndpoints()], []);
+    } finally { h.dispose(); }
+  });
+
   test("a launch before the language server is ready survives two unavailable replies", async () => {
     const h = harness(2);
     try {

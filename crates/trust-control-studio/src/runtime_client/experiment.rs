@@ -125,7 +125,9 @@ impl RuntimeClient {
         };
         match client.request("control.experiment.start", Some(params)) {
             Ok(answer) => StartRead::Answer(answer),
-            Err(ControlError::Refused { error, code }) => StartRead::Refused { code, text: error },
+            Err(ControlError::Refused { error, code, .. }) => {
+                StartRead::Refused { code, text: error }
+            }
             Err(error) => StartRead::Unreadable(error.to_string()),
         }
     }

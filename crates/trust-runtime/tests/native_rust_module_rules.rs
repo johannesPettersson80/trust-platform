@@ -732,7 +732,7 @@ pub fn steps(cx: &mut Cx, n: u32) -> Result<i32, Fault> {
     {
         use trust_plc_abi::{Cx, KernelApi};
         assert_eq!(size_of::<Cx>(), 31 * 8);
-        assert_eq!(size_of::<KernelApi>(), 5 * 8);
+        assert_eq!(size_of::<KernelApi>(), 6 * 8);
         assert_eq!(std::mem::offset_of!(KernelApi, wall_clock), 3 * 8);
     }
     let root = custom_project(

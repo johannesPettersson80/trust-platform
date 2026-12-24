@@ -1,0 +1,993 @@
+/* The panes of Devices & Connections (specification 25 §5.12 to §5.14): the panel of an item, its
+   forms and settings, the window that adds something, the list and the tag browser. */
+
+/* The panel at the right ---------------------------------------------------------------------- */
+
+.side {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  max-width: max(320px, 60vw);
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+}
+
+/* On half a screen nothing useful is left of the canvas beside a panel, so the panel takes its place until it
+   is closed. */
+@media (max-width: 760px) {
+  .dc .side {
+    position: absolute;
+    z-index: 10;
+    inset: 0;
+    width: auto !important;
+    max-width: none;
+    border-left: 0;
+  }
+
+  .grip {
+    display: none;
+  }
+}
+
+.grip {
+  position: absolute;
+  z-index: 6;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 8px;
+  cursor: ew-resize;
+}
+
+.grip:hover,
+.grip:focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--focus) 60%, transparent);
+}
+
+.side-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: none;
+  padding: 20px 20px 0;
+}
+
+.side-head h2 {
+  color: var(--strong);
+  font-size: 17px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+/* The panel has room for the whole name and place, which a card may have to cut. */
+.side-head .card-sub {
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.side-head .quiet-icon {
+  align-self: flex-start;
+}
+
+.side-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  flex: none;
+  padding: 14px 20px 0;
+  color: var(--muted);
+}
+
+.tabs {
+  display: flex;
+  gap: 20px;
+  flex: none;
+  margin: 14px 20px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.tabs button {
+  min-height: 34px;
+  padding: 0 1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  background: none;
+  cursor: pointer;
+}
+
+.tabs button[aria-selected="true"] {
+  border-bottom-color: var(--accent);
+  color: var(--strong);
+  font-weight: 600;
+}
+
+.side-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 20px 24px;
+}
+
+.side-body > .find-box {
+  flex: none;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* Two in a row; a long label takes a row of its own and is never broken. */
+.actions.grid .button {
+  flex: 1 1 calc(50% - 5px);
+  min-height: 40px;
+}
+
+.actions.grid .button svg {
+  flex: none;
+}
+
+.actions.grid :is(.question, .reason) {
+  flex: 1 1 100%;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.button[aria-disabled="true"] {
+  color: color-mix(in srgb, var(--fg) 62%, var(--bg));
+  border-color: var(--line);
+  background: transparent;
+  cursor: default;
+}
+
+.reason {
+  color: var(--muted);
+}
+
+.question {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--card);
+}
+
+.problem,
+.notice {
+  display: flex;
+  gap: 12px;
+  padding: 13px 14px;
+  border: 1px solid color-mix(in srgb, var(--tone) 48%, var(--bg));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--tone) 9%, var(--bg));
+}
+
+.problem > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--tone);
+}
+
+.problem > div,
+.notice > div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* What is wrong with several devices is a list, a line for each. */
+.problem p {
+  white-space: pre-line;
+}
+
+.problem strong,
+.notice strong {
+  color: var(--strong);
+}
+
+.problem .row,
+.notice .row {
+  margin-top: 5px;
+}
+
+.notice .quiet-icon {
+  margin: -5px -6px 0 0;
+}
+
+.working {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+}
+
+.working::before {
+  content: "";
+  flex: none;
+  width: 13px;
+  height: 13px;
+  border: 2px solid var(--line-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: turn 0.9s linear infinite;
+}
+
+.spin,
+.button[aria-busy="true"] svg {
+  animation: turn 1.1s linear infinite;
+}
+
+@keyframes turn {
+  to { transform: rotate(360deg); }
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 0;
+}
+
+.tile {
+  min-width: 0;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--card);
+}
+
+.tile dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.tile:only-child {
+  grid-column: 1 / -1;
+}
+
+.tile dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.tile .tile-value {
+  color: var(--strong);
+  font-size: 16px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.tile .tile-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.tile .tile-note[data-tone="ok"],
+.tile .tile-note[data-tone="warning"],
+.tile .tile-note[data-tone="error"] {
+  color: var(--tone);
+}
+
+.side-body h3,
+.window h3 {
+  color: var(--strong);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.facts dl {
+  margin: 6px 0 0;
+}
+
+.fact {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--fg) 9%, var(--bg));
+}
+
+.fact:last-child {
+  border-bottom: 0;
+}
+
+.fact dt {
+  flex: 0 0 auto;
+  max-width: 72%;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.fact dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.fact[data-wide="true"] {
+  display: block;
+}
+
+.fact[data-wide="true"] dd {
+  text-align: left;
+  white-space: pre-line;
+}
+
+.fact dd.toned {
+  color: var(--tone);
+}
+
+.fact dd .dot {
+  display: inline-block;
+  margin-right: 7px;
+  vertical-align: 1px;
+}
+
+.fact .link {
+  position: relative;
+  min-height: 0;
+  margin: 0 -4px;
+  padding: 0 4px;
+  text-align: inherit;
+}
+
+/* A row of text, and room for a finger. */
+.fact .link::after {
+  position: absolute;
+  inset: -4px 0;
+  content: "";
+}
+
+.fact dd[data-tone="neutral"],
+.fact dd[data-tone="muted"] {
+  color: inherit;
+}
+
+.fact .quiet-icon {
+  width: 24px;
+  height: 24px;
+  margin: -4px -4px -4px 2px;
+  vertical-align: middle;
+}
+
+.more-list {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  margin-top: 6px;
+}
+
+.button.flat {
+  justify-content: flex-start;
+  margin: 0 -10px;
+  padding: 0 10px;
+  border-color: transparent;
+  font-weight: 500;
+}
+
+/* What an entry does, for whoever does not know its word. */
+.more-entry > p {
+  margin: -3px 0 6px 23px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.more-entry > .button:has(+ p) {
+  min-height: 30px;
+  width: calc(100% + 20px);
+}
+
+.issue-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.issue-group h3 {
+  overflow-wrap: anywhere;
+}
+
+.issue {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 11px;
+  background: var(--card);
+  overflow-wrap: anywhere;
+}
+
+.empty {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--muted);
+}
+
+.empty svg {
+  color: var(--ok);
+}
+
+.purpose {
+  color: var(--muted);
+}
+
+/* The way back to the equipment of an HMI page ---------------------------------------------------- */
+
+.equipment-back {
+  position: absolute;
+  z-index: 5;
+  bottom: 16px;
+  left: 16px;
+  background: var(--panel);
+}
+
+/* What was tried, in a message ----------------------------------------------------------------- */
+
+.tried {
+  display: grid;
+  gap: 5px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tried li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tried svg {
+  flex: none;
+  color: var(--tone);
+}
+
+.tried-fact {
+  margin-left: auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Traffic ------------------------------------------------------------------------------------- */
+
+.activity {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.activity p {
+  margin: 0;
+}
+
+.pieces {
+  flex: 1;
+  min-height: 160px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--card);
+  list-style: none;
+}
+
+.piece {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 2px 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.piece:last-child {
+  border-bottom: 0;
+}
+
+.piece time {
+  color: var(--muted);
+  font-family: var(--mono);
+}
+
+.piece-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--strong);
+  font-weight: 600;
+}
+
+.piece[data-kind="in"] .piece-head svg {
+  color: var(--ok);
+}
+
+.piece[data-kind="out"] .piece-head svg {
+  color: var(--accent);
+}
+
+.piece-size {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.piece-text,
+.piece-hex {
+  grid-column: 2;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+}
+
+.piece[data-kind="event"] .piece-text {
+  font-family: inherit;
+}
+
+.piece-hex {
+  color: var(--muted);
+}
+
+/* Forms --------------------------------------------------------------------------------------- */
+
+.form {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.form-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.form-section h3 {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.field[data-switch="true"] {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+}
+
+.field[data-switch="true"] :is(.field-help, .field-error) {
+  grid-column: 1 / -1;
+}
+
+.field-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.field-name label {
+  color: var(--strong);
+  font-weight: 600;
+}
+
+.required {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.field-help {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.field-error {
+  color: var(--error);
+}
+
+.input {
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--vscode-input-background, var(--card));
+}
+
+.dc select.input {
+  padding-right: 6px;
+  background-color: var(--vscode-dropdown-background, var(--card));
+}
+
+textarea.input {
+  padding: 8px 11px;
+  resize: vertical;
+}
+
+.input:hover {
+  border-color: var(--neutral);
+}
+
+.input:focus-visible {
+  outline-offset: 0;
+}
+
+.input::placeholder {
+  color: color-mix(in srgb, var(--fg) 66%, var(--bg));
+  opacity: 1;
+}
+
+.input[aria-invalid="true"] {
+  border-color: var(--error);
+}
+
+.input.small {
+  min-height: 26px;
+  padding: 0 4px;
+}
+
+.mono {
+  font-family: var(--mono);
+}
+
+.secret {
+  position: relative;
+  display: block;
+}
+
+.secret .input {
+  padding-right: 38px;
+}
+
+.secret .quiet-icon {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+}
+
+.switch {
+  position: relative;
+  display: inline-block;
+  width: 38px;
+  height: 22px;
+}
+
+.switch input {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.switch span {
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--raised);
+  transition: background 120ms;
+}
+
+.switch span::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 120ms;
+}
+
+.switch input:checked + span {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 42%, var(--bg));
+}
+
+.switch input:checked + span::after {
+  background: var(--strong);
+  transform: translateX(16px);
+}
+
+.switch input:focus-visible + span {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.choices {
+  width: fit-content;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.items {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.item {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 12px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.item legend {
+  padding: 0 5px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.item-remove {
+  width: 24px;
+  height: 24px;
+}
+
+.item > .item-remove {
+  position: absolute;
+  top: -4px;
+  right: 6px;
+}
+
+.item-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+/* The names of the properties beside each other stand on one line, and so do their values and their help. */
+.item-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 4px 12px;
+}
+
+.property {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  /* A long word in the help, such as the name of a tag, makes no field wider than its column. */
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  min-width: 0;
+  padding-bottom: 6px;
+  overflow-wrap: anywhere;
+}
+
+.property > label {
+  align-self: end;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.fold {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  align-self: flex-start;
+  padding: 2px 8px 2px 2px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--muted);
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.fold:hover {
+  color: var(--strong);
+}
+
+.fold[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.info {
+  display: flex;
+  gap: 9px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.info,
+.hint,
+.issue > p {
+  margin: 0;
+}
+
+.hint {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.info svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.form-foot {
+  position: sticky;
+  bottom: -24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: auto -20px -24px;
+  padding: 14px 20px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.form-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.form-buttons .spacer {
+  flex: 1;
+}
+
+.counted {
+  color: var(--muted);
+}
+
+/* A sentence with the button that belongs to it. */
+.beside {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.beside .button {
+  flex: none;
+}
+
+/* Banner, waiting ------------------------------------------------------------------------------ */
+
+.banner {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: none;
+  padding: 9px 16px;
+  border-bottom: 1px solid color-mix(in srgb, var(--tone) 45%, var(--bg));
+  background: color-mix(in srgb, var(--tone) 11%, var(--bg));
+}
+
+.banner > span {
+  flex: 1;
+}
+
+.waiting {
+  display: grid;
+  flex: 1;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  padding: 24px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.waiting strong {
+  color: var(--strong);
+  font-size: 15px;
+}
+
+/* The menu of an item --------------------------------------------------------------------------- */
+
+.menu-shade {
+  position: fixed;
+  z-index: 50;
+  inset: 0;
+}
+
+.menu {
+  position: absolute;
+  min-width: 210px;
+  max-width: 320px;
+  padding: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--shade);
+}
+
+.menu-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu-item:hover,
+.menu-item:focus-visible {
+  outline: none;
+  background: var(--raised);
+}
+
+.dc .menu-item.danger {
+  color: var(--error);
+}
+
+.menu-item[aria-disabled="true"] {
+  color: var(--muted);
+  cursor: default;
+}
+
+.menu-item small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.menu-question {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin,
+  .button[aria-busy="true"] svg,
+  .working::before {
+    animation-duration: 4s;
+  }
+
+  .switch span,
+  .switch span::after {
+    transition: none;
+  }
+}

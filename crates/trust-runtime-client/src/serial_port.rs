@@ -219,8 +219,8 @@ impl SerialLine for Port {
 /// Every read and write waits at most `timeout`.
 ///
 /// # Errors
-/// The port cannot be opened or set up: it does not exist, belongs to another program or user, or
-/// refuses a setting.
+/// The port cannot be opened or set up: it does not exist, belongs to another user, or refuses a
+/// setting; [`io::ErrorKind::ResourceBusy`] while another program has it.
 pub(crate) fn open(name: &str, timeout: Duration) -> io::Result<Box<dyn ByteStream>> {
     let port = serialport::new(name, BAUD_RATE)
         .data_bits(serialport::DataBits::Eight)
@@ -230,6 +230,25 @@ pub(crate) fn open(name: &str, timeout: Duration) -> io::Result<Box<dyn ByteStre
         .timeout(timeout)
         .dtr_on_open(true)
         .open()
-        .map_err(io::Error::from)?;
+        .map_err(|error| {
+            if is_held(name, &error) {
+                io::Error::new(io::ErrorKind::ResourceBusy, "another program uses it")
+            } else {
+                io::Error::from(error)
+            }
+        })?;
     Ok(Box::new(SerialStream::new(Port(port), name, timeout)?))
+}
+
+/// Whether the port `name`, whose opening failed with `error`, is there and another program has it.
+/// The library calls such a port `NoDevice`. On Windows it calls a port that is not there so too, and
+/// the operating system's list of ports tells the two apart.
+fn is_held(name: &str, error: &serialport::Error) -> bool {
+    error.kind() == serialport::ErrorKind::NoDevice
+        && (cfg!(not(windows))
+            || serialport::available_ports().is_ok_and(|ports| {
+                let known =
+                    |port: &serialport::SerialPortInfo| port.port_name.eq_ignore_ascii_case(name);
+                ports.iter().any(known)
+            }))
 }

@@ -14,7 +14,8 @@ use trust_plc_abi::{Cx, KernelApi, RustTime};
 use super::admission::{Device, Refusal};
 use super::image::{
     AreaRecord, EntryKind, EntryRecord, Image, ImageError, IoBindRecord, RustPouRecord, SectionId,
-    Shape, StmtRecord, SymbolRecord, TaskRecord, AREA_HAS_INIT, BIND_OFFSET_SHIFT, NONE,
+    Shape, StmtRecord, SymbolRecord, TaskRecord, AREA_HAS_INIT, BIND_CODEC, BIND_INITIAL,
+    BIND_OFFSET_SHIFT, NONE,
 };
 use super::library_code::LibraryCode;
 use super::program::{
@@ -22,6 +23,7 @@ use super::program::{
     NativeTask, STACK,
 };
 use super::retain;
+use super::shared::SharedAddresses;
 use super::values::Types;
 use crate::error::RuntimeError;
 use crate::io_image::{hierarchical_slot, IoAddressKey, HIERARCHICAL_SLOT};
@@ -164,12 +166,14 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
                 offset: symbol
                     .offset
                     .saturating_add(binding.flags >> BIND_OFFSET_SHIFT),
-                codec: binding.flags & 0xFF,
+                codec: binding.flags & BIND_CODEC,
+                initial: binding.flags & BIND_INITIAL != 0,
                 hierarchical: binding.is_hierarchical(),
                 declared: declared_values(&types, &symbol, &binding, &mut enum_values),
                 float: bound_float(&types, &symbol, &binding),
             });
         }
+        let shared = SharedAddresses::of(&bindings);
         let hierarchical = vec![0; hierarchical_keys.len() * HIERARCHICAL_SLOT];
         let mut tasks = Vec::new();
         for task in image.table::<TaskRecord>().map_err(table_error)?.iter() {
@@ -220,6 +224,7 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
             tasks,
             live: false,
             bindings,
+            shared,
             ready: Vec::new(),
             cx: Cx::new(api),
             budget: device.max_statements,
@@ -370,10 +375,12 @@ impl<'i, C: ModuleCode> NativeProgram<'i, C> {
                 RestartMode::Warm => (program.warm, places.as_slice()),
             };
             program.start_memory(|id| !process_image(id), retained)?;
+            program.settle_start(retained);
             if let Some(entry) = entry {
                 program.call(entry, u32::MAX, now, None)?;
             }
             program.keep(&uninitialized)?;
+            program.settle_returned(&uninitialized, retained);
             program.has_started(now)
         };
         restart(self).inspect_err(|_| match before {

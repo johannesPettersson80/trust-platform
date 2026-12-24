@@ -60,3 +60,35 @@ fn ensure_access(section: &RegistryTomlSection, token: Option<&str>) -> anyhow::
     }
     Ok(())
 }
+
+/// The same access settings the registry reader accepts.
+#[must_use]
+pub fn registry_settings_schema() -> serde_json::Value {
+    schemars::schema_for!(RegistryTomlFile).into()
+}
+
+/// Validate a registry edit without reinitializing or publishing packages.
+///
+/// # Errors
+/// A damaged store or an invalid access setting. Parser diagnostics can
+/// contain access tokens and must never cross the editor boundary.
+pub fn check_registry_settings(root: &Path, text: &str) -> Result<(), String> {
+    let bad_store = "Select an existing registry with a valid registry.toml, index.json and packages directory.";
+    for file in [registry_config_path(root), registry_index_path(root)] {
+        if !fs::symlink_metadata(file).is_ok_and(|entry|entry.is_file()) {
+            return Err(bad_store.to_owned());
+        }
+    }
+    if !fs::symlink_metadata(registry_packages_path(root)).is_ok_and(|entry|entry.is_dir()) {
+        return Err(bad_store.to_owned());
+    }
+    load_registry_config(root).map_err(|_| bad_store.to_owned())?;
+    load_registry_index(root).map_err(|_| bad_store.to_owned())?;
+    let parsed: RegistryTomlFile = toml::from_str(text)
+        .map_err(|_| "Check the registry visibility and access token.")?;
+    enforce_private_contract(&parsed.registry).map_err(|error| error.to_string())?;
+    if parsed.registry.auth_token.as_deref().is_some_and(|s| s.trim() != s) {
+        return Err("Remove spaces before or after the registry access token.".to_owned());
+    }
+    Ok(())
+}

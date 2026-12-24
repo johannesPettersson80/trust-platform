@@ -24,18 +24,17 @@ use esp_hal::pcnt::channel::{Channel, CtrlMode, EdgeMode};
 use esp_hal::pcnt::unit::Unit;
 use esp_hal::pcnt::Pcnt;
 use esp_hal::peripherals::PCNT;
-use smol_str::SmolStr;
 use trust_runtime_core::error::RuntimeError;
 use trust_runtime_services::chip::process_io::ChipDriver;
 use trust_runtime_services::io_drivers::counter::{CounterParams, WideCount};
+use trust_runtime_services::io_drivers::set_input_word;
 use trust_runtime_services::status::IoDriverHealth;
 
 use super::DriverPeripherals;
 #[cfg(feature = "bench-loopback")]
 use crate::driver_plans::LoopbackPads;
 use crate::driver_plans::{
-    self, counter_plan, driver_error, health_of, refusal, write_image, ChannelSetting,
-    ControlAction, EdgeAction, Lease, UnitSetting,
+    self, counter_plan, refusal, ChannelSetting, ControlAction, EdgeAction, Lease, UnitSetting,
 };
 #[cfg(feature = "bench-loopback")]
 use crate::process_io::GpioPin;
@@ -233,8 +232,6 @@ impl PinSource<'_> {
 struct CounterLine {
     /// The first byte of the `%ID` double word.
     byte: usize,
-    /// The double word's address, `%ID<byte>`, for an error.
-    address: SmolStr,
     /// The input's PCNT unit.
     unit: usize,
     /// Whether the input decodes an encoder, whose count is a `DINT`; a pulse count is a `UDINT`.
@@ -248,7 +245,6 @@ struct CounterLine {
 /// The `counter` driver: its inputs on the PCNT.
 struct CounterDriver {
     inputs: Vec<CounterLine>,
-    health: IoDriverHealth,
     /// Declared last: every unit is released (`Drop`) and its pins dropped before the PCNT is free
     /// again.
     units: Lease<PulseUnits>,
@@ -310,7 +306,6 @@ pub(super) fn claim(
     // later one were refused.
     let mut driver = CounterDriver {
         inputs: Vec::with_capacity(pins.len()),
-        health: IoDriverHealth::Ok,
         units,
     };
     for ((plan, lines), input) in plans.iter().zip(pins).zip(&params.inputs) {
@@ -329,10 +324,8 @@ pub(super) fn claim(
             }
         }
         let count = WideCount::new(unit.raw());
-        let byte = input.address.byte as usize;
         driver.inputs.push(CounterLine {
-            byte,
-            address: format!("%ID{byte}").into(),
+            byte: input.address.byte as usize,
             unit: plan.unit,
             quadrature: plan.quadrature(),
             count,
@@ -348,11 +341,9 @@ impl ChipDriver for CounterDriver {
     }
 
     /// Adds each unit's change since the last read to its input's count and writes the count into
-    /// its `%ID` double word. Every input is written even when one double word lies outside the
-    /// image, and the first failure is the error.
+    /// its `%ID` double word.
     fn read_inputs(&mut self, image: &mut [u8]) -> Result<(), RuntimeError> {
         let units = self.units.get();
-        let mut result = Ok(());
         for input in &mut self.inputs {
             let Some(unit) = units.unit(input.unit) else {
                 continue;
@@ -363,13 +354,9 @@ impl ChipDriver for CounterDriver {
             } else {
                 total.to_le_bytes()
             };
-            let written = write_image(image, input.byte, &bytes, &input.address);
-            if result.is_ok() {
-                result = written;
-            }
+            set_input_word(image, input.byte, &bytes);
         }
-        self.health = health_of(&result);
-        result.map_err(|error| driver_error(NAME, error))
+        Ok(())
     }
 
     /// The counter driver has no outputs.
@@ -377,7 +364,13 @@ impl ChipDriver for CounterDriver {
         Ok(())
     }
 
+    /// Without a channel there is nothing to read or write.
+    fn is_idle(&self) -> bool {
+        self.inputs.is_empty()
+    }
+
+    /// A count is read from the chip's own registers, which nothing fails.
     fn health(&self) -> IoDriverHealth {
-        self.health.clone()
+        IoDriverHealth::Ok
     }
 }

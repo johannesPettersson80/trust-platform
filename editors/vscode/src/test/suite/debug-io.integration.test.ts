@@ -10,7 +10,7 @@ import {
   __testApplySettingsUpdate,
   __testCollectSettingsSnapshot,
 } from "../../ioPanel";
-import { classifyIoStateFailure, classifyStartSessionEnded } from "../../networkCanvas/runtimeFailures";
+import { classifyIoStateFailure, classifyStartSessionEnded } from "../../runtimeFailures";
 import { runtimeLifecycleService } from "../../runtimeLifecycle";
 
 /**
@@ -346,7 +346,7 @@ suite("Debug/IO DRY flows", function () {
   test("integration: a Start whose session ended takes its failure from the language server", async () => {
     assert.deepStrictEqual(await classifyStartSessionEnded(), {
       kind: "failed_spawn",
-      message: "Simulator stopped during startup. Check the runtime port or target settings.",
+      message: "The Simulator ended while it started. Its log says why.",
     });
   });
 

@@ -182,15 +182,15 @@
     },
     {
       "path": "images/vscode/vscode-add-device-modbus-form.png",
-      "class": "vscode-browser-surface",
-      "generator": "playwright",
-      "source": "the Add Modbus TCP form of Devices & Connections on a copy of examples/memory_marker_counter in code-server (scripts/captures/vscode/devices-add.spec.mjs)"
+      "class": "vscode-desktop-surface",
+      "generator": "vscode-cdp-harness",
+      "source": "the form of a Modbus device in the Add window of Devices & Connections in desktop VS Code, in an isolated test network (24 December 2026)"
     },
     {
       "path": "images/vscode/vscode-add-device-picker.png",
-      "class": "vscode-browser-surface",
-      "generator": "playwright",
-      "source": "the + Add choices of Devices & Connections on a copy of examples/memory_marker_counter in code-server (scripts/captures/vscode/devices-add.spec.mjs)"
+      "class": "vscode-desktop-surface",
+      "generator": "vscode-cdp-harness",
+      "source": "the Add window of Devices & Connections in desktop VS Code, in an isolated test network (24 December 2026)"
     },
     {
       "path": "images/vscode/vscode-create-no-project.png",
@@ -218,9 +218,15 @@
     },
     {
       "path": "images/vscode/vscode-devices-overview.png",
-      "class": "vscode-browser-surface",
-      "generator": "playwright",
-      "source": "Devices & Connections of examples/memory_marker_counter in code-server (scripts/captures/vscode/devices-overview.spec.mjs)"
+      "class": "vscode-desktop-surface",
+      "generator": "vscode-cdp-harness",
+      "source": "Devices & Connections in desktop VS Code with a running Simulator and a runtime on another computer, both in an isolated test network (24 December 2026)"
+    },
+    {
+      "path": "images/vscode/vscode-devices-search.png",
+      "class": "vscode-desktop-surface",
+      "generator": "vscode-cdp-harness",
+      "source": "Devices & Connections in desktop VS Code after Search for devices in an isolated test network of simulated equipment (24 December 2026)"
     },
     {
       "path": "images/vscode/vscode-live-values-force.png",

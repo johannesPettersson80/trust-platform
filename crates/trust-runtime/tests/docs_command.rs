@@ -180,18 +180,10 @@ fn docs_alias_ignores_an_unusable_sibling_and_uses_path() {
 #[cfg(unix)]
 #[test]
 fn docs_alias_maps_a_signaled_child_to_shell_status() {
-    use std::os::unix::fs::PermissionsExt;
-
     let root = unique_temp_dir("docs-signaled-child");
     std::fs::create_dir_all(&root).expect("create signal test directory");
     let fake_trust_dev = root.join("trust-dev-signal");
-    std::fs::write(&fake_trust_dev, "#!/bin/sh\nkill -TERM $$\n")
-        .expect("write signaled trust-dev shim");
-    let mut permissions = std::fs::metadata(&fake_trust_dev)
-        .expect("read shim metadata")
-        .permissions();
-    permissions.set_mode(0o755);
-    std::fs::set_permissions(&fake_trust_dev, permissions).expect("make shim executable");
+    trust_test_support::program::write_program(&fake_trust_dev, "#!/bin/sh\nkill -TERM $$\n");
 
     let output = Command::new(
         std::env::var_os("CARGO_BIN_EXE_trust-runtime")
@@ -214,17 +206,10 @@ fn docs_alias_maps_a_signaled_child_to_shell_status() {
 #[cfg(unix)]
 #[test]
 fn docs_alias_propagates_a_normal_child_exit_code() {
-    use std::os::unix::fs::PermissionsExt;
-
     let root = unique_temp_dir("docs-child-exit");
     std::fs::create_dir_all(&root).expect("create child-exit test directory");
     let fake_trust_dev = root.join("trust-dev-exit");
-    std::fs::write(&fake_trust_dev, "#!/bin/sh\nexit 37\n").expect("write exiting trust-dev shim");
-    let mut permissions = std::fs::metadata(&fake_trust_dev)
-        .expect("read shim metadata")
-        .permissions();
-    permissions.set_mode(0o755);
-    std::fs::set_permissions(&fake_trust_dev, permissions).expect("make shim executable");
+    trust_test_support::program::write_program(&fake_trust_dev, "#!/bin/sh\nexit 37\n");
 
     let output = Command::new(
         std::env::var_os("CARGO_BIN_EXE_trust-runtime")

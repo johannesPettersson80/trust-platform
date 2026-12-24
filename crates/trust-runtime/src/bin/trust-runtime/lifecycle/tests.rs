@@ -210,18 +210,14 @@ fn fleet_runtime_status_uses_endpoint_evidence_not_a_stale_pid() {
 fn fleet_runtime_start_removes_pid_when_child_exits_before_ready() {
     let root = temp_dir("fleet-runtime-start-early-exit");
     add_runtime(&root, "cell", FleetRuntimeTemplateArg::Simulate, None, None).expect("add runtime");
-    let refused = trust_test_support::refused_loopback_port();
-    point_control_endpoint(&root, "cell", refused.port());
 
-    let error =
-        start_runtime(&root, "cell").expect_err("test-harness child must exit before ready");
+    let answer = start_runtime(&root, "cell", "cold").expect("a start that failed is an answer");
 
-    assert!(
-        error
-            .to_string()
-            .contains("exited before its control endpoint became ready"),
-        "unexpected error: {error:#}"
-    );
+    assert_eq!(answer.status, "stopped");
+    // The test program is no runtime: it refuses the arguments and says so as a runtime does.
+    let failure = answer.failure.expect("why it did not start");
+    assert_eq!(answer.message, failure.reason);
+    assert!(!failure.reason.is_empty());
     assert!(
         !lifecycle_paths(&root, "cell").pid.exists(),
         "early child exit must remove the PID file"
@@ -229,16 +225,70 @@ fn fleet_runtime_start_removes_pid_when_child_exits_before_ready() {
     fs::remove_dir_all(root).ok();
 }
 
+/// Catches a start whose reason is only `exited`, while the runtime said why in its log, and a
+/// reason of an earlier start.
+#[test]
+fn a_runtime_that_ends_at_once_says_why() {
+    let root = temp_dir("fleet-runtime-why");
+    fs::create_dir_all(&root).expect("a folder");
+    let log = root.join("cell.log");
+    let earlier = "Error: an earlier start\n";
+    fs::write(
+        &log,
+        format!("{earlier}starting\nError: invalid config: Speed is no variable\nTip: check it\n"),
+    )
+    .expect("the log");
+    let logged = u64::try_from(earlier.len()).expect("its length");
+    assert_eq!(
+        last_error(&log, logged).as_deref(),
+        Some("invalid config: Speed is no variable")
+    );
+    let end = fs::metadata(&log).expect("the log").len();
+    assert_eq!(last_error(&log, end), None);
+    fs::remove_dir_all(root).ok();
+}
+
+/// Specification 11 §6.8.3: a program that does not compile is named with the place of its first
+/// error, and a port of another program with a free one. Catches `failed to build <folder>`, which
+/// leaves the user to find the error, and a runtime process that dies on the port.
+#[test]
+fn a_start_that_cannot_work_says_what_to_do() {
+    let root = temp_dir("fleet-runtime-start-refused");
+    add_runtime(&root, "cell", FleetRuntimeTemplateArg::Simulate, None, None).expect("add runtime");
+    let source = root.join("cell/src/main.st");
+    let text = fs::read_to_string(&source).expect("the program");
+    let broken = text.replace("Count := Count + 1;", "Cuont := Count + 1;");
+    fs::write(&source, broken).expect("a mistyped name");
+    let failure = start_runtime(&root, "cell", "cold")
+        .expect("a start that failed is an answer")
+        .failure
+        .expect("why");
+    let place = failure.place.expect("the place of the error");
+    assert!(place.file.ends_with("main.st"), "{}", place.file);
+    assert_eq!(place.line, 12);
+    assert!(failure.reason.contains("Cuont"), "{}", failure.reason);
+
+    let other = std::net::TcpListener::bind("127.0.0.1:0").expect("another program");
+    let taken = other.local_addr().expect("its address").port();
+    point_control_endpoint(&root, "cell", taken);
+    let failure = start_runtime(&root, "cell", "cold")
+        .expect("a start that failed is an answer")
+        .failure
+        .expect("why");
+    let ports = failure.ports.expect("the port");
+    assert_eq!(ports.control.map(|port| port.taken), Some(taken));
+    fs::remove_dir_all(root).ok();
+}
+
 #[test]
 fn fleet_runtime_start_aborts_when_pid_persistence_fails() {
     let root = temp_dir("fleet-runtime-start-pid-failure");
     add_runtime(&root, "cell", FleetRuntimeTemplateArg::Simulate, None, None).expect("add runtime");
-    let refused = trust_test_support::refused_loopback_port();
-    point_control_endpoint(&root, "cell", refused.port());
     let paths = lifecycle_paths(&root, "cell");
     fs::create_dir_all(&paths.pid).expect("make PID path unwritable as a file");
 
-    let error = start_runtime(&root, "cell").expect_err("PID persistence failure must abort start");
+    let error =
+        start_runtime(&root, "cell", "cold").expect_err("PID persistence failure must abort start");
 
     assert!(
         error.to_string().contains("failed to write"),

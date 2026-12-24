@@ -1,5 +1,5 @@
 //! The forms of the panel (specification 25 §5.2 to §5.4, §5.9 and §5.13): the form of a
-//! connection, to add one or to edit one, and the forms of the `Runtimes` entries of `+ Add`.
+//! connection, to add one or to edit one, and the forms that add a runtime (`setup`).
 //! Rust chooses every field's value, its options and their labels, the list editors, the buttons
 //! and the reasons of the disabled ones; the panel draws the form and sends back what the user
 //! typed.
@@ -10,29 +10,47 @@
 //!   payload of every action that opens a form; `form_id` derives a form's identity from it, so
 //!   that the panel keeps an edit in progress until the protocol, the runtime or the prefill
 //!   changes.
-//! - `route_login_form`: the browse pane's `Create route` login form, which asks once for the
-//!   `TwinCAT` administrator login and posts `ads.route_add` (specification 25 §5.4).
-//! - `submit`: what a submitted form saves, `visible` and `coerce_submission`.
+//! - A server or a controller is added by its address: `browse.server` asks it, and its variables
+//!   are chosen next.
+//! - `submit`: what a submitted form saves, `visible`, `coerce_submission` and `coerce_change`.
+//! - `table`: a table of names and texts as the list of its entries.
+//! - `unusable`: what does not work at a runtime, and what the user does instead.
 
 mod catalog;
+mod setup;
 mod submit;
+mod table;
+mod unusable;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use trust_runtime::security::SECRET_MARKER;
 
 pub use catalog::{
     Catalog, CatalogField, CatalogProtocol, ItemField, ListTexts, OneOf, PickerGroup, PickerText,
 };
-pub use submit::{coerce_submission, visible};
+pub use setup::{setup_form, Site};
+pub(crate) use setup::{ADDRESS, ELSEWHERE, HERE, LABEL, NAME, TOKEN, WHERE};
+pub use submit::{coerce_change, coerce_submission, visible};
+pub use unusable::At;
+pub(crate) use unusable::{limit, Limit, ETHERCAT};
 
+use crate::exchange::{MODBUS, VALUES};
+use crate::plants;
+use crate::request::ChipInstall;
 use crate::texts::browse as browse_texts;
+use crate::texts::connections::{self as connection_texts, EVERYTHING};
 use crate::texts::forms as texts;
+use crate::texts::plants as plant_texts;
+use crate::topology;
+use crate::view::states;
 use crate::view::types::{
-    Action, Confirm, Emphasis, FieldKind, FieldOption, Form, FormField, FormSection, GhostTile,
-    ItemId, ListEditor, ListProperty, Op, RuntimeChoice, RuntimeRef, UiOp,
+    Action, Confirm, Emphasis, FieldKind, FieldOption, Form, FormField, FormSection, ItemId,
+    ListEditor, ListProperty, Op, RuntimeChoice, RuntimeRef, UiOp,
 };
+use crate::words;
 
 // ---- opening a form ----
 
@@ -43,46 +61,157 @@ pub struct FormRequest {
     /// The protocol of a connection's form.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub protocol: Option<String>,
-    /// The form of a `Runtimes` entry.
+    /// The form that adds a runtime or changes a computer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub setup: Option<RuntimeSetup>,
+    /// The address of the computer on the canvas that such a form is about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub computer: Option<String>,
     /// The runtime that the connection belongs to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
+    /// Whether no other runtime can have it, because this one found it in its own network.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub only_there: bool,
     /// The connection that the form edits.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connection: Option<String>,
-    /// The values that a quick start or a find fills in.
+    /// The values that a find fills in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prefill: Option<Map<String, Value>>,
-    /// The login form of the browse pane's `Create route` (specification 25 §5.4; design N26).
+}
+
+/// The action that opens the form of `setup`, empty.
+pub(crate) fn setup(setup: RuntimeSetup) -> Op {
+    opened(&FormRequest {
+        setup: Some(setup),
+        ..FormRequest::default()
+    })
+}
+
+/// The action that opens the form of a runtime on this computer, which asks for its name alone.
+pub(crate) fn runtime_here() -> Op {
+    opened(&FormRequest {
+        setup: Some(RuntimeSetup::Runtime),
+        prefill: Some(Map::from_iter([(WHERE.to_owned(), json!(HERE))])),
+        ..FormRequest::default()
+    })
+}
+
+/// The device whose runtime a card adds without a form: its address, what the canvas calls the
+/// runtime, and the computer of the canvas that it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct DeviceAt {
+    /// Its address, as the user would type it.
+    pub(crate) endpoint: String,
+    /// The runtime's name, once it is known.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub route: Option<RouteForm>,
+    pub(crate) label: Option<String>,
+    /// The address of the computer on the canvas.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) computer: Option<String>,
+    /// The operating system of that computer, as a runtime on it reports it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) system: Option<String>,
 }
 
-/// What the browse pane's `Create route` needs to open its login form (specification 25 §5.4, its
-/// lines 387-394; design N26): the pane that started it, the runtime that creates the route, and
-/// the route plan's own route name, `TwinCAT` target and host identity. The administrator login is
-/// never part of this: the form collects it once and sends it straight to `ads.route_add`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RouteForm {
-    /// The pane that started the action, such as `browse:ads`.
-    pub pane: String,
-    /// The runtime that creates the route.
-    pub runtime: String,
-    /// The route's name.
-    pub route_name: String,
-    /// The `TwinCAT` target, as the route plan described it.
-    pub target: Value,
-    /// This host's identity, as the route plan described it.
-    pub local: Value,
+impl DeviceAt {
+    /// The request of its form, which opens when the user has to say more.
+    pub(crate) fn form(&self) -> FormRequest {
+        let known = [
+            (WHERE, Some(ELSEWHERE)),
+            (
+                ADDRESS,
+                Some(self.endpoint.as_str()).filter(|at| !at.is_empty()),
+            ),
+            (LABEL, self.label.as_deref()),
+        ];
+        FormRequest {
+            setup: Some(RuntimeSetup::Runtime),
+            computer: self.computer.clone(),
+            prefill: Some(
+                known
+                    .into_iter()
+                    .filter_map(|(key, value)| Some((key.to_owned(), json!(value?))))
+                    .collect(),
+            ),
+            ..FormRequest::default()
+        }
+    }
+
+    /// The action that adds the runtime there.
+    pub(crate) fn add(&self) -> Op {
+        let mut payload = serde_json::to_value(self).unwrap_or_default();
+        payload["form"] = json!(form_id(&self.form()));
+        Op::Rust {
+            action: "runtime.add".to_owned(),
+            payload,
+        }
+    }
 }
 
-impl RouteForm {
-    /// The identity of its form: its runtime and route name.
-    #[must_use]
-    pub fn form_id(&self) -> String {
-        format!("ads.route@{}#{}", self.runtime, self.route_name)
+/// The action that opens the form that installs truST on the computer at `address`, which was found
+/// under `name`.
+pub(crate) fn install_there(address: &str, name: Option<&str>) -> Op {
+    opened(&FormRequest {
+        setup: Some(RuntimeSetup::Install),
+        computer: Some(address.to_owned()),
+        prefill: name.map(|name| Map::from_iter([("label".to_owned(), json!(name))])),
+        ..FormRequest::default()
+    })
+}
+
+/// The action that opens the form that installs truST on the chip `chip` of the chip files, at
+/// `port` when the user chose one.
+pub(crate) fn install_on(chip: &str, port: Option<&str>) -> Op {
+    install_again(&ChipInstall {
+        chip: chip.to_owned(),
+        port: port.map(str::to_owned),
+        ..ChipInstall::default()
+    })
+}
+
+/// The action that opens the form that updates the truST of the chip that the canvas calls `name`, whose
+/// runtime `runtime_id` answers at `endpoint`. One that the canvas reaches over its network has to be on
+/// a cable for it, and is known there by its identity.
+pub(crate) fn update_chip(chip: &str, name: &str, endpoint: &str, runtime_id: &str) -> Op {
+    let mut prefill = Map::from_iter([
+        ("chip".to_owned(), json!(chip)),
+        ("label".to_owned(), json!(name)),
+    ]);
+    if let Some(port) = endpoint.trim().strip_prefix("serial://") {
+        prefill.insert("port".to_owned(), json!(port));
+    } else {
+        prefill.insert(
+            "updates".to_owned(),
+            json!({ "endpoint": endpoint, "id": runtime_id, "name": name }),
+        );
+    }
+    opened(&FormRequest {
+        setup: Some(RuntimeSetup::Chip),
+        prefill: Some(prefill),
+        ..FormRequest::default()
+    })
+}
+
+/// The action that opens the form of an installation with what was typed for `chip`.
+pub(crate) fn install_again(chip: &ChipInstall) -> Op {
+    let mut typed = serde_json::to_value(chip).unwrap_or_default();
+    let prefill = typed.as_object_mut().map(std::mem::take);
+    let changed = |(key, value): &(String, Value)| key != "reset" || *value == Value::Bool(true);
+    opened(&FormRequest {
+        setup: Some(RuntimeSetup::Chip),
+        prefill: prefill.map(|prefill| prefill.into_iter().filter(changed).collect()),
+        ..FormRequest::default()
+    })
+}
+
+/// The action that opens the form of `request`.
+pub(crate) fn opened(request: &FormRequest) -> Op {
+    Op::Rust {
+        action: "form.open".to_owned(),
+        payload: request.payload(),
     }
 }
 
@@ -94,42 +223,33 @@ impl FormRequest {
     }
 }
 
-/// The forms of the `Runtimes` entries.
+/// The forms that add a runtime, install truST for one, or change a computer of the canvas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RuntimeSetup {
-    /// `Connect existing runtime`.
-    Connect,
-    /// `Run a runtime on this computer`.
-    Local,
+    /// One more runtime, on this computer or on another device.
+    Runtime,
+    /// A computer of the canvas gets another address or name.
+    Computer,
+    /// `Install truST` on another computer.
+    Install,
+    /// `Install truST` on a chip on this computer's USB.
+    Chip,
 }
 
-impl RuntimeSetup {
-    /// The identity of its form.
-    #[must_use]
-    pub fn form_id(self) -> &'static str {
-        match self {
-            Self::Connect => "runtime.connect",
-            Self::Local => "runtime.local",
-        }
-    }
-}
-
-/// The identity of the form that `request` opens: its protocol and runtime, the connection it
-/// edits, and a digest of its prefill.
+/// The identity of the form that `request` opens: what it adds and where, the connection it edits, and a
+/// digest of its prefill, so that two finds never share a draft.
 #[must_use]
 pub fn form_id(request: &FormRequest) -> String {
-    if let Some(setup) = request.setup {
-        return setup.form_id().to_owned();
-    }
-    if let Some(route) = &request.route {
-        return route.form_id();
-    }
-    let mut id = format!(
-        "{}@{}",
-        request.protocol.as_deref().unwrap_or_default(),
-        request.runtime.as_deref().unwrap_or_default()
-    );
+    let mut id = match (request.setup, &request.computer) {
+        (Some(setup), Some(computer)) => format!("{}@{computer}", setup.form_id()),
+        (Some(setup), None) => setup.form_id().to_owned(),
+        (None, _) => format!(
+            "{}@{}",
+            request.protocol.as_deref().unwrap_or_default(),
+            request.runtime.as_deref().unwrap_or_default()
+        ),
+    };
     if let Some(connection) = &request.connection {
         id = format!("{id}#{connection}");
     }
@@ -181,9 +301,17 @@ pub struct FormInputs<'a> {
     pub runtime: &'a RuntimeRef,
     /// The runtimes that a new connection can be saved to instead.
     pub runtime_choices: &'a [RuntimeRef],
-    /// Whether that runtime answers, so that `Test` and `Apply to running runtime` can act on it.
-    pub reachable: bool,
-    /// The values that a quick start or a find fills in.
+    /// Whether it can go to that runtime only, which found the device in its own network.
+    pub only_there: bool,
+    /// What decides which things it can use.
+    pub at: At<'a>,
+    /// Its `Update truST`, where that can be done from here.
+    pub update: Option<&'a Action>,
+    /// Whether a device can be asked from where that runtime reaches it (`write::asker`).
+    pub asks: bool,
+    /// When that runtime uses what the form adds.
+    pub used: &'a str,
+    /// The values that a find fills in, or that the user typed for another runtime.
     pub prefill: Option<&'a Map<String, Value>>,
     /// The connection that the form edits; `None` for a new one.
     pub connection: Option<&'a EditedConnection>,
@@ -191,49 +319,39 @@ pub struct FormInputs<'a> {
 
 /// The form of a connection of `protocol`: a new one on `inputs.runtime`, with the values of
 /// `inputs.prefill`, or `inputs.connection` to edit. Every field shows its current value, the
-/// prefill or its default, and never a secret; the advanced fields follow under `Advanced`, open
-/// (specification 25 §5.13).
+/// prefill or its default, and never a secret; what hardly anybody changes follows under
+/// `More settings` (specification 25 §5.13).
 ///
 /// # Errors
 ///
 /// The catalog does not hold `protocol`; the text says so for the pane's notice.
 pub fn connection_form(protocol: &str, inputs: &FormInputs<'_>) -> Result<Form, String> {
-    let Some(schema) = inputs.catalog.protocol(protocol) else {
+    let Some(schema) = inputs.catalog.offered(protocol) else {
         return Err(texts::NO_NATIVE_SCHEMA.to_owned());
     };
     let edited = inputs.connection;
+    let limit = limit(inputs.catalog, protocol, inputs.at).filter(|_| edited.is_none());
     let request = FormRequest {
         protocol: Some(schema.id.clone()),
         runtime: Some(inputs.runtime.id.0.clone()),
+        only_there: inputs.only_there,
         connection: edited.map(|connection| connection.id.0.clone()),
         prefill: inputs.prefill.filter(|_| edited.is_none()).cloned(),
-        setup: None,
-        route: None,
+        ..FormRequest::default()
     };
     let id = form_id(&request);
-    let (basic, advanced): (Vec<&CatalogField>, Vec<&CatalogField>) =
-        schema.fields.iter().partition(|field| !field.advanced);
-    let section = |heading: Option<&str>, fields: Vec<&CatalogField>| FormSection {
-        heading: heading.map(str::to_owned),
-        fields: fields
-            .into_iter()
-            .map(|field| form_field(field, current_value(field, inputs)))
-            .collect(),
-    };
-    let mut sections = vec![section(None, basic)];
-    if !advanced.is_empty() {
-        sections.push(section(Some(texts::ADVANCED), advanced));
-    }
-    let (title, breadcrumb, runtime_choices) = match edited {
-        Some(connection) => (
-            connection.protocol_name.clone(),
-            texts::edit_breadcrumb(&connection.protocol_name),
-            // An edit writes to the runtime the connection belongs to, so it offers no other one.
-            Vec::new(),
-        ),
+    // A client's server is asked for its variables before anything is written.
+    let by_address = edited.is_none() && topology::lists_variables(&schema.id);
+    let (title, runtime_choices) = match edited {
+        // An edit writes to the runtime the connection belongs to, so it offers no other one.
+        Some(connection) => (connection.protocol_name.clone(), Vec::new()),
         None => (
-            texts::add_title(&schema.title),
-            texts::ADD_FORM_BREADCRUMB.to_owned(),
+            // The word that was just chosen in the window.
+            schema
+                .picker
+                .as_ref()
+                .map_or(&schema.title, |picker| &picker.title)
+                .clone(),
             inputs
                 .runtime_choices
                 .iter()
@@ -245,25 +363,205 @@ pub fn connection_form(protocol: &str, inputs: &FormInputs<'_>) -> Result<Form, 
                 .collect(),
         ),
     };
+    let unusable = matches!(limit, Some(Limit::Unusable(_)));
     Ok(Form {
-        buttons: form_buttons(schema, &id, inputs),
+        buttons: if unusable {
+            let known = inputs.catalog.protocol(protocol).is_some();
+            let update = inputs.update.filter(|_| !known && !inputs.at.chip);
+            update.cloned().into_iter().chain([cancel()]).collect()
+        } else if by_address {
+            address_buttons(schema, &id, inputs)
+        } else {
+            let mut buttons = form_buttons(schema, &id, inputs);
+            if serves_nobody(protocol, inputs) {
+                buttons.push(button(
+                    "add_runtime",
+                    texts::ADD_RUNTIME,
+                    Emphasis::Secondary,
+                    setup(RuntimeSetup::Runtime),
+                ));
+            }
+            buttons
+        },
         id,
         protocol: schema.id.clone(),
         title,
-        breadcrumb,
-        owner_line: texts::owner_line(&inputs.runtime.name),
         purpose: (!schema.purpose.is_empty()).then(|| schema.purpose.clone()),
         runtime: Some(inputs.runtime.clone()),
+        runtime_fixed: inputs.only_there,
         runtime_choices,
-        sections,
-        note: edited
-            .filter(|connection| connection.disabled)
-            .map(|_| texts::DISABLED_NOTE.to_owned()),
-        ghost: edited.is_none().then(|| GhostTile {
-            name: texts::GHOST_NAME.to_owned(),
-            detail: texts::GHOST_DETAIL.to_owned(),
-        }),
+        warning: limit.as_ref().map(|limit| limit.text().to_owned()),
+        sections: if unusable {
+            Vec::new()
+        } else {
+            sections(schema, inputs, by_address)
+        },
+        note: match edited {
+            Some(connection) if connection.disabled => Some(texts::DISABLED_NOTE.to_owned()),
+            Some(_) => None,
+            None if by_address || limit.is_some() => None,
+            None if matches!(protocol, "s7" | "enip") => {
+                Some(format!("{} {}", inputs.used, texts::CARD_TELLS))
+            }
+            None => Some(inputs.used.to_owned()),
+        },
     })
+}
+
+/// What the user fills in: the address alone where the other side is asked for its variables, else every
+/// field. What hardly anybody changes follows under `More settings`.
+fn sections(
+    schema: &CatalogProtocol,
+    inputs: &FormInputs<'_>,
+    by_address: bool,
+) -> Vec<FormSection> {
+    let headed = |heading: Option<&str>, fields: Vec<FormField>| FormSection {
+        heading: heading.map(str::to_owned),
+        collapsed: heading.is_some(),
+        fields,
+    };
+    if by_address {
+        let address = vec![address_field(&schema.id, inputs.prefill)];
+        let mut sections = vec![headed(None, address)];
+        if schema.id == "ads" {
+            let net_id = vec![net_id_field(inputs.prefill)];
+            sections.push(headed(Some(texts::ADVANCED), net_id));
+        }
+        return sections;
+    }
+    let shown = |field: &&CatalogField| {
+        let everything = exchanges_everything(&schema.id, field, inputs);
+        let value = match everything {
+            Some(_) => Value::Null,
+            None => current_value(field, inputs),
+        };
+        let mut shown = form_field(field, value);
+        shown.placeholder = kept_secret(field, inputs).or(shown.placeholder);
+        if let Some(list) = &mut shown.list {
+            list.absent_text = everything.map(str::to_owned);
+        }
+        shown
+    };
+    let (basic, advanced): (Vec<&CatalogField>, Vec<&CatalogField>) = schema
+        .fields
+        .iter()
+        .filter(|field| inputs.connection.is_some() || !field.kept)
+        .partition(|field| !field.advanced);
+    let mut sections = vec![headed(None, basic.iter().map(shown).collect())];
+    if !advanced.is_empty() {
+        let fields = advanced.iter().map(shown).collect();
+        sections.push(headed(Some(texts::ADVANCED), fields));
+    }
+    sections
+}
+
+/// Whether the form adds what others read to the simulator, which runs none, and the canvas has no other
+/// runtime to choose.
+fn serves_nobody(protocol: &str, inputs: &FormInputs<'_>) -> bool {
+    inputs.at.simulator
+        && states::is_service(protocol)
+        && inputs.connection.is_none()
+        && inputs
+            .runtime_choices
+            .iter()
+            .all(|other| other.id == inputs.runtime.id)
+}
+
+/// The form of a simulated plant at a `runtime` that cannot have one, with the runtimes that can: choosing
+/// one opens the plant's own window there (specification 25 §5.2 and specification 47).
+pub(crate) fn plant_elsewhere(runtime: &RuntimeRef, others: &[RuntimeRef]) -> Form {
+    let request = FormRequest {
+        protocol: Some(plants::PROTOCOL.to_owned()),
+        runtime: Some(runtime.id.0.clone()),
+        ..FormRequest::default()
+    };
+    let choices = others.iter().map(|other| RuntimeChoice {
+        id: other.id.clone(),
+        name: other.name.clone(),
+        action: button(
+            other.id.as_str(),
+            &other.name,
+            Emphasis::Secondary,
+            plants::new_plant(&other.id),
+        ),
+    });
+    Form {
+        id: form_id(&request),
+        protocol: plants::PROTOCOL.to_owned(),
+        title: plant_texts::PLANT.to_owned(),
+        purpose: Some(plant_texts::PURPOSE.to_owned()),
+        runtime: Some(runtime.clone()),
+        runtime_fixed: false,
+        runtime_choices: choices.collect(),
+        warning: Some(plant_texts::NOT_BY_DOWNLOAD.to_owned()),
+        sections: Vec::new(),
+        buttons: vec![cancel()],
+        note: None,
+    }
+}
+
+/// Where the server or the controller is; everything else it says itself.
+fn address_field(protocol: &str, typed: Option<&Map<String, Value>>) -> FormField {
+    let (example, help) = browse_texts::by_address(protocol);
+    let mut field = setup::field(
+        "address",
+        browse_texts::ADDRESS,
+        FieldKind::Text,
+        example,
+        help,
+    );
+    if let Some(address) = typed.and_then(|typed| typed.get("address")) {
+        field.value = address.clone();
+    }
+    field
+}
+
+/// Who a `TwinCAT` controller is, for one that does not tell it.
+fn net_id_field(typed: Option<&Map<String, Value>>) -> FormField {
+    let mut field = setup::field(
+        "ams_net_id",
+        browse_texts::NET_ID,
+        FieldKind::Text,
+        browse_texts::NET_ID_EXAMPLE,
+        browse_texts::NET_ID_HELP,
+    );
+    (field.required, field.required_mark) = (false, None);
+    if let Some(id) = typed.and_then(|typed| typed.get("ams_net_id")) {
+        field.value = id.clone();
+    }
+    field
+}
+
+fn address_buttons(schema: &CatalogProtocol, form: &str, inputs: &FormInputs<'_>) -> Vec<Action> {
+    let mut choose = button(
+        "choose_variables",
+        browse_texts::CHOOSE_VARIABLES,
+        Emphasis::Primary,
+        Op::Rust {
+            action: "browse.server".to_owned(),
+            payload: json!({
+                "form": form,
+                "protocol": schema.id,
+                "runtime": inputs.runtime.id.as_str(),
+            }),
+        },
+    );
+    if !inputs.asks {
+        choose.enabled = false;
+        choose.reason = Some(browse_texts::NOT_BROWSED.to_owned());
+    }
+    vec![choose, cancel()]
+}
+
+fn cancel() -> Action {
+    button(
+        "cancel",
+        texts::CANCEL,
+        Emphasis::Secondary,
+        Op::Ui {
+            ui: UiOp::CloseInspector,
+        },
+    )
 }
 
 /// What choosing a runtime in a form does (specification 25 §5.14): `form.open` of the same form
@@ -285,17 +583,70 @@ fn choice_action(runtime: &RuntimeRef, schema: &CatalogProtocol, form: &str) -> 
     )
 }
 
+/// What the form of a connection with the settings `stored` sends when the user leaves it as it is.
+pub(crate) fn untouched(
+    schema: &CatalogProtocol,
+    stored: &Map<String, Value>,
+) -> Map<String, Value> {
+    let whole = |field: &CatalogField| {
+        schema.id == MODBUS
+            && VALUES.contains(&field.id.as_str())
+            && !stored.contains_key(&field.id)
+    };
+    let shown = |field: &CatalogField| match stored.get(&field.id) {
+        _ if field.secret || whole(field) => Value::Null,
+        Some(kept) => form_field(field, kept.clone()).value,
+        None => form_field(field, field.default.clone()).value,
+    };
+    let fields = schema.fields.iter();
+    fields
+        .map(|field| (field.id.clone(), shown(field)))
+        .collect()
+}
+
 /// A field's value in the form: never a secret; else the edited connection's value, or the
 /// prefill of a new one, or the field's default.
 fn current_value(field: &CatalogField, inputs: &FormInputs<'_>) -> Value {
     if field.secret {
         return Value::Null;
     }
-    let given = match inputs.connection {
-        Some(connection) => connection.params.get(&field.id),
-        None => inputs.prefill.and_then(|prefill| prefill.get(&field.id)),
+    let (given, new) = match inputs.connection {
+        Some(connection) => (connection.params.get(&field.id), false),
+        None => (
+            inputs.prefill.and_then(|prefill| prefill.get(&field.id)),
+            true,
+        ),
     };
-    given.cloned().unwrap_or_else(|| field.default.clone())
+    given.cloned().unwrap_or_else(|| {
+        if new && field.example.is_some() {
+            // Only the user knows it, so a new connection starts without one.
+            if field.field_type == "json_array" {
+                Value::Array(Vec::new())
+            } else {
+                Value::String(String::new())
+            }
+        } else {
+            field.default.clone()
+        }
+    })
+}
+
+/// What stands in place of the list `field` of the edited Modbus device when its file has none: it then
+/// exchanges every input or every output, which an empty list would end (specification 25 §5.14).
+fn exchanges_everything(
+    protocol: &str,
+    field: &CatalogField,
+    inputs: &FormInputs<'_>,
+) -> Option<&'static str> {
+    let params = &inputs.connection.filter(|_| protocol == MODBUS)?.params;
+    let way = VALUES.iter().position(|list| *list == field.id)?;
+    (!params.contains_key(&field.id)).then_some(EVERYTHING[way])
+}
+
+/// What stands in the empty field of a secret that the edited connection has.
+fn kept_secret(field: &CatalogField, inputs: &FormInputs<'_>) -> Option<String> {
+    let stored = inputs.connection?.params.get(&field.id)?;
+    (field.secret && stored == SECRET_MARKER).then(|| texts::SECRET_IS_SAVED.to_owned())
 }
 
 fn field_kind(field: &CatalogField) -> FieldKind {
@@ -303,17 +654,52 @@ fn field_kind(field: &CatalogField) -> FieldKind {
         return FieldKind::Secret;
     }
     match field.field_type.as_str() {
-        "number" => FieldKind::Number,
+        "number" if field.options.is_empty() => FieldKind::Number,
         "boolean" => FieldKind::Boolean,
-        "enum" => FieldKind::Choice,
-        "json_array" => FieldKind::List,
-        "json_object" => FieldKind::Object,
+        "number" | "enum" => FieldKind::Choice,
+        "json_array" | table::TABLE => FieldKind::List,
         _ => FieldKind::Text,
     }
 }
 
+/// The options of `field`, of which `value` is the chosen one. Two options with one name are the same
+/// to the user, who gets the first of them, or the one that is chosen.
+fn options(field: &CatalogField, value: &Value) -> Vec<FieldOption> {
+    let name = |option: &String| {
+        field
+            .option_labels
+            .get(option)
+            .cloned()
+            .unwrap_or_else(|| option.clone())
+    };
+    let chosen = catalog::value_text(value);
+    let mut offered: Vec<FieldOption> = Vec::new();
+    for option in &field.options {
+        let own = FieldOption {
+            value: option.clone(),
+            label: name(option),
+        };
+        match offered.iter_mut().find(|other| other.label == own.label) {
+            Some(same) if own.value == chosen => *same = own,
+            Some(_) => {}
+            None => offered.push(own),
+        }
+    }
+    offered
+}
+
+/// Whether the user has to fill `field` in: it is needed, and a new connection starts without a value.
+fn has_to_be_filled(field: &CatalogField) -> bool {
+    field.required && (field.example.is_some() || catalog::value_text(&field.default).is_empty())
+}
+
 fn form_field(field: &CatalogField, value: Value) -> FormField {
     let kind = field_kind(field);
+    let value = if field.field_type == table::TABLE {
+        table::entries(field, value)
+    } else {
+        value
+    };
     let (list, error) = if kind == FieldKind::List {
         let editor = list_editor(field, &value);
         let valid = value.is_array() || value.is_null();
@@ -328,26 +714,19 @@ fn form_field(field: &CatalogField, value: Value) -> FormField {
         id: field.id.clone(),
         label: field.label.clone(),
         required: field.required,
-        required_mark: field.required.then(|| texts::REQUIRED_MARK.to_owned()),
+        required_mark: has_to_be_filled(field).then(|| texts::REQUIRED_MARK.to_owned()),
         kind,
+        options: if kind == FieldKind::Text {
+            field.suggestions.clone()
+        } else {
+            options(field, &value)
+        },
         value,
-        options: field
-            .options
-            .iter()
-            .map(|option| FieldOption {
-                value: option.clone(),
-                label: field
-                    .option_labels
-                    .get(option)
-                    .cloned()
-                    .unwrap_or_else(|| option.clone()),
-            })
-            .collect(),
         help: field.help.clone(),
         error,
         visible_when: field.visible_when.clone(),
         list,
-        placeholder: None,
+        placeholder: field.example.clone(),
         forget_after_post: false,
     }
 }
@@ -357,14 +736,19 @@ fn form_field(field: &CatalogField, value: Value) -> FormField {
 /// catalog's template, and without either no item can be added.
 fn list_editor(field: &CatalogField, value: &Value) -> ListEditor {
     let items = value.as_array().map(Vec::as_slice).unwrap_or_default();
-    let words = field.list.clone().unwrap_or_else(|| ListTexts {
-        item_noun: "item".to_owned(),
-        empty_text: String::new(),
-        item_template: Value::String(String::new()),
-        item_type: None,
-        item_fields: Vec::new(),
-        item_one_of: Vec::new(),
-    });
+    let words = if field.field_type == table::TABLE {
+        table::words(field).into_owned()
+    } else {
+        field.list.clone().unwrap_or_else(|| ListTexts {
+            item_noun: "item".to_owned(),
+            places: false,
+            empty_text: String::new(),
+            item_template: Value::String(String::new()),
+            item_type: None,
+            item_fields: Vec::new(),
+            item_one_of: Vec::new(),
+        })
+    };
     let template = if words.describes_items() {
         words.item_template.clone()
     } else {
@@ -382,11 +766,16 @@ fn list_editor(field: &CatalogField, value: &Value) -> ListEditor {
         FieldKind::Object
     };
     ListEditor {
-        item_title: texts::item_title(&words.item_noun),
-        add_label: texts::add_item(&words.item_noun),
+        item_title: if words.places {
+            texts::PLACE.to_owned()
+        } else {
+            texts::item_title(&words.item_noun)
+        },
+        first_number: u32::from(!words.places),
+        add_label: texts::ADD.to_owned(),
         properties: properties(&words, &template, items),
-        item_noun: words.item_noun,
         empty_text: words.empty_text,
+        absent_text: None,
         can_add: !template.is_null(),
         item_kind,
         item_template: template,
@@ -394,25 +783,39 @@ fn list_editor(field: &CatalogField, value: &Value) -> ListEditor {
 }
 
 /// The properties of the object items of a list: the described ones in their order, each with
-/// the properties it can be exchanged for, then any other key of the template or the items.
+/// the properties it can be exchanged for, then any other key of the template or the items. What holds
+/// more than one value cannot be typed in one line: it keeps what it has.
 fn properties(words: &ListTexts, template: &Value, items: &[Value]) -> Vec<ListProperty> {
     let described = words.item_fields.iter().map(|field| ListProperty {
         key: field.id.clone(),
         label: field.label.clone(),
-        kind: if field.field_type == "enum" {
-            FieldKind::Choice
-        } else {
-            FieldKind::Text
+        help: field.help.clone(),
+        visible_when: field.visible_when.clone(),
+        kind: match field.field_type.as_str() {
+            "enum" => FieldKind::Choice,
+            "number" => FieldKind::Number,
+            "boolean" => FieldKind::Boolean,
+            _ => FieldKind::Text,
         },
-        required: field.required,
+        // What a new item holds already need not be filled in.
+        required: field.required
+            && template
+                .get(&field.id)
+                .map(catalog::value_text)
+                .is_none_or(|text| text.is_empty()),
         options: field
             .options
             .iter()
             .map(|option| FieldOption {
                 value: option.clone(),
-                label: option.clone(),
+                label: field
+                    .option_labels
+                    .get(option)
+                    .cloned()
+                    .unwrap_or_else(|| words::choice(option)),
             })
             .collect(),
+        placeholder: field.example.clone(),
         alternatives: words
             .item_one_of
             .iter()
@@ -428,7 +831,7 @@ fn properties(words: &ListTexts, template: &Value, items: &[Value]) -> Vec<ListP
         .filter_map(Value::as_object)
     {
         for (key, value) in object {
-            if !known.contains(key) {
+            if !known.contains(key) && !value.is_object() && !value.is_array() {
                 others.entry(key).or_insert(value);
             }
         }
@@ -437,9 +840,12 @@ fn properties(words: &ListTexts, template: &Value, items: &[Value]) -> Vec<ListP
         .chain(others.into_iter().map(|(key, value)| ListProperty {
             key: key.clone(),
             label: texts::property_label(key),
+            help: String::new(),
+            visible_when: None,
             kind: value_kind(value),
             required: false,
             options: Vec::new(),
+            placeholder: None,
             alternatives: Vec::new(),
         }))
         .collect()
@@ -456,10 +862,9 @@ fn value_kind(value: &Value) -> FieldKind {
 }
 
 /// The buttons of a connection's form (specification 25 §5.3 and §5.4): `Save`, or `Enable` for
-/// a disabled connection; `Cancel`; `Test` when the protocol has one; for a connection being
-/// edited, `Disable` and the two-step `Remove` when the catalog allows them; and
-/// `Apply to running runtime`. `Test` and `Apply to running runtime` stay visible and say why
-/// while the runtime does not answer. The actions of a connection being edited name it and, when
+/// a disabled connection; `Cancel`; `Test` when the protocol has one, which says why while the
+/// runtime does not answer; and for a connection being edited, `Disable` and the two-step
+/// `Remove` when the catalog allows them. The actions of a connection being edited name it and, when
 /// the view gave them, the parameters that the form shows of it, so that its runtime refuses them
 /// once that connection has changed (specification 25 §5.9).
 fn form_buttons(schema: &CatalogProtocol, form: &str, inputs: &FormInputs<'_>) -> Vec<Action> {
@@ -478,6 +883,7 @@ fn form_buttons(schema: &CatalogProtocol, form: &str, inputs: &FormInputs<'_>) -
         action: action.to_owned(),
         payload: payload.clone(),
     };
+    let edited = inputs.connection.is_some();
     let disabled = inputs
         .connection
         .is_some_and(|connection| connection.disabled);
@@ -492,23 +898,16 @@ fn form_buttons(schema: &CatalogProtocol, form: &str, inputs: &FormInputs<'_>) -
         } else {
             button(
                 "save",
-                texts::SAVE,
+                if edited { texts::SAVE } else { texts::ADD },
                 Emphasis::Primary,
                 rust("connection.save"),
             )
         },
-        button(
-            "cancel",
-            texts::CANCEL,
-            Emphasis::Secondary,
-            Op::Ui {
-                ui: UiOp::CloseInspector,
-            },
-        ),
+        cancel(),
     ];
     let live = |id: &str, label: &str, reason: &str, op: Op| {
         let mut action = button(id, label, Emphasis::Secondary, op);
-        if !inputs.reachable {
+        if !inputs.asks {
             action.enabled = false;
             action.reason = Some(reason.to_owned());
             action.emphasis = Emphasis::Quiet;
@@ -519,7 +918,7 @@ fn form_buttons(schema: &CatalogProtocol, form: &str, inputs: &FormInputs<'_>) -
         buttons.push(live(
             "test",
             texts::TEST,
-            texts::TEST_NEEDS_REACHABLE,
+            connection_texts::TEST_NEEDS_RUNTIME,
             rust("connection.test"),
         ));
     }
@@ -541,18 +940,12 @@ fn form_buttons(schema: &CatalogProtocol, form: &str, inputs: &FormInputs<'_>) -
             );
             remove.confirm = Some(Confirm {
                 text: texts::REMOVE_CONFIRMATION.to_owned(),
-                confirm: texts::CONFIRM_REMOVE.to_owned(),
+                confirm: texts::REMOVE.to_owned(),
                 cancel: texts::CANCEL.to_owned(),
             });
             buttons.push(remove);
         }
     }
-    buttons.push(live(
-        "apply_live",
-        texts::APPLY_TO_RUNNING_RUNTIME,
-        texts::APPLY_NEEDS_REACHABLE,
-        rust("connection.apply_live"),
-    ));
     buttons
 }
 
@@ -565,204 +958,5 @@ fn button(id: &str, label: &str, emphasis: Emphasis, op: Op) -> Action {
         emphasis,
         confirm: None,
         op,
-    }
-}
-
-// ---- the forms of `Runtimes` ----
-
-/// The login form of the browse pane's `Create route` (specification 25 §5.4, its lines 387-394;
-/// design N26): one `TwinCAT` administrator user name and one password, asked once, and the
-/// `Create route` button that posts `ads.route_add` with the route plan's own pane, runtime, route
-/// name, target and identity. The login lives only in the form's values and the one request they
-/// make; nothing here stores it (specification 25:389-394).
-#[must_use]
-pub fn route_login_form(route: &RouteForm) -> Form {
-    let id = route.form_id();
-    let payload = json!({
-        "pane": format!("form:{id}"),
-        "runtime": route.runtime,
-        "route_name": route.route_name,
-        "target": route.target,
-        "local": route.local,
-    });
-    Form {
-        id: id.clone(),
-        protocol: "ads".to_owned(),
-        title: browse_texts::CREATE_ROUTE.to_owned(),
-        breadcrumb: texts::CREATE_ROUTE_BREADCRUMB.to_owned(),
-        owner_line: String::new(),
-        purpose: Some(texts::CREATE_ROUTE_PURPOSE.to_owned()),
-        runtime: None,
-        runtime_choices: Vec::new(),
-        sections: vec![FormSection {
-            heading: None,
-            fields: vec![
-                FormField {
-                    forget_after_post: true,
-                    ..setup_field(
-                        "username",
-                        texts::TWINCAT_USERNAME,
-                        FieldKind::Text,
-                        "",
-                        texts::TWINCAT_LOGIN_HELP,
-                    )
-                },
-                FormField {
-                    forget_after_post: true,
-                    ..setup_field(
-                        "password",
-                        texts::TWINCAT_PASSWORD,
-                        FieldKind::Secret,
-                        "",
-                        texts::TWINCAT_LOGIN_HELP,
-                    )
-                },
-            ],
-        }],
-        buttons: vec![
-            button(
-                "create_route",
-                browse_texts::CREATE_ROUTE,
-                Emphasis::Primary,
-                Op::Rust {
-                    action: "ads.route_add".to_owned(),
-                    payload,
-                },
-            ),
-            button(
-                "cancel",
-                texts::CANCEL,
-                Emphasis::Secondary,
-                Op::Ui {
-                    ui: UiOp::CloseInspector,
-                },
-            ),
-        ],
-        note: Some(texts::LOGIN_NOT_STORED.to_owned()),
-        ghost: None,
-    }
-}
-
-/// The form of a `Runtimes` entry (specification 25 §5.2): the address and token of a runtime
-/// that already runs elsewhere, or the name and template of another runtime on this computer.
-/// Both add a runtime rather than writing to one, so they name none.
-#[must_use]
-pub fn setup_form(setup: RuntimeSetup) -> Form {
-    let id = setup.form_id();
-    let (title, purpose, fields, action, note) = match setup {
-        RuntimeSetup::Connect => (
-            texts::CONNECT_EXISTING_RUNTIME,
-            texts::CONNECT_RUNTIME_PURPOSE,
-            connect_fields(),
-            "runtime.add_host",
-            Some(texts::USE_DISCOVER_HINT),
-        ),
-        RuntimeSetup::Local => (
-            texts::ADD_A_RUNTIME,
-            texts::LOCAL_RUNTIME_PURPOSE,
-            local_fields(),
-            "runtime.add_local",
-            None,
-        ),
-    };
-    Form {
-        id: id.to_owned(),
-        protocol: id.to_owned(),
-        title: title.to_owned(),
-        breadcrumb: texts::RUNTIME_SETUP_BREADCRUMB.to_owned(),
-        owner_line: String::new(),
-        purpose: Some(purpose.to_owned()),
-        runtime: None,
-        runtime_choices: Vec::new(),
-        sections: vec![FormSection {
-            heading: None,
-            fields,
-        }],
-        buttons: vec![button(
-            "add_runtime",
-            texts::ADD_RUNTIME,
-            Emphasis::Primary,
-            Op::Rust {
-                action: action.to_owned(),
-                payload: json!({ "form": id }),
-            },
-        )],
-        note: note.map(str::to_owned),
-        ghost: None,
-    }
-}
-
-/// The address of a runtime that already runs, and its token, which is optional.
-fn connect_fields() -> Vec<FormField> {
-    vec![
-        setup_field(
-            "endpoint",
-            texts::RUNTIME_ADDRESS,
-            FieldKind::Text,
-            texts::RUNTIME_ADDRESS_PLACEHOLDER,
-            texts::RUNTIME_ADDRESS_HELP,
-        ),
-        FormField {
-            required: false,
-            required_mark: None,
-            ..setup_field(
-                "token",
-                texts::RUNTIME_TOKEN,
-                FieldKind::Secret,
-                texts::RUNTIME_TOKEN_PLACEHOLDER,
-                texts::RUNTIME_TOKEN_HELP,
-            )
-        },
-    ]
-}
-
-/// The name of another runtime on this computer, and its template: the simulator, or loopback
-/// I/O.
-fn local_fields() -> Vec<FormField> {
-    let template = |value: &str, label: &str| FieldOption {
-        value: value.to_owned(),
-        label: label.to_owned(),
-    };
-    vec![
-        setup_field(
-            "name",
-            texts::RUNTIME_NAME,
-            FieldKind::Text,
-            texts::RUNTIME_NAME_PLACEHOLDER,
-            "",
-        ),
-        FormField {
-            value: json!("simulate"),
-            options: vec![
-                template("simulate", texts::TEMPLATE_SIMULATOR),
-                template("empty", texts::TEMPLATE_EMPTY),
-            ],
-            ..setup_field(
-                "template",
-                texts::RUNTIME_TEMPLATE,
-                FieldKind::Choice,
-                "",
-                "",
-            )
-        },
-    ]
-}
-
-/// A required field of a runtime setup form, empty until the user types.
-fn setup_field(id: &str, label: &str, kind: FieldKind, placeholder: &str, help: &str) -> FormField {
-    FormField {
-        id: id.to_owned(),
-        label: label.to_owned(),
-        required: true,
-        required_mark: Some(texts::REQUIRED_MARK.to_owned()),
-        kind,
-        value: Value::String(String::new()),
-        options: Vec::new(),
-        help: help.to_owned(),
-        error: None,
-        visible_when: None,
-        list: None,
-        placeholder: Some(placeholder.to_owned()).filter(|text| !text.is_empty()),
-        forget_after_post: false,
     }
 }

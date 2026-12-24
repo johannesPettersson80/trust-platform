@@ -161,7 +161,7 @@ fn is_hex(text: &str, digits: usize) -> bool {
 }
 
 /// The SHA-256 of `bytes` as 64 lowercase hexadecimal digits.
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     let digest: [u8; 32] = Sha256::digest(bytes).into();
     digest

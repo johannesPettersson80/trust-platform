@@ -1,0 +1,15 @@
+{
+  "close_label": "Close",
+  "id": "browse",
+  "kind": "nodes",
+  "loading": true,
+  "parts": [
+    {
+      "empty_text": "Reading the variables of Boiler house…",
+      "id": "0",
+      "nodes": []
+    }
+  ],
+  "subtitle": "Boiler house",
+  "title": "Choose variables"
+}

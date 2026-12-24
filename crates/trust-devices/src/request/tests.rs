@@ -1,4 +1,4 @@
-//! The request the extension sends: the example of design §1.4.1, its defaults, and a token that
+//! The request the extension sends: an example, its defaults, and a token that
 //! never appears in debug output.
 
 use std::path::PathBuf;
@@ -19,13 +19,14 @@ fn view_request_reads_the_host_facts() {
               "mode": "online", "control_endpoint": "tcp://10.0.0.5:5680", "use_control_endpoint": true,
               "additional_endpoints": ["tcp://10.0.0.6:5680"], "ads_discovery_ports": [301, 501, 851, 852, 853, 854]
             },
-            "tokens": { "tcp://10.0.0.5:5680": "s3cr3t-primary" },
+            "tokens": [ { "endpoint": "tcp://10.0.0.5:5680", "authToken": "s3cr3t-primary" } ],
             "endpoint_labels": { "tcp://10.0.0.6:5680": "Line 2" },
             "run_target": "simulator",
             "debug_session": { "kind": "launch", "endpoint": "unix:///tmp/trust-debug-ab12cd34.sock",
                                "label": "Simulator", "starting": false,
                                "failure": { "kind": "port_conflict", "message": "The runtime port is already in use." } },
-            "simulator": { "endpoint": "unix:///tmp/trust-debug-ab12cd34.sock", "token": "s3cr3t-simulator" },
+            "connected": "tcp://10.0.0.5:5680",
+            "simulator": { "endpoint": "unix:///tmp/trust-debug-ab12cd34.sock", "authToken": "s3cr3t-simulator" },
             "io_state": [ { "name": "x", "address": "%IX0.0", "value": "TRUE" } ]
           }
         }"#,
@@ -70,6 +71,11 @@ fn view_request_reads_the_host_facts() {
     );
     let simulator = host.simulator.as_ref().expect("the simulator's endpoint");
     assert_eq!(simulator.endpoint, "unix:///tmp/trust-debug-ab12cd34.sock");
+    assert_eq!(
+        simulator.token.as_ref().map(super::Token::secret),
+        Some("s3cr3t-simulator")
+    );
+    assert_eq!(host.connected_endpoint(), Some("tcp://10.0.0.5:5680"));
     assert_eq!(host.io_state[0].address, "%IX0.0");
 
     // A token never shows in debug output.
@@ -89,4 +95,37 @@ fn view_request_reads_the_host_facts() {
     assert!(minimal.project.is_none());
     assert!(minimal.host.debug_session.is_none());
     assert!(serde_json::from_str::<ViewRequest>(r#"{"seq":1}"#).is_err());
+}
+
+/// Specification 25 §5.1: a runtime is connected with or without a debugger. Catches a panel that
+/// offers Connect on the runtime that the window is connected to, because no debugger is attached,
+/// and one that calls a runtime connected while the attach still starts.
+#[test]
+fn a_runtime_is_connected_with_or_without_a_debugger() {
+    let host = |text: &str| {
+        serde_json::from_str::<ViewRequest>(&format!(
+            r#"{{"session":"dc-1","seq":1,"host":{text}}}"#
+        ))
+        .expect("a request")
+        .host
+    };
+    let cell = "tcp://10.0.0.5:5680";
+    let attach = |starting: bool| {
+        host(&format!(
+            r#"{{"debug_session":{{"kind":"attach","endpoint":"{cell}","starting":{starting}}}}}"#
+        ))
+    };
+    assert_eq!(attach(false).connected_endpoint(), Some(cell));
+    assert_eq!(attach(true).connected_endpoint(), None);
+    assert_eq!(
+        host(&format!(r#"{{"connected":"{cell}"}}"#)).connected_endpoint(),
+        Some(cell)
+    );
+    assert_eq!(host(r#"{"connected":" "}"#).connected_endpoint(), None);
+    assert_eq!(
+        host(r#"{"debug_session":{"kind":"launch","endpoint":"unix:///tmp/a.sock"}}"#)
+            .connected_endpoint(),
+        None,
+        "the simulator is launched, never connected to"
+    );
 }

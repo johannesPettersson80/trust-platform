@@ -1154,7 +1154,8 @@ Planned with the user on 3 October 2026.
      ones "are hidden in the symbol configuration and therefore cannot be exported as symbols" (item
      1 says what hiding does here). The same holds for a property of the next bullet. A path names
      no `VAR_EXTERNAL` member, which names a global that the instance does not hold (a path names
-     the global itself), and no `VAR_TEMP`. Decided on 5 December 2026 (checklist G458), when the
+     the global itself, by its own name, whether it stands alone, in a `CONFIGURATION` or in a
+     `RESOURCE`), and no `VAR_TEMP`. Decided on 5 December 2026 (checklist G458), when the
      editor's picker and checks left out every `PRIVATE` and `PROTECTED` member, which
      `trust-runtime hmi check`, deployment and the runtime's display named;
    - a path names no `VAR_IN_OUT` member of an instance, nor a field or an element of one. An
@@ -1558,6 +1559,9 @@ The loop's variables belong to it: they are never planned as instances of their 
 regions' ownership (§10.3) covers the retained region too.
 
 ### 10.4 The project's equipment design (`plant.toml`)
+
+Devices & Connections uses this design reader for equipment settings
+(specification 25 §5.9). The same instance path identifies an item in each view.
 
 `plant.toml` (format 2) holds the design choices shared by all views of an instance and not yet
 in PLC code:
@@ -1994,6 +1998,8 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
      that does not load or lists its users inline is left as it is, with the reason (as for write
      rules, §12.2 item 3). Write rules are
      added from the controls that need them (§12.2 item 3).
+   - The runtime's settings in Devices & Connections (specification 25 §5.9) take a user's password
+     itself too, and write its hash in the same way. They never show a stored one.
 2. **Reading and commanding:**
    - pages, values and the login request pass the runtime's web authentication with the Viewer
      role, as today;
@@ -2741,7 +2747,7 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
 - the historian, as the source for trends;
 - the VS Code connection to a running simulator or runtime;
 - the language server's knowledge of program symbols, and `trust-lsp.hmiBindings` (process
-  image and control symbols, used by Control Studio and Network Canvas).
+  image and control symbols, used by Control Studio and Devices & Connections).
 
 ### 17.2 Removed (decision 12)
 
@@ -3232,7 +3238,7 @@ this specification.
 ### 19.7 Source format
 
 The HMI's TypeScript and CSS files keep Prettier's format: the HMI Builder's and display's sources
-(`src/hmiBuilder`), the equipment files of the network canvas and the HMI's VS Code tests, the
+(`src/hmiBuilder`), the equipment files of Devices & Connections and the HMI's VS Code tests, the
 files that `npm run format:hmi` writes. CI's VS Code job checks them with `npm run
 format:hmi:check`, which reads the same files, after `npm ci` installs Prettier. A pull request
 that leaves one of them unformatted fails. (Until 5 December 2026, checklist G453, nothing ran the

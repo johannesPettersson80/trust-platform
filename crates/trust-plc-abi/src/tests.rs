@@ -246,6 +246,7 @@ static COUNTING: KernelApi = KernelApi {
     read_real: WITHOUT_DEBUGGER.read_real,
     wall_clock: WITHOUT_DEBUGGER.wall_clock,
     clock: WITHOUT_DEBUGGER.clock,
+    share: WITHOUT_DEBUGGER.share,
 };
 
 static ABORTING: KernelApi = KernelApi {
@@ -254,6 +255,7 @@ static ABORTING: KernelApi = KernelApi {
     read_real: WITHOUT_DEBUGGER.read_real,
     wall_clock: WITHOUT_DEBUGGER.wall_clock,
     clock: WITHOUT_DEBUGGER.clock,
+    share: WITHOUT_DEBUGGER.share,
 };
 
 /// A reader that reads `2.5` and nothing else.

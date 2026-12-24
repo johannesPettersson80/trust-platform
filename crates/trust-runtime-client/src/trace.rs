@@ -214,7 +214,7 @@ pub fn part(reply: &Value, offset: usize) -> Result<Vec<u8>, ControlError> {
 }
 
 /// `bytes` in lower-case hexadecimal.
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     let mut text = String::with_capacity(bytes.len() * 2);
     for byte in bytes {

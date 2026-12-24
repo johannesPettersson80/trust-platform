@@ -102,6 +102,8 @@ fn connect_reads_status_and_changes_nothing() {
                 "program_sha256":
                     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
             },
+            "devicesThere": false,
+            "openPasswords": [],
         })
     );
     // Devices & Connections' Disconnect of another runtime leaves this connection as it was.
@@ -527,8 +529,8 @@ fn a_second_request_is_refused_while_one_runs() {
 #[test]
 fn reconnecting_to_the_same_runtime_invalidates_confirmations() {
     // Specification 25 §§5.1 and 6.1: Disconnect and Connect to the same runtime id make a new
-    // connection. A confirmed Stop and Live Values prepared from the old connection are refused
-    // after the reconnect, while the new connection still acts.
+    // connection. A confirmed Stop prepared from the old connection is refused after the
+    // reconnect, while the new connection still acts.
     let state = ServerState::new();
     let runtime = runtime("running", Arc::default(), &[]);
     connected(&state, &runtime);
@@ -545,32 +547,11 @@ fn reconnecting_to_the_same_runtime_invalidates_confirmations() {
     );
     let mut request = target(&runtime.endpoint);
     request["control"] = json!("stop");
-    request["expected"] = stale.clone();
+    request["expected"] = stale;
     request["confirmed"] = json!(true);
     let refused = act(&state, request).expect_err("the old confirmation is stale");
     assert_eq!(refused, texts::CHANGED);
     assert!(!kinds(&runtime).contains(&"shutdown".to_owned()));
-    let mut live = target(&runtime.endpoint);
-    live["control"] = json!("liveValues");
-    live["expected"] = stale;
-    live["nodeEndpoint"] = json!(runtime.endpoint);
-    live["selectionId"] = json!("controller-a");
-    live["currentSelectionId"] = json!("controller-a");
-    assert_eq!(
-        super::inspector::prepare(&state, live).unwrap_err(),
-        texts::CHANGED
-    );
-    assert!(!kinds(&runtime).contains(&"shutdown".to_owned()));
-    let mut live = target(&runtime.endpoint);
-    live["control"] = json!("liveValues");
-    live["expected"] = fresh["expected"].clone();
-    live["nodeEndpoint"] = json!(runtime.endpoint);
-    live["selectionId"] = json!("controller-a");
-    live["currentSelectionId"] = json!("controller-a");
-    assert_eq!(
-        super::inspector::prepare(&state, live).expect("fresh Live Values"),
-        json!({ "ok": true, "control": { "id": "liveValues" } })
-    );
     let mut request = target(&runtime.endpoint);
     request["control"] = json!("stop");
     request["expected"] = fresh["expected"].clone();
@@ -631,4 +612,110 @@ fn stale_disconnect_preserves_reconnection() {
     disconnect(&state, &json!({}));
     let reset = answer(&state, target(&runtime.endpoint)).expect("the bar");
     assert_eq!(reset["bar"]["state"], "Not connected", "{reset}");
+}
+
+#[test]
+fn debug_notice_follows_the_current_connection() {
+    // Specification 25 §5.1. Both entry points show the capability notice while connected;
+    // Disconnect clears it, and a runtime with debugging enabled has no notice.
+    let state = ServerState::new();
+    let runtime = FakeRuntime::start(|request| {
+        let result = if request["type"] == "status" {
+            json!({
+                "runtime_id": "line-1",
+                "state": "running",
+                "program_control": "keeps_control",
+                "access": {"role": "admin"},
+                "debug_enabled": false
+            })
+        } else {
+            json!({"active": {"sequence": 0, "program_sha256": "a".repeat(64)}})
+        };
+        Some(json!({"id": request["id"], "ok": true, "result": result}).to_string())
+    });
+    let arg = json!({"endpoint": runtime.endpoint, "owner": "session", "name": "Line"});
+    connect(&state, arg.clone()).expect("Connect");
+    let shown = answer(&state, arg.clone()).expect("bar");
+    assert_eq!(shown["notice"]["kind"], "debug_disabled");
+    assert_eq!(shown["notice"]["endpoint"], runtime.endpoint.as_str());
+    disconnect(&state, &json!({"endpoint": runtime.endpoint}));
+    let disconnected = answer(&state, arg).expect("bar after Disconnect");
+    assert!(disconnected.get("notice").is_none());
+
+    let enabled = FakeRuntime::start(|request| {
+        let result = if request["type"] == "status" {
+            json!({
+                "runtime_id": "line-2",
+                "state": "running",
+                "program_control": "keeps_control",
+                "access": {"role": "admin"},
+                "debug_enabled": true
+            })
+        } else {
+            json!({"active": {"sequence": 0, "program_sha256": "a".repeat(64)}})
+        };
+        Some(json!({"id": request["id"], "ok": true, "result": result}).to_string())
+    });
+    let enabled_arg = json!({"endpoint": enabled.endpoint, "owner": "session", "name": "Line"});
+    connect(&state, enabled_arg.clone()).expect("Connect");
+    let shown = answer(&state, enabled_arg).expect("bar");
+    assert!(shown.get("notice").is_none());
+}
+
+#[test]
+fn only_a_matching_project_can_supply_the_controller_credential() {
+    // Specification 25 §5.1. A graph reconnect to the project can use its credential.
+    // Another endpoint must receive only its own credential.
+    let runtime = FakeRuntime::start(|request| {
+        Some(
+            json!({
+                "id": request["id"], "ok":true, "result":{"runtime_id":"cpu","state":"running"}
+            })
+            .to_string(),
+        )
+    });
+    let state = ServerState::new();
+    for (project, expected) in [
+        (runtime.endpoint.as_str(), "project"),
+        ("tcp://127.0.0.1:99", "other"),
+    ] {
+        let reply = connect(
+            &state,
+            json!({
+                "endpoint":runtime.endpoint, "authToken":"other",
+                "projectEndpoint":project,"projectAuthToken":"project"
+            }),
+        )
+        .expect("Connect");
+        assert_eq!(reply["outcome"], "connected");
+        assert_eq!(runtime.requests().last().expect("status")["auth"], expected);
+        assert!(reply.get("authToken").is_none());
+    }
+}
+
+/// Specification 25 §6.1: a control chosen in Devices & Connections acts on the runtime that the user
+/// pointed at. The selection names a managed runtime by its name alone, which another project may use
+/// as well. Catches a Stop that reaches the runtime of that name in another project.
+#[test]
+fn a_control_reaches_no_other_runtime_than_the_one_pointed_at() {
+    let state = ServerState::new();
+    let runtime = runtime("running", Arc::default(), &[]);
+    connected(&state, &runtime);
+    let mut request = target(&runtime.endpoint);
+    request["pointedAt"] = json!(runtime.endpoint);
+    let shown = answer(&state, request.clone()).expect("the runtime pointed at");
+    request["control"] = json!("stop");
+    request["confirmed"] = json!(true);
+    request["expected"] = shown["expected"].clone();
+    let mut elsewhere = request.clone();
+    elsewhere["pointedAt"] = json!("tcp://127.0.0.1:99");
+    let asked = runtime.requests().len();
+    assert_eq!(
+        act(&state, elsewhere.clone()).expect_err("another runtime"),
+        "The target or its program changed since this was shown. Check it and try again."
+    );
+    answer(&state, elsewhere).expect_err("nor does it get a bar");
+    assert_eq!(runtime.requests().len(), asked, "it is not even asked");
+    act(&state, request).expect("the runtime pointed at stops");
+    assert!(kinds(&runtime).contains(&"shutdown".to_owned()));
 }

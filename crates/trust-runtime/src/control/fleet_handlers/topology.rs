@@ -26,7 +26,7 @@ pub(super) fn topology_shared(runtime_id: &str, io_drivers: &[IoDriverConfig]) -
 }
 
 pub(super) fn topology_external(
-    runtime_id: &str,
+    announced: &str,
     settings: &RuntimeSettings,
     io_drivers: &[IoDriverConfig],
     ads_client_config: Option<&AdsClientConfig>,
@@ -66,7 +66,7 @@ pub(super) fn topology_external(
         external.push(item);
     }
     for entry in discovery_entries {
-        if is_self_discovery_entry(runtime_id, entry) {
+        if is_self_discovery_entry(announced, entry) {
             continue;
         }
         let item = FleetExternal {
@@ -100,15 +100,14 @@ pub(super) fn topology_external(
 }
 
 pub(super) fn topology_discovered(
-    runtime_id: &str,
+    announced: &str,
     entries: &[DiscoveryEntry],
 ) -> Vec<FleetDiscovered> {
     let mut seen = BTreeSet::new();
     entries
         .iter()
         .filter(|entry| {
-            !is_self_discovery_entry(runtime_id, entry)
-                && seen.insert(discovered_external_id(entry))
+            !is_self_discovery_entry(announced, entry) && seen.insert(discovered_external_id(entry))
         })
         .map(|entry| FleetDiscovered {
             id: discovered_external_id(entry),
@@ -130,14 +129,14 @@ pub(super) fn topology_discovered(
 }
 
 pub(super) fn discovered_hosts(
-    runtime_id: &str,
+    announced: &str,
     entries: &[DiscoveryEntry],
     mesh_evidence: Option<&crate::mesh::MeshTopologyEvidence>,
 ) -> Vec<FleetHost> {
     let mut hosts = BTreeMap::<String, FleetHost>::new();
     for entry in entries
         .iter()
-        .filter(|entry| !is_self_discovery_entry(runtime_id, entry))
+        .filter(|entry| !is_self_discovery_entry(announced, entry))
     {
         let host_id = discovered_host_id(entry);
         let runtime = discovered_runtime(entry, mesh_evidence);
@@ -238,7 +237,10 @@ pub(super) fn discovered_runtime(
         load: None,
         health,
         detail: "Runtime peer observed through local discovery.".to_string(),
+        problems: Vec::new(),
+        restart_to_apply: false,
         endpoints,
+        saved: Vec::new(),
         source: Some("discovery".to_string()),
         last_seen_ms: Some(discovery_last_seen_ms(entry)),
     }

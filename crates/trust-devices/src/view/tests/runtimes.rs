@@ -1,20 +1,25 @@
-//! The actions of a runtime (specification 25 §5.1, §5.11, §5.12 and §6.1, decision O4), ported
-//! from `runtime-controls-contract.test.ts` where the TypeScript asserted them.
+//! A runtime's card and panel: the one word of its state, the buttons that apply in it, what is
+//! wrong and what helps (specification 25 §5.1, §5.5, §5.12 and §6.1).
+
+use std::path::PathBuf;
 
 use serde_json::{json, Value};
-use trust_runtime_client::{AuthFailure, TargetProbe};
+use trust_runtime::config::fleet_manifest::{FleetStartFailure, PortClash, PortMove, SourcePlace};
+use trust_runtime_client::{AuthFailure, TargetProbe, UnknownCertificate};
 
 use super::fixtures::{
-    action, answered, attached, computer_headed, configured_project, gathered, host, keeps_control,
-    managed, no_project, probed, project, report, request, row, runtime, runtime_named, status,
-    unanswered, with_simulator, NOW_MS, SIMULATOR,
+    action, answered, attached, computer_headed, configured_project, endpoint, gathered, host,
+    keeps_control, managed, open_project, probed, project, report, request, runtime, runtime_named,
+    status, unanswered, with_simulator, NOW_MS, PROJECT, SIMULATOR,
 };
-use crate::gather::ManagedState;
-use crate::request::{HostFacts, RunMode};
+use crate::controller::Transition;
+use crate::gather::{ManagedState, Reach};
+use crate::request::{FailedStart, HostFacts, HostTransition, RunMode};
 use crate::targets::TargetOrigin;
 use crate::view::project as project_view;
 use crate::view::types::{
-    Action, DevicesView, Emphasis, HostEffect, ItemId, Look, Op, Pane, Runtime, Tone, UiOp,
+    Action, DevicesView, Emphasis, HostEffect, ManagedAction, Op, Pane, Problem, RunTarget,
+    Runtime, SessionTarget, Tone, UiOp,
 };
 
 pub(super) const CELL: &str = "tcp://192.168.10.31:5680";
@@ -22,7 +27,7 @@ const PRESS: &str = "tcp://192.168.10.32:5680";
 
 pub(super) fn view(targets: Vec<crate::gather::TargetReport>, host: HostFacts) -> DevicesView {
     project_view(
-        &gathered(no_project(), targets),
+        &gathered(open_project(), targets),
         &request(host),
         None,
         NOW_MS,
@@ -44,11 +49,6 @@ pub(super) fn remote(status: Value, host: HostFacts) -> DevicesView {
         )],
         host,
     )
-}
-
-/// Whether an action is one of the program's Start and Stop.
-fn program(action: &Action) -> bool {
-    rust_action(action).is_some_and(|name| name.starts_with("runtime.program_"))
 }
 
 pub(super) fn ids(actions: &[Action]) -> Vec<&str> {
@@ -74,196 +74,580 @@ pub(super) fn lifecycle(runtime: &Runtime) -> &Action {
     &runtime.inspector.primary[0]
 }
 
+/// The word and tone of a runtime's state.
+fn state(runtime: &Runtime) -> (&str, Tone) {
+    (runtime.state.word.as_str(), runtime.state.tone)
+}
+
+/// What the panel says is wrong with `runtime`.
+fn problem(runtime: &Runtime) -> &Problem {
+    runtime
+        .inspector
+        .problem
+        .as_ref()
+        .unwrap_or_else(|| panic!("a problem of {}", runtime.name))
+}
+
+/// The view of a target at `CELL`, called `cell`, that a probe found to be `probe`.
+fn found(probe: TargetProbe) -> DevicesView {
+    view(
+        vec![probed(TargetOrigin::Configured, CELL, Some("cell"), probe)],
+        host(RunMode::Online, ""),
+    )
+}
+
+/// Specification 25 §5.2 and §5.12: the Simulator says what it is for, starts and stops with one button,
+/// whatever its state, and its Live Values say what to do first. Catches a Simulator that nobody
+/// understands, one that offers Start while it runs, and a filled Stop.
 #[test]
-fn lifecycle_actions_per_origin() {
-    simulator_starts_and_stops();
-    managed_runtime_starts_and_stops_through_the_fleet();
-    other_runtime_connects_and_disconnects();
-}
-
-/// The `Set as run target`, `Settings`, optional `Logs` and `Focus` of every runtime.
-fn assert_secondary_actions(runtime: &Runtime, logs: bool, run_target: &str) {
-    let secondary = ids(&runtime.inspector.secondary);
-    assert_eq!(
-        &secondary[..2],
-        ["set_run_target", "settings"],
-        "{}",
-        runtime.name
-    );
-    assert_eq!(secondary.last(), Some(&"focus"), "{}", runtime.name);
-    assert_eq!(
-        secondary.contains(&"logs"),
-        logs,
-        "{}: Logs only with a log backend",
-        runtime.name
-    );
-    assert_eq!(
-        effect(action(&runtime.inspector.secondary, "set_run_target")),
-        Some(&HostEffect::SetRunTarget {
-            id: run_target.to_owned()
-        }),
-        "{}",
-        runtime.name
-    );
-}
-
-/// The simulator: the extension owns its process.
-fn simulator_starts_and_stops() {
-    let stopped = view(Vec::new(), host(RunMode::Simulate, ""));
+fn the_simulator_starts_and_stops() {
+    let simulating = || host(RunMode::Simulate, "");
+    let stopped = view(Vec::new(), simulating());
     let simulator = runtime_named(&stopped, "Simulator");
+    assert_eq!(state(simulator), ("Stopped", Tone::Neutral));
+    assert_eq!(
+        simulator.inspector.about.as_deref(),
+        Some(
+            "For trying out your program on this computer. It needs no hardware, and ends when VS Code closes."
+        )
+    );
     let start = lifecycle(simulator);
-    assert_eq!(
-        (start.id.as_str(), start.label.as_str()),
-        ("start", "Start")
-    );
-    assert!(start.enabled);
-    assert_eq!(
-        start.emphasis,
-        Emphasis::Primary,
-        "only an enabled Start is filled"
-    );
+    assert_eq!((start.label.as_str(), start.enabled), ("Start", true));
+    assert_eq!(start.emphasis, Emphasis::Primary);
     assert_eq!(effect(start), Some(&HostEffect::StartSimulator));
-    assert_secondary_actions(simulator, true, "simulator");
-
-    let running = view(
-        Vec::new(),
-        with_simulator(host(RunMode::Simulate, ""), false),
-    );
-    let stop = lifecycle(runtime_named(&running, "Simulator"));
-    assert_eq!((stop.id.as_str(), stop.label.as_str()), ("stop", "Stop"));
-    assert_eq!(stop.emphasis, Emphasis::Secondary, "Stop is outlined");
-    assert_eq!(effect(stop), Some(&HostEffect::StopSession));
-
-    let starting = view(
-        Vec::new(),
-        with_simulator(host(RunMode::Simulate, ""), true),
-    );
-    let waiting = lifecycle(runtime_named(&starting, "Simulator"));
-    assert_eq!(waiting.label, "Starting…");
-    assert!(
-        !waiting.enabled && waiting.reason.is_some(),
-        "transitional: disabled, with its reason"
-    );
-
-    // The project's configured runtime is the simulator's while the project runs in it.
-    let configured = project_view(
-        &gathered(project(configured_project()), Vec::new()),
-        &request(host(RunMode::Simulate, "")),
-        None,
-        NOW_MS,
-    );
-    let simulator = runtime_named(&configured, "Simulator");
+    let values = action(&simulator.inspector.primary, "live_values");
+    assert!(!values.enabled);
     assert_eq!(
-        effect(lifecycle(simulator)),
-        Some(&HostEffect::StartSimulator)
+        values.reason.as_deref(),
+        Some("Start the Simulator to see its live values.")
     );
     assert!(
-        simulator.run_target,
-        "the simulator is the run target when nothing else is"
+        !simulator.run_target,
+        "with one runtime there is nothing to tell apart (specification 25 §5.7)"
     );
+
+    let running = view(Vec::new(), with_simulator(simulating(), false));
+    let runs = runtime_named(&running, "Simulator");
+    assert_eq!(state(runs), ("Running", Tone::Ok));
+    assert_eq!(runs.inspector.about, simulator.inspector.about);
+    assert_eq!(runs.sub.as_deref(), Some("Try your program here"));
+    let simulator = runs;
+    let stop = lifecycle(simulator);
+    assert_eq!((stop.label.as_str(), stop.enabled), ("Stop", true));
+    assert_eq!(stop.emphasis, Emphasis::Secondary, "Stop is outlined");
+    assert_eq!(effect(stop), Some(&HostEffect::StopSimulator));
+    let restart = action(&simulator.inspector.secondary, "restart");
+    assert_eq!(effect(restart), Some(&HostEffect::RestartSimulator));
+    assert_eq!(
+        restart.confirm.as_ref().map(|question| question.text.as_str()),
+        Some(
+            "Its program stops, and the saved project starts from the beginning. Every variable gets its \
+             initial value."
+        )
+    );
+
+    let starting = view(Vec::new(), with_simulator(simulating(), true));
+    let simulator = runtime_named(&starting, "Simulator");
+    assert_eq!(state(simulator), ("Starting", Tone::Neutral));
+    let waiting = lifecycle(simulator);
+    assert_eq!((waiting.label.as_str(), waiting.enabled), ("Start", false));
+    assert!(waiting.reason.is_some(), "a disabled button says why");
 }
 
-/// A managed runtime: Start and Stop through the fleet lifecycle, never Connect.
-fn managed_runtime_starts_and_stops_through_the_fleet() {
-    let view = view(
-        vec![
-            managed("cell1", "tcp://127.0.0.1:9902", ManagedState::Stopped, None),
-            managed("cell2", "tcp://127.0.0.1:9903", ManagedState::Running, None),
-            managed(
-                "cell3",
-                "tcp://127.0.0.1:9904",
-                ManagedState::Starting,
-                None,
-            ),
-            managed(
-                "cell4",
-                "tcp://127.0.0.1:9905",
-                ManagedState::Stopping,
-                None,
-            ),
-        ],
-        host(RunMode::Simulate, ""),
-    );
-    for (name, id, label, enabled, operation) in [
-        ("cell1", "start", "Start", true, "runtime.managed_start"),
-        ("cell2", "stop", "Stop", true, "runtime.managed_stop"),
-        (
-            "cell3",
-            "start",
-            "Updating…",
-            false,
-            "runtime.managed_start",
-        ),
-        ("cell4", "stop", "Updating…", false, "runtime.managed_stop"),
-    ] {
-        let runtime = runtime_named(&view, name);
-        let button = lifecycle(runtime);
+/// Specification 25 §5.5: a start that waits for the compiler says so on the card, once and in words
+/// that nobody has to look up. Catches a first start that reads `Starting` for a quarter of a minute,
+/// and an installation in the background that shows on a runtime nobody starts.
+#[test]
+fn a_start_that_waits_for_the_compiler_says_so() {
+    let preparing = |step: Option<Transition>| {
+        let mut facts = host(RunMode::Simulate, "");
+        facts.preparing_compiler = true;
+        facts.transitions = step
+            .map(|step| HostTransition {
+                managed: None,
+                step,
+            })
+            .into_iter()
+            .collect();
+        view(Vec::new(), facts)
+    };
+    for step in [Transition::Starting, Transition::Restarting] {
+        let waiting = preparing(Some(step));
+        let simulator = runtime_named(&waiting, "Simulator");
+        assert_eq!(state(simulator), ("Preparing compiler", Tone::Neutral));
         assert_eq!(
-            (button.id.as_str(), button.label.as_str(), button.enabled),
-            (id, label, enabled),
-            "{name}"
+            simulator.inspector.about.as_deref(),
+            Some("This happens once for each version of truST. Then your program starts.")
         );
-        assert_eq!(rust_action(button), Some(operation), "{name}");
-        assert_eq!(button.enabled, button.reason.is_none(), "{name}");
-        let primary = ids(&runtime.inspector.primary);
-        assert!(
-            !primary.contains(&"connect") && !primary.contains(&"disconnect"),
-            "{name}"
-        );
-        assert_secondary_actions(runtime, true, name);
+    }
+    for (step, word) in [(Some(Transition::Stopping), "Stopping"), (None, "Stopped")] {
+        let other = preparing(step);
+        assert_eq!(runtime_named(&other, "Simulator").state.word, word);
     }
 }
 
-/// A runtime on another computer: Connect, and Disconnect while attached. It never gets the
-/// simulator's or a managed runtime's Start and Stop, and has no Logs without a log backend.
-fn other_runtime_connects_and_disconnects() {
-    let connect = remote(status("running", "admin"), host(RunMode::Online, ""));
-    let cell = runtime_named(&connect, "cell");
-    let session = lifecycle(cell);
-    assert_eq!(
-        (session.id.as_str(), session.label.as_str()),
-        ("connect", "Connect")
+/// Specification 25 §5.12: a runtime that this computer manages starts and stops its process. A
+/// lifecycle that nobody could read is never `Stopped`, and offers no Start that may start a second
+/// process. Catches a managed runtime that must be connected first.
+#[test]
+fn a_managed_runtime_starts_and_stops_its_process() {
+    let states = [
+        ("cell1", ManagedState::Stopped),
+        ("cell2", ManagedState::Running),
+        ("cell3", ManagedState::Starting),
+        ("cell4", ManagedState::Stopping),
+        ("cell5", ManagedState::Unavailable),
+    ];
+    let view = view(
+        states
+            .iter()
+            .map(|(name, state)| managed(name, "tcp://127.0.0.1:9902", *state, None))
+            .collect(),
+        host(RunMode::Simulate, ""),
     );
-    assert!(session.enabled);
-    assert_eq!(session.emphasis, Emphasis::Primary);
-    assert_eq!(rust_action(session), Some("runtime.connect"));
-    let disconnect = remote(
+    for (name, word, label, enabled, operation) in [
+        ("cell1", "Stopped", "Start", true, ManagedAction::Start),
+        ("cell2", "Running", "Stop", true, ManagedAction::Stop),
+        ("cell3", "Starting", "Start", false, ManagedAction::Start),
+        ("cell4", "Stopping", "Stop", false, ManagedAction::Stop),
+        ("cell5", "No answer", "Start", false, ManagedAction::Start),
+    ] {
+        let runtime = runtime_named(&view, name);
+        assert_eq!(runtime.state.word, word, "{name}");
+        let button = lifecycle(runtime);
+        assert_eq!(
+            (button.label.as_str(), button.enabled),
+            (label, enabled),
+            "{name}"
+        );
+        assert_eq!(
+            effect(button),
+            Some(&HostEffect::Managed {
+                name: name.to_owned(),
+                action: operation,
+            }),
+            "{name}"
+        );
+        assert_eq!(button.enabled, button.reason.is_none(), "{name}");
+        let all = ids(&runtime.inspector.primary);
+        assert!(!all.contains(&"connect"), "{name}: {all:?}");
+        assert!(
+            ids(&runtime.inspector.secondary).contains(&"logs"),
+            "{name}: its log is on this computer"
+        );
+    }
+}
+
+/// Specification 25 §5.1 and §5.12: a managed runtime whose last start failed says why, and leads to
+/// what helps: a free port in the place of one that another program holds, or the line of the first
+/// error of its program. Catches `Stopped`, as if nobody had pressed Start, and a reason that only a
+/// log has.
+#[test]
+fn a_managed_runtime_that_did_not_start_says_why_and_what_helps() {
+    let clash = PortClash {
+        control: Some(PortMove {
+            taken: 9902,
+            free: 9904,
+        }),
+        web: None,
+    };
+    let of = |state: ManagedState, ports, failure: Option<FleetStartFailure>| {
+        let mut report = managed("cell", "tcp://127.0.0.1:9902", state, None);
+        if let Reach::Managed(status) = &mut report.reach {
+            status.ports = ports;
+        }
+        let mut facts = host(RunMode::Simulate, "");
+        facts
+            .failed_starts
+            .extend(failure.map(|failure| FailedStart {
+                project: PathBuf::from(PROJECT),
+                managed: Some("cell".to_owned()),
+                failure,
+            }));
+        view(vec![report], facts)
+    };
+    let shown = |view: &DevicesView| {
+        let cell = runtime_named(view, "cell");
+        let problem = cell.inspector.problem.clone().expect("why it does not run");
+        let fixes: Vec<String> = problem.fix.iter().map(|fix| fix.label.clone()).collect();
+        let next = cell.next.as_ref().map(|next| &next.label);
+        assert_eq!(next, fixes.first(), "the card offers what helps first");
+        (cell.state.word.clone(), problem.title, problem.text, fixes)
+    };
+
+    // Another runtime answers at its address: nobody has pressed Start yet.
+    let view = of(ManagedState::Unavailable, Some(clash), None);
+    let (word, title, _, fixes) = shown(&view);
+    assert_eq!(
+        (word.as_str(), title.as_str()),
+        ("Port in use", "Port 9902 is in use")
+    );
+    assert_eq!(fixes, ["Use a free port", "Start"]);
+
+    let failure = FleetStartFailure::ports(clash);
+    let view = of(ManagedState::Stopped, None, Some(failure));
+    let (word, title, _, fixes) = shown(&view);
+    assert_eq!(
+        (word.as_str(), title.as_str()),
+        ("Did not start", "Port 9902 is in use")
+    );
+    assert_eq!(fixes, ["Use a free port", "Start"]);
+
+    let failure = FleetStartFailure {
+        place: Some(SourcePlace {
+            file: "src/main.st".to_owned(),
+            line: 12,
+        }),
+        ..FleetStartFailure::because("undefined variable 'Cuont'")
+    };
+    let view = of(ManagedState::Stopped, None, Some(failure));
+    let (_, title, text, fixes) = shown(&view);
+    assert_eq!(title, "Your program has an error");
+    assert_eq!(
+        text.as_deref(),
+        Some("main.st, line 12: undefined variable 'Cuont'")
+    );
+    assert_eq!(fixes, ["Open file", "Start"]);
+
+    let failure = FleetStartFailure::because("invalid config: Speed is no variable");
+    let view = of(ManagedState::Stopped, None, Some(failure));
+    let (_, title, text, fixes) = shown(&view);
+    assert_eq!(title, "It did not start");
+    assert_eq!(
+        text.as_deref(),
+        Some("invalid config: Speed is no variable")
+    );
+    assert_eq!(fixes, ["Start", "Show log"]);
+}
+
+/// Specification 25 §5.12: the Simulator says the same of a failed start as a runtime does. Catches
+/// `Compile failed — 1 error`, which leaves the user to find the line, and a card that says `Stopped`
+/// as if nobody had pressed Start.
+#[test]
+fn a_simulator_whose_program_has_an_error_leads_to_it() {
+    let mut facts = host(RunMode::Simulate, "");
+    facts.failed_starts.push(FailedStart {
+        project: PathBuf::from(PROJECT),
+        managed: None,
+        failure: FleetStartFailure {
+            place: Some(SourcePlace {
+                file: "src/main.st".to_owned(),
+                line: 15,
+            }),
+            ..FleetStartFailure::because("undefined identifier 'Cuont'")
+        },
+    });
+    let view = view(Vec::new(), facts);
+    let simulator = runtime_named(&view, "Simulator");
+    assert_eq!(state(simulator).0, "Did not start");
+    let problem = problem(simulator);
+    assert_eq!(problem.title, "Your program has an error");
+    assert_eq!(
+        problem.text.as_deref(),
+        Some("main.st, line 15: undefined identifier 'Cuont'")
+    );
+    let [show, start] = problem.fix.as_slice() else {
+        panic!("two ways on: {:?}", problem.fix);
+    };
+    assert_eq!(
+        effect(show),
+        Some(&HostEffect::OpenDocument {
+            // Windows joins with a backslash.
+            path: PathBuf::from(PROJECT)
+                .join("src/main.st")
+                .display()
+                .to_string(),
+            line: Some(15),
+        })
+    );
+    assert_eq!(effect(start), Some(&HostEffect::StartSimulator));
+}
+
+/// Specification 25 §5.1: the window has one Simulator, and its workspace may hold several projects.
+/// Catches a Simulator that says `Running` on the canvas of a project whose program it does not run.
+#[test]
+fn a_simulator_that_runs_another_project_says_so() {
+    let of = |program: &str| {
+        let mut facts = with_simulator(host(RunMode::Simulate, ""), false);
+        if let Some(simulator) = &mut facts.simulator {
+            simulator.program = Some(PathBuf::from(program));
+        }
+        view(Vec::new(), facts)
+    };
+    let own = of(&format!("{PROJECT}/src/config.st"));
+    assert_eq!(state(runtime_named(&own, "Simulator")).0, "Running");
+
+    let other = of("/home/u/other/src/config.st");
+    let simulator = runtime_named(&other, "Simulator");
+    assert_eq!(state(simulator).0, "Stopped");
+    assert_eq!(
+        simulator.inspector.about.as_deref(),
+        Some("It runs another project now. Start runs this one instead.")
+    );
+    let start = lifecycle(simulator);
+    assert_eq!(effect(start), Some(&HostEffect::RestartSimulator));
+    assert_eq!(
+        start
+            .confirm
+            .as_ref()
+            .map(|question| question.text.as_str()),
+        Some("Start this project on the Simulator? The other project that it runs now stops."),
+        "it ends a program that the user may need"
+    );
+}
+
+/// Specification 25 §5.12 and specification 10 (RETAIN). Catches a question that promises kept values for a
+/// runtime that saves none.
+#[test]
+fn a_restart_says_what_becomes_of_the_values() {
+    for (retains, promise) in [
+        (true, "RETAIN variables keep their values"),
+        (
+            false,
+            "RETAIN variables too, because this runtime does not save them",
+        ),
+    ] {
+        let mut report = managed(
+            "cell",
+            "tcp://127.0.0.1:9902",
+            ManagedState::Running,
+            Some((
+                status("running", "admin"),
+                report(
+                    "host:pi",
+                    "pi",
+                    &["127.0.0.1"],
+                    vec![runtime("cell", "cell", "connected", Vec::new())],
+                ),
+            )),
+        );
+        if let Reach::Managed(status) = &mut report.reach {
+            status.retains = retains;
+        }
+        let view = view(vec![report], host(RunMode::Online, ""));
+        let cell = runtime_named(&view, "cell");
+        let restart = action(&cell.inspector.secondary, "restart");
+        let question = &restart.confirm.as_ref().expect("a question").text;
+        assert!(question.contains(promise), "{question}");
+    }
+}
+
+/// Specification 25 §5.12: a runtime that answers shows the one of Start and Stop that applies, then
+/// Live Values, the transfer of the program and Debug; Connect is a smaller button, as nothing of
+/// these needs it first. Catches a Connect in front of everything, and a program that can be
+/// started or stopped only after it.
+#[test]
+fn a_runtime_that_answers_is_used_without_connecting_first() {
+    for (answer, word, tone, first) in [
+        ("running", "Running", Tone::Ok, "program_stop"),
+        ("stopped", "Stopped", Tone::Neutral, "program_start"),
+    ] {
+        let view = remote(status(answer, "admin"), host(RunMode::Online, ""));
+        let cell = runtime_named(&view, "cell");
+        assert_eq!((cell.state.word.as_str(), cell.state.tone), (word, tone));
+        assert_eq!(
+            ids(&cell.inspector.primary),
+            [first, "live_values", "transfer", "debug"],
+            "{answer}"
+        );
+        assert_eq!(cell.inspector.problem, None, "{answer}");
+        let connect = action(&cell.inspector.secondary, "connect");
+        assert_eq!(connect.emphasis, Emphasis::Secondary);
+        assert_eq!(
+            effect(connect),
+            Some(&HostEffect::Connect {
+                endpoint: CELL.to_owned(),
+                label: "cell".to_owned(),
+            })
+        );
+        // The bar's own controls act on the run target, so they name it with its address.
+        let target = RunTarget {
+            id: CELL.to_owned(),
+            endpoint: Some(CELL.to_owned()),
+            label: "cell".to_owned(),
+        };
+        let transfer = if answer == "running" {
+            "onlineChange"
+        } else {
+            "download"
+        };
+        for (id, control) in [("transfer", transfer), ("debug", "debug")] {
+            assert_eq!(
+                effect(action(&cell.inspector.primary, id)),
+                Some(&HostEffect::Control {
+                    target: target.clone(),
+                    control: control.to_owned(),
+                }),
+                "{answer} {id}"
+            );
+        }
+    }
+    // Live Values connects by itself, and does not once VS Code is connected.
+    let live_values = |host: HostFacts| {
+        let view = remote(status("running", "admin"), host);
+        let runtime = runtime_named(&view, "cell");
+        effect(action(&runtime.inspector.primary, "live_values")).cloned()
+    };
+    assert_eq!(
+        live_values(host(RunMode::Online, "")),
+        Some(HostEffect::OpenLiveValues {
+            connect: Some(SessionTarget {
+                endpoint: CELL.to_owned(),
+                label: "cell".to_owned(),
+            })
+        })
+    );
+    assert_eq!(
+        live_values(attached(host(RunMode::Online, ""), CELL)),
+        Some(HostEffect::OpenLiveValues { connect: None })
+    );
+}
+
+/// Specification 25 §5.12: while VS Code is connected to a runtime, Disconnect takes Connect's place
+/// and ends only that session. Catches a Disconnect that stops the program.
+#[test]
+fn a_connected_runtime_can_be_disconnected() {
+    let view = remote(
         status("running", "admin"),
         attached(host(RunMode::Online, ""), CELL),
     );
-    let session = lifecycle(runtime_named(&disconnect, "cell"));
+    let secondary = &runtime_named(&view, "cell").inspector.secondary;
+    assert!(!ids(secondary).contains(&"connect"));
     assert_eq!(
-        (session.id.as_str(), session.label.as_str()),
-        ("disconnect", "Disconnect")
+        effect(action(secondary, "disconnect")),
+        Some(&HostEffect::Disconnect {
+            endpoint: CELL.to_owned()
+        })
     );
-    assert_eq!(rust_action(session), Some("runtime.disconnect"));
-
-    for offered in cell
-        .inspector
-        .primary
-        .iter()
-        .chain(&cell.inspector.secondary)
-    {
-        assert!(
-            !matches!(
-                effect(offered),
-                Some(HostEffect::StartSimulator | HostEffect::StopSession)
-            ),
-            "{}",
-            offered.id
-        );
-        assert!(
-            !rust_action(offered).is_some_and(|name| name.starts_with("runtime.managed_")),
-            "{}",
-            offered.id
-        );
-    }
-    assert_secondary_actions(cell, false, CELL);
 }
 
+/// Specification 25 §5.5: a runtime's state is its own program's, and a device in trouble shows as a
+/// problem of the runtime beside it. The line controller runs while its Modbus drive does not
+/// answer: it reads `Running` and keeps its Stop, and its panel names the drive and opens it.
+/// Catches a runtime that reads `Error` for a cable that is unplugged, and that then loses its Stop.
 #[test]
-fn connect_disabled_without_endpoint_has_a_reason() {
-    // A runtime that another runtime's discovery reports, without a control endpoint.
+fn a_broken_device_never_hides_that_the_program_runs() {
+    let mut drive = endpoint("cell", "modbus_tcp", "Conveyor drive", "error");
+    drive["detail"] = json!("Driver faulted: no answer from 192.168.10.61:502");
+    let mut cell = runtime("cell", "cell", "error", vec![drive]);
+    cell["control_endpoint"] = json!(CELL);
+    let view = view(
+        vec![answered(
+            TargetOrigin::Configured,
+            CELL,
+            None,
+            status("running", "admin"),
+            report("host:cell", "cell", &["192.168.10.31"], vec![cell]),
+        )],
+        host(RunMode::Online, ""),
+    );
+    let cell = runtime_named(&view, "cell");
+    assert_eq!(state(cell), ("Running", Tone::Ok));
+    assert_eq!(lifecycle(cell).id, "program_stop");
+    let trouble = problem(cell);
+    assert_eq!(
+        (trouble.title.as_str(), trouble.tone),
+        ("Conveyor drive needs attention", Tone::Error)
+    );
+    assert_eq!(trouble.text.as_deref(), Some("The device does not answer"));
+    assert_eq!(
+        trouble.fix[0].op,
+        Op::Ui {
+            ui: UiOp::Focus {
+                item: cell.connections[0].id.clone()
+            }
+        },
+        "its button shows the device"
+    );
+    assert_eq!(view.summary.running, 1);
+}
+
+/// Specification 25 §5.12: a runtime that nothing reaches says so, says what to check and offers the
+/// one thing that helps. Catches a dead end: a state without a reason, or a greyed button as the
+/// only choice.
+#[test]
+fn a_runtime_that_does_not_answer_says_what_to_check() {
+    let gone = found(TargetProbe::Unreachable);
+    let cell = runtime_named(&gone, "cell");
+    assert_eq!(state(cell), ("Not reachable", Tone::Warning));
+    let trouble = problem(cell);
+    assert_eq!(trouble.title, "Nothing answers at 192.168.10.31:5680");
+    assert_eq!(
+        trouble.text.as_deref(),
+        Some(
+            "Check that it is switched on, that its network cable or Wi-Fi works, and that the \
+             address is right. It is asked again by itself."
+        )
+    );
+    let retry = action(&trouble.fix, "try_again");
+    assert!(retry.enabled);
+    assert_eq!(retry.op, Op::Ui { ui: UiOp::Refresh });
+    assert!(
+        cell.inspector.primary.is_empty(),
+        "what helps stands beside the reason, once: {:?}",
+        ids(&cell.inspector.primary)
+    );
+    let computer = computer_headed(&gone, "Computer 192.168.10.31");
+    assert_eq!(
+        (
+            computer.reachability.word.as_str(),
+            computer.reachability.tone
+        ),
+        ("Not reachable", Tone::Warning)
+    );
+}
+
+/// Specification 25 §5.12: a runtime that asks for its token says where the token is and asks for it.
+/// Catches `authentication failed` without a way on, and a wrong token that reads as a missing one.
+#[test]
+fn a_runtime_that_asks_for_its_token_offers_to_enter_it() {
+    for (failure, title) in [
+        (
+            AuthFailure::Missing,
+            "This runtime asks for its access token",
+        ),
+        (
+            AuthFailure::Rejected,
+            "The saved access token does not fit this runtime",
+        ),
+    ] {
+        let view = found(TargetProbe::AuthFailed(failure));
+        let cell = runtime_named(&view, "cell");
+        assert_eq!(state(cell), ("Login required", Tone::Warning));
+        let trouble = problem(cell);
+        assert_eq!(trouble.title, title);
+        assert!(
+            trouble
+                .text
+                .as_deref()
+                .is_some_and(|text| text.contains("auth_token") && text.contains("runtime.toml")),
+            "it says where the token is: {:?}",
+            trouble.text
+        );
+        let enter = &trouble.fix[0];
+        assert_eq!(
+            (enter.label.as_str(), enter.emphasis),
+            ("Enter token", Emphasis::Primary)
+        );
+        assert_eq!(
+            effect(enter),
+            Some(&HostEffect::PromptToken {
+                endpoint: CELL.to_owned()
+            })
+        );
+    }
+}
+
+/// Specification 25 §5.12: a runtime that nobody has given an address asks for the address; one with
+/// an address that nobody has asked yet offers Add. Catches a greyed Add.
+#[test]
+fn a_runtime_that_was_never_asked_offers_the_next_step() {
+    let view = cell_naming_press(status("running", "admin"), "connected");
+    let press = runtime_named(&view, "press");
+    let add = lifecycle(press);
+    assert_eq!((add.id.as_str(), add.enabled), ("add", true));
+    assert_eq!(add.emphasis, Emphasis::Primary);
+
     let mut topology = report(
         "host:cell",
         "cell",
@@ -274,14 +658,15 @@ fn connect_disabled_without_endpoint_has_a_reason() {
         .as_array_mut()
         .expect("hosts")
         .push(json!({
-            "host_id": "host:seen", "hostname": "seen", "arch": "", "os": "", "ips": ["192.168.10.40"],
-            "containers": [], "source": "discovery",
+            "host_id": "host:discovery:seen", "hostname": "seen", "arch": "", "os": "",
+            "ips": ["192.168.10.31"], "containers": [], "source": "discovery",
             "runtimes": [{
                 "runtime_id": "runtime:seen", "name": "seen", "mode": "unknown", "cycle_ms": 0,
-                "health": "unknown", "detail": "Seen by discovery.", "endpoints": [], "source": "discovery",
+                "health": "unknown", "detail": "Seen by discovery.", "endpoints": [],
+                "source": "discovery",
             }],
         }));
-    let discovered = view(
+    let view = super::runtimes::view(
         vec![answered(
             TargetOrigin::Configured,
             CELL,
@@ -291,227 +676,95 @@ fn connect_disabled_without_endpoint_has_a_reason() {
         )],
         host(RunMode::Simulate, ""),
     );
-    let connect = lifecycle(runtime_named(&discovered, "seen"));
-    assert_eq!(connect.label, "Connect", "Connect stays visible");
-    assert!(!connect.enabled);
+    let seen = runtime_named(&view, "seen");
+    assert_eq!(seen.state.word, "Not connected");
+    let address = lifecycle(seen);
     assert_eq!(
-        connect.reason.as_deref(),
-        Some(
-            "This runtime has no control endpoint. Add its address with Connect existing runtime."
-        )
-    );
-
-    // A configured runtime that does not answer keeps Connect, disabled with its recovery.
-    let unreachable = view(
-        vec![probed(
-            TargetOrigin::Configured,
-            "10.0.0.9:5510",
-            Some("cell1"),
-            TargetProbe::Unreachable,
-        )],
-        host(RunMode::Simulate, ""),
-    );
-    let connect = lifecycle(runtime_named(&unreachable, "cell1"));
-    assert!(!connect.enabled);
-    assert_eq!(
-        connect.reason.as_deref(),
-        Some("Not reachable — check that the runtime is running and that its address is right.")
-    );
-
-    // The project's runtime in online mode without a control endpoint.
-    let online = project_view(
-        &gathered(
-            project(configured_project()),
-            vec![probed(
-                TargetOrigin::Project,
-                "",
-                None,
-                TargetProbe::MissingEndpoint,
-            )],
-        ),
-        &request(host(RunMode::Online, "")),
-        None,
-        NOW_MS,
-    );
-    let connect = lifecycle(runtime_named(&online, "RESOURCE"));
-    assert!(!connect.enabled);
-    assert!(connect
-        .reason
-        .as_deref()
-        .is_some_and(|reason| reason.contains("no control endpoint")));
-}
-
-#[test]
-fn managed_status_unavailable_keeps_start_disabled() {
-    let view = view(
-        vec![managed(
-            "cell1",
-            "tcp://127.0.0.1:9902",
-            ManagedState::Unavailable,
-            None,
-        )],
-        host(RunMode::Simulate, ""),
-    );
-    let cell1 = runtime_named(&view, "cell1");
-    assert_eq!(
-        cell1.state.word, "Status unavailable",
-        "never shown as stopped"
-    );
-    let start = lifecycle(cell1);
-    assert_eq!(
-        (start.id.as_str(), start.label.as_str()),
-        ("start", "Start"),
-        "Start stays visible"
-    );
-    assert!(!start.enabled);
-    assert_eq!(
-        start.reason.as_deref(),
-        Some("Status unavailable — refresh before starting.")
+        (address.label.as_str(), address.enabled),
+        ("Enter address", true)
     );
     assert_eq!(
-        start.emphasis,
-        Emphasis::Quiet,
-        "a disabled action is neutral"
+        address.op,
+        Op::Rust {
+            action: "form.open".to_owned(),
+            payload: json!({
+                "setup": "runtime", "computer": "192.168.10.31", "prefill": { "label": "seen" },
+            }),
+        }
     );
 }
 
+/// Specification 25 §5.12: the card itself offers the one step that comes next. Catches a card without
+/// a way on, one that repeats Debug, and a step that would hide what must be read first: the
+/// certificate to compare, or what stopped the program.
 #[test]
-fn inspector_health_has_the_cards_word_and_tone() {
-    // A runtime that runs: its card says `Running`, and its inspector's health is the same word
-    // in the same tone (specification 25 §5.11).
-    let running = remote(status("running", "admin"), host(RunMode::Online, ""));
-    let cell = runtime_named(&running, "cell");
-    assert_eq!(cell.state.word, "Running");
-    let health = cell
-        .inspector
-        .health
-        .as_ref()
-        .expect("a runtime has a health");
-    assert_eq!((health.word.as_str(), health.tone), ("Running", Tone::Ok));
-
-    // A runtime whose program faulted: `Faulted` in the error tone.
-    let faulted = remote(status("faulted", "admin"), host(RunMode::Online, ""));
-    let cell = runtime_named(&faulted, "cell");
-    assert_eq!(cell.state.word, "Faulted");
-    let health = cell
-        .inspector
-        .health
-        .as_ref()
-        .expect("a runtime has a health");
+fn the_card_offers_the_step_that_comes_next() {
+    let next = |view: &DevicesView, name: &str| {
+        runtime_named(view, name)
+            .next
+            .as_ref()
+            .map(|next| next.label.clone())
+    };
+    let simulating = || host(RunMode::Simulate, "");
     assert_eq!(
-        (health.word.as_str(), health.tone),
-        ("Faulted", Tone::Error)
+        next(&view(Vec::new(), simulating()), "Simulator").as_deref(),
+        Some("Start")
     );
-
-    // A computer that does not answer: `Unreachable`, the word of its card's pill, as a warning.
-    let unreachable = view(
-        vec![probed(
-            TargetOrigin::Configured,
-            "10.0.0.9:5510",
-            Some("cell1"),
-            TargetProbe::Unreachable,
-        )],
-        host(RunMode::Simulate, ""),
-    );
-    let computer = computer_headed(&unreachable, "cell1");
-    assert_eq!(computer.reachability.word, "Unreachable");
-    let health = computer
-        .inspector
-        .health
-        .as_ref()
-        .expect("a computer has a health");
-    assert_eq!(
-        (health.word.as_str(), health.tone),
-        ("Unreachable", Tone::Warning)
-    );
-}
-
-#[test]
-fn auth_failure_makes_credential_recovery_primary() {
-    for (failure, detail) in [
-        (
-            AuthFailure::Missing,
-            "No auth token provided — this runtime requires one.",
-        ),
-        (
-            AuthFailure::Rejected,
-            "Auth token rejected — check it and try again.",
-        ),
-    ] {
-        let view = view(
-            vec![probed(
-                TargetOrigin::Configured,
-                CELL,
-                Some("cell"),
-                TargetProbe::AuthFailed(failure),
-            )],
-            host(RunMode::Simulate, ""),
-        );
-        let cell = runtime_named(&view, "cell");
-        assert_eq!(cell.state.word, "Authentication failed");
-        assert!(
-            row(cell, "State").is_some_and(|state| state.ends_with(detail)),
-            "{failure:?}: the recovery text of the failure"
-        );
-        let primary = &cell.inspector.primary;
-        assert_eq!(
-            primary[0].id, "set_auth_token",
-            "credential recovery comes first"
-        );
-        assert_eq!(primary[0].emphasis, Emphasis::Primary);
-        assert_eq!(
-            effect(&primary[0]),
-            Some(&HostEffect::PromptToken {
-                endpoint: CELL.to_owned()
-            })
-        );
-        let retry = action(primary, "connect");
-        assert!(retry.enabled, "Connect stays as the retry");
-        assert_eq!(retry.emphasis, Emphasis::Secondary);
-        let all = ids(primary);
-        assert!(
-            !all.contains(&"start") && !all.contains(&"stop"),
-            "no process ownership is invented"
-        );
-        assert!(ids(&cell.inspector.secondary).contains(&"set_run_target"));
+    // While it starts, the button that was pressed stays, and cannot be pressed again (§5.5).
+    for (starting, step) in [(true, ("Start", false)), (false, ("Stop", true))] {
+        let started = view(Vec::new(), with_simulator(simulating(), starting));
+        let shown = runtime_named(&started, "Simulator").next.as_ref();
+        let shown = shown.map(|next| (next.label.as_str(), next.enabled));
+        assert_eq!(shown, Some(step), "starting: {starting}");
     }
+    let online = || host(RunMode::Online, "");
+    for (state, step) in [
+        ("running", Some("Stop")),
+        ("stopped", Some("Start")),
+        ("faulted", Some("Restart")),
+    ] {
+        let view = remote(keeps_control(status(state, "admin")), online());
+        assert_eq!(next(&view, "cell").as_deref(), step, "{state}");
+    }
+    // Nothing here could start this one again: its button is grey and says why, and no `Stop` stands in for it.
+    let ended = remote(status("faulted", "admin"), online());
+    let shown = runtime_named(&ended, "cell").next.as_ref();
+    let shown = shown.expect("the button of `Fault`");
+    assert_eq!((shown.label.as_str(), shown.enabled), ("Restart", false));
+    assert!(shown.reason.is_some(), "a grey button says why");
+    let certificate = UnknownCertificate::new(&"ab".repeat(32), false).expect("a sum");
+    for (probe, step) in [
+        (
+            TargetProbe::AuthFailed(AuthFailure::Missing),
+            Some("Enter token"),
+        ),
+        (TargetProbe::UnknownCertificate(certificate), None),
+        (TargetProbe::Unreachable, None),
+    ] {
+        let view = found(probe.clone());
+        assert_eq!(next(&view, "cell").as_deref(), step, "{probe:?}");
+    }
+    let named = cell_naming_press(status("running", "admin"), "connected");
+    assert_eq!(next(&named, "press").as_deref(), Some("Add"));
 }
 
+/// Specification 25 §5.12 and specification 11, "Identify": Identify is offered for a runtime that
+/// answered. It needs the Operator role, so that a Viewer connection sees it disabled with the
+/// reason. Catches an Identify enabled below its role, and one for a runtime that cannot be asked.
 #[test]
-fn identify_is_offered_after_settings_with_its_reasons() {
-    // Specification 25 §5.12 and specification 11, "Identify": the runtime's inspector offers
-    // `Identify` among its smaller buttons, after `Set as run target` and `Settings`, for a runtime
-    // that answered; it sends the Rust action `runtime.identify` for that runtime. The operation
-    // needs the Operator role, so a Viewer connection sees it disabled with the reason, and a
-    // runtime that did not answer sees it disabled with its own reason. The right-click menu keeps
-    // its four entries (§5.11). Wrong behaviour: an Identify that is missing, enabled below the
-    // role the registry names, or enabled for a runtime that cannot be asked.
+fn identify_needs_an_answer_and_the_operator_role() {
     let operator = remote(status("running", "operator"), host(RunMode::Online, ""));
     let cell = runtime_named(&operator, "cell");
-    assert_eq!(
-        &ids(&cell.inspector.secondary)[..3],
-        ["set_run_target", "settings", "identify"]
-    );
     let identify = action(&cell.inspector.secondary, "identify");
-    assert_eq!(identify.label, "Identify");
     assert!(identify.enabled);
-    assert_eq!(identify.emphasis, Emphasis::Secondary);
-    let Op::Rust {
-        action: name,
-        payload,
-    } = &identify.op
-    else {
+    assert_eq!(rust_action(identify), Some("runtime.identify"));
+    let Op::Rust { payload, .. } = &identify.op else {
         panic!("Identify is a Rust action: {:?}", identify.op);
     };
-    assert_eq!(name, "runtime.identify");
     assert_eq!(
         payload,
         &json!({ "runtime": cell.id.as_str() }),
         "the payload names the runtime and shows no address"
-    );
-    assert!(
-        !cell.context_menu.iter().any(|entry| entry.id == "identify"),
-        "the right-click menu keeps its four entries"
     );
 
     let viewer = remote(status("running", "viewer"), host(RunMode::Online, ""));
@@ -519,161 +772,64 @@ fn identify_is_offered_after_settings_with_its_reasons() {
         &runtime_named(&viewer, "cell").inspector.secondary,
         "identify",
     );
-    assert!(
-        !identify.enabled,
-        "identify needs Operator (specification 11)"
-    );
+    assert!(!identify.enabled);
     assert_eq!(
         identify.reason.as_deref(),
         Some("Identify needs the Operator role; this connection has the Viewer role.")
     );
-    assert_eq!(identify.emphasis, Emphasis::Quiet);
 
-    let gone = view(
+    let gone = found(TargetProbe::Unreachable);
+    assert!(!ids(&runtime_named(&gone, "cell").inspector.secondary).contains(&"identify"));
+}
+
+/// Specification 25 §5.12: a runtime that the user added can be removed again, after a question;
+/// nothing else can be. Catches a Remove of the project's own runtime.
+#[test]
+fn only_a_runtime_that_was_added_can_be_removed() {
+    let mut facts = host(RunMode::Online, "");
+    facts.settings.additional_endpoints = vec![CELL.to_owned()];
+    let added = view(
         vec![probed(
             TargetOrigin::Configured,
             CELL,
             Some("cell"),
             TargetProbe::Unreachable,
         )],
-        host(RunMode::Online, ""),
+        facts,
     );
-    let identify = action(
-        &runtime_named(&gone, "cell").inspector.secondary,
-        "identify",
-    );
-    assert!(!identify.enabled);
-    assert_eq!(
-        identify.reason.as_deref(),
-        Some("Identify is unavailable until the runtime answers.")
-    );
-}
-
-#[test]
-fn process_runtime_on_another_computer_is_never_stopped_from_the_panel() {
-    // `shutdown` ends the process of trust-runtime on another computer, and nothing in the panel
-    // could start it again: in every state, whether it reports `process` or nothing, it offers
-    // only its session (decision O4).
-    for state in ["running", "stopped", "paused", "faulted"] {
-        let mut process = status(state, "admin");
-        process["program_control"] = json!("process");
-        for answer in [status(state, "admin"), process] {
-            let view = remote(answer, host(RunMode::Online, ""));
-            let cell = runtime_named(&view, "cell");
-            assert_eq!(
-                ids(&cell.inspector.primary),
-                ["connect", "live_values", "debug", "deploy"],
-                "{state}"
-            );
-            assert!(
-                !cell
-                    .inspector
-                    .primary
-                    .iter()
-                    .chain(&cell.inspector.secondary)
-                    .chain(&cell.context_menu)
-                    .any(program),
-                "{state}: no program action"
-            );
-        }
-    }
-
-    // A runtime the panel launches keeps its launcher, whatever its status reports: the
-    // simulator its debug session, a managed runtime its fleet lifecycle.
-    let mut cell1 = runtime("cell1", "cell1", "connected", Vec::new());
-    cell1["control_endpoint"] = json!("tcp://127.0.0.1:9902");
-    let managed_view = view(
-        vec![managed(
-            "cell1",
-            "tcp://127.0.0.1:9902",
-            ManagedState::Running,
-            Some((
-                keeps_control(status("running", "admin")),
-                report("host:line-pc", "line-pc", &["127.0.0.1"], vec![cell1]),
-            )),
-        )],
-        host(RunMode::Simulate, ""),
-    );
-    let managed_runtime = runtime_named(&managed_view, "cell1");
-    assert_eq!(
-        rust_action(lifecycle(managed_runtime)),
-        Some("runtime.managed_stop")
-    );
-    assert!(!managed_runtime.inspector.primary.iter().any(program));
-
-    let mut simulator = runtime("RESOURCE", "RESOURCE", "simulate", Vec::new());
-    simulator["control_endpoint"] = json!(SIMULATOR);
-    let simulator_view = view(
-        vec![answered(
-            TargetOrigin::Simulator,
-            SIMULATOR,
-            None,
-            keeps_control(status("running", "admin")),
-            report("host:line-pc", "line-pc", &["127.0.0.1"], vec![simulator]),
-        )],
-        with_simulator(host(RunMode::Simulate, ""), false),
-    );
-    let simulator = runtime_named(&simulator_view, "Simulator");
-    assert_eq!(effect(lifecycle(simulator)), Some(&HostEffect::StopSession));
-    assert!(!simulator.inspector.primary.iter().any(program));
-}
-
-#[test]
-fn deploy_disabled_with_the_section_6_1_text() {
-    let view = view(
-        vec![
-            managed("cell1", "tcp://127.0.0.1:9902", ManagedState::Running, None),
-            probed(
-                TargetOrigin::Configured,
-                CELL,
-                Some("cell"),
-                TargetProbe::Unreachable,
-            ),
-        ],
-        with_simulator(host(RunMode::Simulate, ""), false),
-    );
-    let runtimes: Vec<&Runtime> = view
+    let remove = action(&runtime_named(&added, "cell").inspector.secondary, "remove");
+    assert_eq!(rust_action(remove), Some("runtime.remove"));
+    assert_eq!(remove.emphasis, Emphasis::Danger);
+    assert!(remove.confirm.is_some(), "it asks first");
+    for runtime in added
         .computers
         .iter()
         .flat_map(|computer| &computer.runtimes)
-        .collect();
-    assert_eq!(
-        runtimes.len(),
-        3,
-        "the simulator, a managed runtime and a remote one"
-    );
-    for runtime in runtimes {
-        let deploy = action(&runtime.inspector.primary, "deploy");
-        assert_eq!(deploy.label, "Deploy", "{}", runtime.name);
-        assert!(!deploy.enabled, "{}", runtime.name);
+    {
         assert_eq!(
-            deploy.reason.as_deref(),
-            Some("Deploy is not available for this target yet."),
+            ids(&runtime.inspector.secondary).contains(&"remove"),
+            runtime.name == "cell",
             "{}",
             runtime.name
         );
-        let primary = ids(&runtime.inspector.primary);
-        let tail: Vec<&str> = primary.iter().rev().take(3).rev().copied().collect();
-        assert_eq!(tail, ["live_values", "debug", "deploy"], "{}", runtime.name);
     }
 }
 
+/// Specification 25 §5.11: the right-click menu has what the panel's buttons have, after Add.
+/// Catches a menu that knows less than the panel, or a dead entry.
 #[test]
-fn context_menu_has_its_four_entries() {
+fn the_context_menu_has_the_buttons_of_the_panel() {
     let view = remote(status("running", "admin"), host(RunMode::Online, ""));
     let cell = runtime_named(&view, "cell");
-    let labels: Vec<&str> = cell
-        .context_menu
-        .iter()
-        .map(|action| action.label.as_str())
-        .collect();
     assert_eq!(
-        labels,
+        ids(&cell.context_menu),
         [
-            "Add device or connection…",
-            "Set as run target",
-            "Settings",
-            "Focus"
+            "add",
+            "program_stop",
+            "live_values",
+            "transfer",
+            "debug",
+            "set_run_target"
         ]
     );
     assert_eq!(
@@ -682,29 +838,19 @@ fn context_menu_has_its_four_entries() {
             ui: UiOp::Open {
                 pane: Pane::Add {
                     runtime: Some(cell.id.clone()),
-                    host: None,
                 },
             },
         },
         "it opens + Add for the runtime, without choosing a protocol"
     );
-    assert_eq!(
-        cell.context_menu[3].op,
-        Op::Ui {
-            ui: UiOp::Focus {
-                item: ItemId(cell.id.as_str().to_owned()),
-            },
-        }
-    );
-    assert!(cell.context_menu.iter().all(|action| action.enabled));
 }
 
 /// The inspector names the update a runtime and this tool need when their truST versions differ
 /// (specification 25 §5.12, specification 34 TARGET-05; the tests' tool is truST 0.24.75): a
 /// runtime at 0.24.70 is to be updated to 0.24.75, a runtime at 0.25.0 asks for this computer's
 /// truST to be updated, both in the warning tone, and a runtime at 0.24.75 needs nothing. Catches
-/// an update named the wrong way, which would offer an older truST to a newer runtime, and a row
-/// for a runtime of the same release.
+/// an update named the wrong way, which would offer an older truST to a newer runtime, and an
+/// update for a runtime of the same release.
 #[test]
 fn the_inspector_names_the_update_a_different_version_needs() {
     for (version, expected) in [
@@ -716,18 +862,21 @@ fn the_inspector_names_the_update_a_different_version_needs() {
         answer["version"] = json!(version);
         let view = remote(answer, host(RunMode::Online, ""));
         let cell = runtime_named(&view, "cell");
-        assert_eq!(row(cell, "truST version"), Some(version));
-        assert_eq!(row(cell, "Update"), expected, "{version}");
-        if expected.is_some() {
-            let tone = cell
-                .inspector
-                .sections
-                .iter()
-                .flat_map(|section| &section.rows)
-                .find(|row| row.label == "Update")
-                .and_then(|row| row.tone);
-            assert_eq!(tone, Some(Tone::Warning), "{version}");
-        }
+        let tile = cell
+            .inspector
+            .tiles
+            .iter()
+            .find(|tile| tile.label == "truST version")
+            .expect("the tile of the version");
+        assert_eq!(tile.value, version);
+        assert_eq!(
+            (tile.note.as_deref(), tile.tone),
+            expected.map_or((Some("Up to date"), Some(Tone::Ok)), |update| (
+                Some(update),
+                Some(Tone::Warning)
+            )),
+            "{version}"
+        );
     }
 }
 
@@ -750,59 +899,24 @@ fn cell_naming_press(answer: Value, health: &str) -> DevicesView {
     )
 }
 
-/// Specification 25 §5.5: a runtime becomes running only from lifecycle evidence; §5.12: only a
-/// running runtime is green, a state that nothing proves yet is drawn dashed, and `No devices yet`
-/// shows only on a runtime that answers and runs. `press` is named only by `cell`'s
-/// `fleet.topology`, and nothing asked it `status`: its health `connected` says only that `cell`
-/// sees it. It reads `Status unavailable`, dashed and neutral, without the hint, and the summary
-/// counts only `cell`, whose `status` says that its program runs. Its configuration's word
-/// `configured_policy` does not make it `Stopped` either. An error it reports keeps the word
-/// `Error`, so that the issues list raises it, without counting it as running. Catches a card
-/// worded by the health, which shows a PLC that nobody asked as a green `Running`.
+/// Specification 25 §5.5: a runtime runs only when its `status` says so. `press` is named only by
+/// `cell`'s `fleet.topology`, and nothing asked it: whatever health that report gives it, it reads
+/// `Not connected`, in the neutral tone, and the summary counts only `cell`. Catches a card worded by the health, which shows a PLC that nobody asked as a green
+/// `Running`.
 #[test]
-fn a_runtime_that_no_status_answer_describes_is_never_running_or_stopped() {
-    let view = cell_naming_press(status("running", "admin"), "connected");
-    let press = runtime_named(&view, "press");
-    assert_eq!(
-        (
-            press.state.word.as_str(),
-            press.state.tone,
-            press.state.live,
-            press.look
-        ),
-        ("Status unavailable", Tone::Neutral, false, Look::Pending)
-    );
-    assert!(press.empty_hint.is_none());
-    let cell = runtime_named(&view, "cell");
-    assert_eq!(
-        (cell.state.word.as_str(), cell.state.tone),
-        ("Running", Tone::Ok)
-    );
-    assert_eq!(view.summary.running, 1);
-
-    let configured = cell_naming_press(status("running", "admin"), "configured_policy");
-    assert_eq!(
-        runtime_named(&configured, "press").state.word,
-        "Status unavailable"
-    );
-
-    let failing = cell_naming_press(status("running", "admin"), "error");
-    let press = runtime_named(&failing, "press");
-    assert_eq!(
-        (press.state.word.as_str(), press.state.tone),
-        ("Error", Tone::Error)
-    );
-    assert_eq!(failing.summary.running, 1);
-    assert_eq!(
-        failing.summary.faults, 1,
-        "the issues list raises press's error"
-    );
+fn a_runtime_that_nobody_asked_is_never_running_or_stopped() {
+    for health in ["connected", "configured_policy", "error", "pending"] {
+        let view = cell_naming_press(status("running", "admin"), health);
+        let press = runtime_named(&view, "press");
+        assert_eq!(state(press), ("Not connected", Tone::Neutral), "{health}");
+        assert!(!press.state.live, "{health}");
+        assert_eq!(view.summary.running, 1, "{health}");
+    }
 }
 
 /// Specification 25 §5.5: only the program state of a `status` answer proves what a runtime's
-/// program does. `cell` answers `status` without a `state`: it reads `Status unavailable`,
-/// dashed, never the `Running` of its health `connected`, and is not counted as running. Catches
-/// an answer taken as proof that the program runs.
+/// program does. `cell` answers `status` without a `state`: it reads `Unknown` and is not
+/// counted as running. Catches an answer taken as proof that the program runs.
 #[test]
 fn a_status_answer_without_a_program_state_proves_nothing() {
     let mut answer = status("running", "admin");
@@ -810,139 +924,164 @@ fn a_status_answer_without_a_program_state_proves_nothing() {
         .as_object_mut()
         .expect("a status answer is an object")
         .remove("state");
-    let view = remote(answer, host(RunMode::Online, ""));
+    let view = remote(answer.clone(), host(RunMode::Online, ""));
     let cell = runtime_named(&view, "cell");
-    assert_eq!(
-        (cell.state.word.as_str(), cell.look),
-        ("Status unavailable", Look::Pending)
-    );
+    assert_eq!(state(cell), ("Unknown", Tone::Neutral));
+    assert_eq!(cell.next, None, "§5.5 gives `Unknown` no button");
     assert_eq!(view.summary.running, 0);
+
+    // It is no other for a runtime of this computer, whose process runs.
+    let endpoint = "tcp://127.0.0.1:9902";
+    let mut line = runtime("line", "line", "connected", Vec::new());
+    line["control_endpoint"] = json!(endpoint);
+    let told = report("host:line-pc", "line-pc", &["127.0.0.1"], vec![line]);
+    let own = managed(
+        "line",
+        endpoint,
+        ManagedState::Running,
+        Some((answer, told)),
+    );
+    let view = self::view(vec![own], host(RunMode::Simulate, ""));
+    let line = runtime_named(&view, "line");
+    assert_eq!(state(line), ("Unknown", Tone::Neutral));
+    assert_eq!(line.next, None);
 }
 
-/// Specification 25 §5.12: a card without connections shows `No devices yet` on a runtime that
-/// answers and runs; a stopped runtime may have connections that it shows once it runs. `cell`
-/// has no connections and the health `connected` either way. Catches the hint decided by the
-/// health, which offers it on a stopped PLC.
+/// Specification 25 §5.1 and §5.6: the project's run target that does not answer keeps its place and the
+/// devices of the project, says why it cannot be used, and the Simulator stands beside it, so that there is
+/// always a way back. Catches a run target that disappears, one that reads `Stopped`, and a project that can
+/// run nowhere once its PLC is off.
 #[test]
-fn no_devices_yet_shows_only_on_a_runtime_that_runs() {
-    let hint = |state: &str| {
-        let view = remote(status(state, "admin"), host(RunMode::Online, ""));
-        runtime_named(&view, "cell")
-            .empty_hint
-            .as_ref()
-            .map(|hint| hint.title.clone())
-    };
-    assert_eq!(hint("running"), Some("No devices yet".to_owned()));
-    assert_eq!(hint("stopped"), None);
-}
-
-/// Specification 25 §5.1 and §5.5: the project's runtime whose target does not answer is
-/// `Unknown`, and after a refused token `Authentication failed`; its State row gives the probe's
-/// finding, as an unreached peer's does, never its configuration's `runtime is not running`
-/// beside `Unknown`. Catches a State row that contradicts its word.
-#[test]
-fn the_projects_runtime_says_what_its_targets_probe_found() {
-    let state = |probe: TargetProbe| {
-        let view = project_view(
-            &gathered(
-                project(configured_project()),
-                vec![probed(TargetOrigin::Project, CELL, None, probe)],
+fn a_run_target_that_does_not_answer_stays_with_the_simulator_beside_it() {
+    for (target, word) in [
+        (
+            probed(TargetOrigin::Project, CELL, None, TargetProbe::Unreachable),
+            "Not reachable",
+        ),
+        (
+            probed(
+                TargetOrigin::Project,
+                CELL,
+                None,
+                TargetProbe::AuthFailed(AuthFailure::Rejected),
             ),
-            &request(host(RunMode::Online, CELL)),
-            None,
-            NOW_MS,
-        );
-        let resource = runtime_named(&view, "RESOURCE");
-        (
-            resource.state.word.clone(),
-            row(resource, "State").map(str::to_owned),
-        )
-    };
-    assert_eq!(
-        state(TargetProbe::Unreachable),
-        (
-            "Unknown".to_owned(),
-            Some(
-                "Unknown · Configured endpoint not reachable — open it in Devices & Connections \
-                 to connect or diagnose."
-                    .to_owned()
-            )
-        )
-    );
-    assert_eq!(
-        state(TargetProbe::AuthFailed(AuthFailure::Rejected)),
-        (
-            "Authentication failed".to_owned(),
-            Some(
-                "Authentication failed · Auth token rejected — check it and try again.".to_owned()
-            )
-        )
-    );
-}
-
-/// Specification 25 §5.5: health proves no lifecycle, but it still says when something is wrong
-/// or when nothing answers. `press`, which nothing asked, reads `Degraded` as a warning while its
-/// health is degraded and `Unknown` while it is unknown; a health that proves nothing yet,
-/// `pending`, reads `Status unavailable` like `connected`, never the word `Pending`, which is no
-/// card word of §5.12. Catches an unproven runtime worded by its health's own words.
-#[test]
-fn an_unproven_runtime_keeps_a_degradation_and_unknown_but_nothing_else_of_its_health() {
-    let word = |health: &str| {
-        let view = cell_naming_press(status("running", "admin"), health);
-        let press = runtime_named(&view, "press");
-        (press.state.word.clone(), press.state.tone)
-    };
-    assert_eq!(word("degraded"), ("Degraded".to_owned(), Tone::Warning));
-    assert_eq!(word("unknown"), ("Unknown".to_owned(), Tone::Neutral));
-    assert_eq!(
-        word("pending"),
-        ("Status unavailable".to_owned(), Tone::Neutral)
-    );
-}
-
-/// Specification 25 §5.5 and §5.12: the project's runtime whose control endpoint is not in use,
-/// and the one that did not answer before the gather's deadline, read `Status unavailable`, and
-/// the State row says why nothing read the status instead of the configuration's `runtime is not
-/// running`. Catches a runtime without evidence drawn `Stopped`, and a State row that contradicts
-/// its word.
-#[test]
-fn the_projects_runtime_says_why_its_status_was_not_read() {
-    let state = |target: crate::gather::TargetReport| {
+            "Login required",
+        ),
+        (unanswered(TargetOrigin::Project, CELL), "No answer"),
+    ] {
         let view = project_view(
             &gathered(project(configured_project()), vec![target]),
             &request(host(RunMode::Online, CELL)),
             None,
             NOW_MS,
         );
-        let resource = runtime_named(&view, "RESOURCE");
-        (
-            resource.state.word.clone(),
-            resource.look,
-            row(resource, "State").map(str::to_owned),
-        )
-    };
-    assert_eq!(
-        state(probed(
-            TargetOrigin::Project,
-            CELL,
-            None,
-            TargetProbe::MissingEndpoint
-        )),
-        (
-            "Status unavailable".to_owned(),
-            Look::Pending,
-            Some(
-                "Status unavailable · No control endpoint is in use, so its status is not read."
-                    .to_owned()
+        let target = runtime_named(&view, "Runtime");
+        assert_eq!(target.state.word, word);
+        assert_eq!(target.connections.len(), 1, "{word}: its device stays");
+        let simulator = runtime_named(&view, "Simulator");
+        assert_eq!(simulator.state.word, "Stopped", "{word}");
+        assert!(
+            ids(&simulator.inspector.secondary).contains(&"set_run_target"),
+            "{word}: the way back to the simulator"
+        );
+    }
+}
+
+/// Specification 25 §5.12: what a runtime tells about itself in tiles: its cycle and how long it
+/// runs. A connection that may do everything is not worth a word. Catches a panel that hides them
+/// among settings.
+#[test]
+fn a_running_runtime_shows_its_cycle_and_how_long_it_runs() {
+    let view = remote(status("running", "admin"), host(RunMode::Online, ""));
+    let cell = runtime_named(&view, "cell");
+    let tiles: Vec<(&str, &str, Option<&str>)> = cell
+        .inspector
+        .tiles
+        .iter()
+        .map(|tile| {
+            (
+                tile.label.as_str(),
+                tile.value.as_str(),
+                tile.note.as_deref(),
             )
-        )
-    );
+        })
+        .collect();
     assert_eq!(
-        state(unanswered(TargetOrigin::Project, CELL)),
-        (
-            "Status unavailable".to_owned(),
-            Look::Pending,
-            Some("Status unavailable · It did not answer in time; it is asked again.".to_owned())
-        )
+        tiles,
+        [
+            ("Cycle", "4.2 ms", Some("Longest 4.9 ms")),
+            // 22,440 s are 6 h 14 min.
+            ("Up for", "6 h 14 min", Some("No faults")),
+        ]
+    );
+}
+
+/// Specification 25 §5.12: how long a program is up stands with its faults. A runtime counts none before the
+/// first cycle. Catches `No faults` beside the state `Fault`, of a program whose start failed.
+#[test]
+fn a_program_that_stands_in_fault_has_one() {
+    let said = |state: &str, faults: u64| {
+        let mut answer = keeps_control(status(state, "admin"));
+        answer["metrics"]["faults"] = json!(faults);
+        let view = remote(answer, host(RunMode::Online, ""));
+        let tiles = &runtime_named(&view, "cell").inspector.tiles;
+        let up_for = tiles.iter().find(|tile| tile.label == "Up for").unwrap();
+        up_for.note.clone().unwrap()
+    };
+    assert_eq!(said("faulted", 0), "1 fault");
+    assert_eq!(said("faulted", 3), "3 faults");
+    assert_eq!(said("running", 0), "No faults");
+    assert_eq!(said("running", 1), "1 fault");
+}
+
+/// A runtime that keeps its control connection answers while its program is stopped. Catches a stopped
+/// program with a cycle of 0 ms that has been up for hours: that is the time of the runtime's process.
+#[test]
+fn a_stopped_program_has_no_cycle_and_no_time() {
+    let labels = |state: &str| -> Vec<String> {
+        let mut answer = keeps_control(status(state, "admin"));
+        answer["version"] = json!("0.47.1");
+        let view = remote(answer, host(RunMode::Online, ""));
+        let tiles = &runtime_named(&view, "cell").inspector.tiles;
+        tiles.iter().map(|tile| tile.label.clone()).collect()
+    };
+    for state in ["running", "paused", "faulted"] {
+        assert_eq!(
+            labels(state),
+            ["Cycle", "Up for", "truST version"],
+            "{state}"
+        );
+    }
+    for state in ["stopped", "ready", "boot"] {
+        assert_eq!(labels(state), ["truST version"], "{state}");
+    }
+}
+
+/// The simulator that answers under the project's resource name keeps the name `Simulator`, and its
+/// Stop ends the debug session that runs it. Catches a second card for the same simulator.
+#[test]
+fn a_simulator_that_answers_is_one_card() {
+    let mut simulator = runtime("RESOURCE", "RESOURCE", "simulate", Vec::new());
+    simulator["control_endpoint"] = json!(SIMULATOR);
+    let view = view(
+        vec![answered(
+            TargetOrigin::Simulator,
+            SIMULATOR,
+            None,
+            keeps_control(status("running", "admin")),
+            report("host:line-pc", "line-pc", &["127.0.0.1"], vec![simulator]),
+        )],
+        with_simulator(host(RunMode::Simulate, ""), false),
+    );
+    let names: Vec<&str> = view
+        .computers
+        .iter()
+        .flat_map(|computer| &computer.runtimes)
+        .map(|runtime| runtime.name.as_str())
+        .collect();
+    assert_eq!(names, ["Simulator"]);
+    assert_eq!(
+        effect(lifecycle(runtime_named(&view, "Simulator"))),
+        Some(&HostEffect::StopSimulator)
     );
 }

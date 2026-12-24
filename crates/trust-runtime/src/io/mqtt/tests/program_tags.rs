@@ -82,7 +82,9 @@ impl Plc {
         let health = Arc::new(Mutex::new(Vec::new()));
         let runtime = harness.runtime_mut();
         runtime.set_io_health_sink(Some(Arc::clone(&health)));
-        runtime.add_io_config(io).expect("the drivers start");
+        runtime
+            .add_io_config(io, std::path::Path::new("."))
+            .expect("the drivers start");
         Self { harness, health }
     }
 

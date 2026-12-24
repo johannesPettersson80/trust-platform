@@ -40,6 +40,7 @@ pub const MIN_TOKEN_LEN: usize = 16;
 pub const MAX_TOKEN_LEN: usize = 128;
 
 /// A device's settings, as `device.toml` holds them. Every section and key may be left out.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeviceSettings {
@@ -67,6 +68,7 @@ pub struct DeviceSettings {
 }
 
 /// `[device]`: the device's name, which its network and Bluetooth announce.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeviceSection {
@@ -76,6 +78,7 @@ pub struct DeviceSection {
 }
 
 /// `[network]`: the device's network interfaces.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NetworkSection {
@@ -96,6 +99,7 @@ impl NetworkSection {
 }
 
 /// `[control]`: the control connection over the device's network (specification 34 ARCH-12).
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ControlSection {
@@ -119,6 +123,7 @@ impl ControlSection {
 }
 
 /// `[network.wifi]`: the network the device joins as a station, and its address.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WifiSettings {
@@ -156,6 +161,7 @@ impl WifiSettings {
 }
 
 /// The address of an interface: from DHCP, or fixed with its gateway and name servers.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AddressSettings {
@@ -171,6 +177,7 @@ pub struct AddressSettings {
 }
 
 /// `[bluetooth]`.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BluetoothSection {
@@ -180,6 +187,7 @@ pub struct BluetoothSection {
 }
 
 /// `[time]`.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TimeSection {
@@ -189,6 +197,7 @@ pub struct TimeSection {
 }
 
 /// `[signing]`.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SigningSection {
@@ -200,6 +209,7 @@ pub struct SigningSection {
 }
 
 /// `[hardware]`: the wiring values the firmware cannot detect.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HardwareSection {
@@ -228,13 +238,50 @@ pub struct DeviceInterfaces {
 }
 
 impl DeviceSettings {
-    /// Reads the settings of a `device.set` request.
+    /// Reads settings as `device.toml` holds them.
     ///
     /// # Errors
     ///
     /// The serde error's text: an unknown section or key, or a value of the wrong type.
     pub fn from_value(value: &Value) -> Result<Self, String> {
         Self::deserialize(value).map_err(|error| error.to_string())
+    }
+
+    /// Reads the settings of a `device.set` request. `device.get` reports a credential only as
+    /// `password_set` or `token_set`; true in the place of a credential keeps the one in `stored`,
+    /// so that settings which were read go back without a password that the reader never saw.
+    ///
+    /// # Errors
+    ///
+    /// The refusals of [`Self::from_value`], and a credential to keep that `stored` does not hold,
+    /// or a Wi-Fi password of another network.
+    pub fn from_request(value: &Value, stored: Option<&Self>) -> Result<Self, String> {
+        let mut value = value.clone();
+        let keep_password = take_mark(&mut value, "/network/wifi", "password_set")?;
+        let keep_token = take_mark(&mut value, "/control", "token_set")?;
+        let mut settings = Self::from_value(&value)?;
+        if let Some(wifi) = settings.network.wifi.as_mut()
+            && keep_password
+            && wifi.password.is_empty()
+        {
+            let known = stored
+                .and_then(|stored| stored.network.wifi.as_ref())
+                .filter(|known| !known.password.is_empty())
+                .ok_or("network.wifi.password_set: the device has stored no Wi-Fi password")?;
+            if known.ssid != wifi.ssid {
+                return Err(format!(
+                    "network.wifi.password_set: the stored password is the one of the network '{}'",
+                    known.ssid
+                ));
+            }
+            wifi.password.clone_from(&known.password);
+        }
+        if keep_token && settings.control.token.is_none() {
+            let known = stored.and_then(|stored| stored.control.token.clone());
+            settings.control.token =
+                Some(known.ok_or("control.token_set: the device has stored no control token")?);
+        }
+        Ok(settings)
     }
 
     /// Checks the settings against the device's `interfaces`.
@@ -367,6 +414,23 @@ impl DeviceSettings {
                 })
             })
             .collect()
+    }
+}
+
+/// Takes the mark `key` out of the section at `path`: whether the section keeps the credential that
+/// the device has stored.
+fn take_mark(value: &mut Value, path: &str, key: &str) -> Result<bool, String> {
+    let mark = value
+        .pointer_mut(path)
+        .and_then(Value::as_object_mut)
+        .and_then(|section| section.remove(key));
+    match mark {
+        None => Ok(false),
+        Some(Value::Bool(set)) => Ok(set),
+        Some(_) => Err(format!(
+            "{}.{key} must be true or false",
+            path.trim_start_matches('/').replace('/', ".")
+        )),
     }
 }
 

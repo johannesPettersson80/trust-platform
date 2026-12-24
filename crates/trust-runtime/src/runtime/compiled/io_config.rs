@@ -4,6 +4,8 @@
 //! `trust-runtime validate`, which builds none, finds from it the composed drivers that would fill
 //! the same input bytes (specification 11 §6.5).
 
+use std::path::Path;
+
 use smol_str::SmolStr;
 use trust_runtime_services::io_drivers::mqtt::MqttParams;
 
@@ -21,6 +23,8 @@ struct PlannedDriver {
     name: SmolStr,
     /// The link it runs (specification 42, §2).
     link: Option<String>,
+    /// The number of its settings as the file holds them.
+    settings: u64,
     /// Its parameters, an MQTT driver's tag mappings resolved to points (specification 32 §5).
     params: toml::Value,
     /// An MQTT driver's configuration.
@@ -40,16 +44,18 @@ struct PlannedMqtt {
 impl CompiledRuntime {
     /// Takes `io`, a project's `io.toml`, as trust-runtime starts a compiled program
     /// (specification 44 §8.8): its safe outputs, and each enabled driver after the others, an MQTT
-    /// driver with its tag mappings bound to the program's variables first (§13.3).
+    /// driver with its tag mappings bound to the program's variables first (§13.3). `project` is the
+    /// folder of the project's files, where the files lie that a driver names by a relative path
+    /// (specification 32 §3).
     ///
     /// # Errors
     ///
     /// The error of a tag mapping or a driver that does not build, and that of a safe state which the
     /// program's outputs cannot take (specification 34 STATE-02).
-    pub fn add_io_config(&mut self, io: &IoConfig) -> Result<(), RuntimeError> {
+    pub fn add_io_config(&mut self, io: &IoConfig, project: &Path) -> Result<(), RuntimeError> {
         self.set_io_safe_state(io.safe_state.clone());
         let registry = IoDriverRegistry::default_registry();
-        for driver in self.plan_io_drivers(io)? {
+        for driver in self.plan_io_drivers(io, project)? {
             let (name, started) = match driver.mqtt {
                 Some(mqtt) => (
                     registry
@@ -62,10 +68,12 @@ impl CompiledRuntime {
                     None => continue,
                 },
             };
-            match driver.link {
-                Some(link) => self.add_io_driver_with_link(name, link, started),
-                None => self.add_io_driver(name, started),
-            }
+            self.cycle.process_io_mut().add_configured_driver(
+                name,
+                driver.link.map(SmolStr::from),
+                Some(driver.settings),
+                started,
+            );
         }
         self.reserve_safe_state()
     }
@@ -98,7 +106,8 @@ impl CompiledRuntime {
         &mut self,
         io: &IoConfig,
     ) -> Result<Vec<InputOverlap>, RuntimeError> {
-        let planned = self.plan_io_drivers(io)?;
+        // The places do not depend on where the drivers' files lie.
+        let planned = self.plan_io_drivers(io, Path::new(""))?;
         let registry = IoDriverRegistry::default_registry();
         let inputs = self.driver_input_len();
         let outputs = self.process_image_bytes(IoArea::Output);
@@ -133,7 +142,11 @@ impl CompiledRuntime {
     /// `io.toml` reads Disabled (§3 item 1). An MQTT driver's tag mappings are resolved against
     /// the program and the bytes past its image that they bind are bound now, so that the image
     /// the drivers see has its final size (§13.3).
-    fn plan_io_drivers(&mut self, io: &IoConfig) -> Result<Vec<PlannedDriver>, RuntimeError> {
+    fn plan_io_drivers(
+        &mut self,
+        io: &IoConfig,
+        project: &Path,
+    ) -> Result<Vec<PlannedDriver>, RuntimeError> {
         let mut planned = Vec::new();
         // Each driver's tags lie past those of the drivers before it (specification 32 §5).
         let outputs = self.tags_start(&self.names(), IoArea::Output);
@@ -149,25 +162,27 @@ impl CompiledRuntime {
                 }
                 continue;
             }
+            let params = crate::io::params_in_project(&driver.name, &driver.params, project);
             let (params, mqtt) = if crate::io::takes_tag_mappings(driver.name.as_str()) {
                 let tags = crate::io::resolve_compiled_mqtt_tag_mappings(
                     &self.names(),
-                    &driver.params,
+                    &params,
                     &mut storage,
                 )?;
                 self.link_mqtt_tags(position, &tags.links)?;
                 let mqtt = PlannedMqtt {
                     place: position,
-                    configured: driver.params.clone(),
+                    configured: params,
                     typed: tags.typed,
                 };
                 (tags.params, Some(mqtt))
             } else {
-                (driver.params.clone(), None)
+                (params, None)
             };
             planned.push(PlannedDriver {
                 name: driver.name.clone(),
                 link,
+                settings: driver.settings_number(),
                 params,
                 mqtt,
             });

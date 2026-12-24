@@ -152,10 +152,21 @@ fn request_names_its_origin_sources_and_targets_exactly() {
         json!(["10.0.0.9/24"]),
         json!(["user@10.0.0.9"]),
         json!(["10.0.0 .9"]),
+        json!(["10.0.0.9:99999"]),
+        json!(["10.0.0.9:0"]),
+        json!(["plc.local:"]),
+        json!([":502"]),
+        json!(["[fe80::1"]),
     ] {
         assert!(
             check(json!({ "targets": { "hosts": hosts } })).is_err(),
             "hosts={hosts}"
+        );
+    }
+    for host in ["fe80::1", "[fe80::1]", "[fe80::1]:502", "plc.local:65535"] {
+        assert!(
+            check(json!({ "targets": { "hosts": [host] } })).is_ok(),
+            "{host}"
         );
     }
     let too_many: Vec<String> = (0..=MAX_HOSTS)
