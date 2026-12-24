@@ -145,6 +145,56 @@ pub(super) fn runtimes_that_share_and_talk() -> DevicesView {
     view_of_each(&answer)
 }
 
+/// Specification 25 §5.10: a mesh that did not start is one problem of its runtime, although it is a service on
+/// the card and the end of a line to another runtime too. Catches the same mesh named twice in one box.
+#[test]
+fn a_mesh_that_did_not_start_is_one_problem() {
+    let mesh = |runtime: &str, health: &str| {
+        let mut mesh = endpoint(runtime, "mesh", "Mesh / Zenoh", health);
+        mesh["kind"] = json!("service");
+        mesh["role"] = json!("peer");
+        mesh["address"] = json!("0.0.0.0:5200");
+        mesh["detail"] =
+            json!("The mesh does not run: zenoh session unavailable: Address already in use");
+        mesh
+    };
+    let mut answer = report(
+        "host:line-pc",
+        "line-pc",
+        &["192.168.10.20"],
+        vec![
+            runtime(
+                "line",
+                "Filling",
+                "connected",
+                vec![mesh("line", "connected")],
+            ),
+            runtime(
+                "capping",
+                "Capping",
+                "connected",
+                vec![mesh("capping", "degraded")],
+            ),
+        ],
+    );
+    answer["links"] = json!([{
+        "id": "link:capping:mesh", "from": "endpoint:capping:mesh", "to": "external:mesh:0",
+        "protocol": "mesh", "role": "peer", "direction": "outbound", "same_host": false,
+        "status": "degraded", "secure": false, "detail": "192.168.10.20:5200",
+    }]);
+    answer["external"] = json!([{
+        "id": "external:mesh:0", "kind": "mesh_peer", "name": "192.168.10.20:5200",
+        "via_protocol": ["mesh"], "direction": "outbound", "source": "config",
+    }]);
+    let view = view_of_each(&answer);
+    assert_eq!(view.peers.len(), 1, "the line between them");
+    let problem = |name: &str| runtime_named(&view, name).inspector.problem.as_ref();
+    assert_eq!(problem("Filling"), None);
+    let capping = problem("Capping").expect("its mesh does not run");
+    assert_eq!(capping.title, "truST mesh needs attention");
+    assert_eq!(capping.text.as_deref(), Some("The mesh does not run"));
+}
+
 fn only(view: &DevicesView) -> &Card {
     let cards: Vec<&Card> = view
         .shared

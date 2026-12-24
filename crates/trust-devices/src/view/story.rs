@@ -268,6 +268,7 @@ pub(crate) fn connection_tiles(
     last_seen: Option<&str>,
     response_time: Option<&str>,
     connector: Option<&ConnectorStatus>,
+    own_server: bool,
 ) -> Vec<Tile> {
     let tile = |label: &str, value: String, tone: Option<Tone>| Tile {
         label: label.to_owned(),
@@ -287,7 +288,7 @@ pub(crate) fn connection_tiles(
         if counts.good + bad > 0 {
             tiles.push(tile(
                 connections::ROW_VARIABLES,
-                texts::good_signals(counts.good, bad),
+                texts::good_signals(counts.good, bad, own_server),
                 (bad > 0).then_some(Tone::Warning),
             ));
         }
@@ -619,7 +620,10 @@ fn attention(runtime: &Runtime, peers: &[PeerWire]) -> Option<Problem> {
             reason: problem.map(|problem| problem.title.as_str()),
         }
     });
-    let partners = partners(runtime, peers).map(|connection| {
+    // The mesh stands on the card and is the end of a line too, and is told once.
+    let on_the_card = |item: &ItemId| runtime.services.iter().any(|own| own.item == *item);
+    let partners = partners(runtime, peers).filter(|connection| !on_the_card(&connection.id));
+    let partners = partners.map(|connection| {
         let problem = connection.inspector.problem.as_ref();
         Troubled {
             item: &connection.id,

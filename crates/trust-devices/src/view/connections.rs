@@ -620,6 +620,7 @@ fn inspector(
             live.last_seen.as_deref().filter(|_| !shown.live),
             live.response_time.as_deref(),
             endpoint.connector.as_ref(),
+            states::is_service(protocol),
         ),
         primary,
         secondary,
@@ -748,10 +749,7 @@ fn with_address(mut facts: Vec<Section>, address: Option<&str>, service: bool) -
         .first_mut()
         .filter(|section| section.heading.is_none());
     let told = facts_tell(first.as_deref(), address, service);
-    let row = Row {
-        copy: Some(address.to_owned()),
-        ..row(graph::ROW_ADDRESS, address)
-    };
+    let row = servers::address_row(address, service);
     match first {
         _ if told => {}
         Some(first) => first.rows.insert(0, row),

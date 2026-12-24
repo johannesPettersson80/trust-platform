@@ -2197,6 +2197,15 @@ with GetEndpoints at `opc.tcp://<address>:<port><path>`, where `<path>` is the
 service's `path` TXT entry and `/` when it names none. Such a find's `source` is
 `mdns`; a service that does not answer is a warning that names it, not a device.
 
+Every endpoint URL of a GetEndpoints answer, in a search and in `comm.discover`,
+has the host that was asked in place of the host that the server announces; the
+port and the path stay as announced. The address that just answered leads there,
+while a server that listens in every network announces `0.0.0.0`, and many
+announce a computer name that the network does not know. The OPC UA client goes
+by the host of its own `endpoint_url` in the same way when it connects.
+(24 December 2026: a runtime saved another truST runtime's server as
+`opc.tcp://0.0.0.0:4840`, which on another computer leads to that computer.)
+
 An OPC UA search also asks a local discovery server for `FindServers`: this
 computer's own at `opc.tcp://localhost:4840`, and that of each known address at
 port 4840 unless the address names one, and then asks every discovery URL of

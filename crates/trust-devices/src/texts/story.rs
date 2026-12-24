@@ -506,10 +506,12 @@ pub(crate) fn whole(title: &str, text: Option<&str>, trouble: Option<Trouble>) -
     }
 }
 
-/// How many of the device's variables have a good value.
+/// How many of a connection's variables have a good value: a device's are received, and those of the
+/// runtime's own server are published.
 #[must_use]
-pub fn good_signals(good: usize, bad: usize) -> String {
-    format!("{good} of {} received", good.saturating_add(bad))
+pub fn good_signals(good: usize, bad: usize, own_server: bool) -> String {
+    let done = if own_server { "published" } else { "received" };
+    format!("{good} of {} {done}", good.saturating_add(bad))
 }
 
 /// What the runtime names to check after a failure.

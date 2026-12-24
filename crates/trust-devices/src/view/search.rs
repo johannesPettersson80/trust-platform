@@ -59,12 +59,16 @@ pub(crate) fn apply_filter(
     let mut hidden_items: BTreeSet<ItemId> = BTreeSet::new();
     let mut connection_ids: BTreeSet<ItemId> = BTreeSet::new();
     let mut attention = 0;
-    for connection in computers
+    let connections = computers
         .iter_mut()
         .flat_map(|computer| computer.runtimes.iter_mut())
-        .flat_map(|runtime| runtime.connections.iter_mut())
-    {
-        if branches::is_drawn(connection) {
+        .flat_map(|runtime| {
+            let icon = runtime.icon;
+            let connections = runtime.connections.iter_mut();
+            connections.map(move |connection| (icon, connection))
+        });
+    for (runtime, connection) in connections {
+        if branches::is_drawn(runtime, connection) {
             *protocols.entry(connection.protocol.clone()).or_default() += 1;
         }
         connection_ids.insert(connection.id.clone());

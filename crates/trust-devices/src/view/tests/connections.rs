@@ -48,6 +48,36 @@ fn a_connections_tile_tells_how_many_variables_came_in() {
         [("4 of 4 received".to_owned(), None, None)]
     );
 }
+
+/// Specification 25 §5.8: a server publishes its variables, so its tile does not say that they were
+/// received. Catches the words of a device on truST's own server.
+#[test]
+fn a_servers_tile_tells_how_many_variables_it_publishes() {
+    let ads = server(
+        "endpoint:runtime-a:ads_server",
+        "ads_server",
+        "ADS server",
+        json!({ "enabled": true, "listen": "192.168.10.20", "expose": ["global.Level"] }),
+        None,
+    );
+    let answer = json!({
+        "schema_version": 1,
+        "connectors": [
+            {"connector_id": "ads:server", "protocol": "ads", "kind": "supervisory_server",
+             "state": "ready", "health": "ok", "confidence": "confirmed",
+             "point_counts": {"total": 2, "good": 2, "degraded": 0, "unavailable": 0}},
+        ],
+    });
+    let topology = topology_of(vec![ads], Vec::new(), Vec::new());
+    let view = peer_view(topology, Some(answer), plain());
+    let tiles = &connection(&view, "ADS server").inspector.tiles;
+    let variables = tiles.iter().find(|tile| tile.label == "Variables");
+    assert_eq!(
+        variables.map(|tile| tile.value.as_str()),
+        Some("2 of 2 published")
+    );
+}
+
 /// Specification 25 §5.13: the live values of a device are those that it exchanges itself. A runtime of
 /// truST 0.48 reports the first values of all its devices at each of them. Worked out by hand: the EL1008
 /// has the first byte of the inputs, the meter the word at %IW2 and the lamp %QX1.0. Catches a meter whose
@@ -186,6 +216,76 @@ fn secret_values_never_appear_in_any_row() {
         Some("REAL"),
         "the variables stay, their secrets do not"
     );
+}
+
+/// Specification 25 §5.8: a server that listens in every network of its computer says so in words. Catches
+/// `0.0.0.0`, which nobody can connect to, as the address that somebody types into a SCADA system.
+#[test]
+fn a_server_in_every_network_says_so_in_words() {
+    let opcua = |path: &str| {
+        let params = json!({ "listen": "0.0.0.0:4840", "endpoint_path": path });
+        let id = "endpoint:runtime-a:opcua";
+        server(id, "opcua", "OPC UA server", params, None)
+    };
+    let mut mesh = endpoint_of(
+        "endpoint:runtime-a:mesh",
+        "mesh",
+        "Mesh / Zenoh",
+        "connecting",
+        "",
+    );
+    mesh["address"] = json!("[::]:5200");
+    let address = |endpoint: Value, name: &str| {
+        let view = peer_view(
+            topology_of(vec![endpoint], Vec::new(), Vec::new()),
+            None,
+            plain(),
+        );
+        let sections = &connection(&view, name).inspector.sections;
+        value(sections, "Address").map(str::to_owned)
+    };
+    for (endpoint, name, expected) in [
+        (
+            opcua("/"),
+            "OPC UA server",
+            "Every address of its computer, port 4840",
+        ),
+        (
+            opcua("/trust"),
+            "OPC UA server",
+            "Every address of its computer, port 4840, path /trust",
+        ),
+        (
+            mesh,
+            "Mesh / Zenoh",
+            "Every address of its computer, port 5200",
+        ),
+    ] {
+        assert_eq!(address(endpoint, name).as_deref(), Some(expected));
+    }
+}
+
+/// Specification 25 §5.9: what the panel says of a secret is true. A runtime's report leaves the shared secret
+/// of its mesh out, whether there is one or not. Catches `Not set` at a mesh that has its secret, which sends
+/// the user to set it again, or lets them think that everybody can join.
+#[test]
+fn the_panel_says_nothing_of_a_secret_that_the_report_leaves_out() {
+    let mut mesh = endpoint_of(
+        "endpoint:runtime-a:mesh",
+        "mesh",
+        "Mesh / Zenoh",
+        "configured_policy",
+        "",
+    );
+    mesh["params"] = json!({ "role": "peer", "connect": ["192.168.0.21:5200"] });
+    let view = peer_view(
+        topology_of(vec![mesh], Vec::new(), Vec::new()),
+        None,
+        plain(),
+    );
+    let mesh = &connection(&view, "Mesh / Zenoh").inspector.sections;
+    assert_eq!(value(mesh, "Connects to"), Some("192.168.0.21:5200"));
+    assert_eq!(value(mesh, "Shared secret"), None);
 }
 
 #[test]

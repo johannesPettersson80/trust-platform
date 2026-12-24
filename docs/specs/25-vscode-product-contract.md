@@ -1429,14 +1429,20 @@ The colour of a symbol belongs to its kind and says nothing about its state.
 
 - A server of truST, such as OPC UA, ADS or the HMI, belongs to its runtime. Its panel says where it listens, who may
   connect, what it publishes and who is connected, or `Ready, no client yet`. A self-test does not count as a client.
-- An ADS server publishes the globals that were chosen, and its panel names them as the program does:
-  `TankLevel, PumpRunning`, `Every global variable` for the pattern `global.*`, or `None`. An OPC UA server publishes
-  the variables whose names its patterns match, such as `TankLevel, Main.Speed`; without a pattern it is
-  `Every variable, at most 128` (specification 11, "OPC UA server surface, security, and cold start").
+  One that listens in every network of its computer says `Every address of its computer, port 4840` in place of
+  `0.0.0.0`, which nobody can connect to. The OPC UA server does not report its clients yet, so its panel says nothing
+  of them.
+- An ADS server publishes the globals that were chosen, and its panel counts them, `2 of 2 published`, where a
+  device's counts what was `received`. It names them as the program does: `TankLevel, PumpRunning`,
+  `Every global variable` for the pattern `global.*`, or `None`. An OPC UA server publishes the variables whose names
+  its patterns match, such as `TankLevel, Main.Speed`; without a pattern it is `Every variable, at most 128`
+  (specification 11, "OPC UA server surface, security, and cold start").
 - **A server, or the mesh, that could not start** says so at its own place, with what helps there and not at a
   partner: `The mesh does not run`, and
   `Another program uses its port. Choose another one in Settings, then restart the runtime.` Any other reason is given
   in the words of the runtime, with `Check its settings, then restart the runtime.`
+- **Two runtimes of one computer** can both have a server, or take part in the mesh: a server that is added starts
+  with its usual port, or with the next one that no other runtime of the same computer listens at, such as `4841`.
 - Choosing the variables of a server, or the channels of a bus, changes that and nothing else of it (§5.4).
 - An OPC UA login is required by default when a server of truST is added. A server that is reachable without a login,
   or that everybody in the network may write to, says so in its panel.
@@ -1522,7 +1528,8 @@ program that stands still (§6.1): while it runs, the button is grey and says
   another computer. It stays only while the address and the user that it belongs to stay the same: another server
   never gets a stored password. A secret is never sent to another computer without encryption, unless the user agrees
   to that at a `Download` (§6.1). The password of the display is stored as a hash. An address that holds a login is
-  shown without it.
+  shown without it. Where the report of a runtime does not tell whether a secret is set, as for the mesh, its panel
+  says nothing of it.
 - A file with a mistake is shown at the item it belongs to: `runtime.toml has a mistake in line 12`, with `Open file`.
   What can still be read is still drawn, and nothing is written into the broken file. A mistake that belongs to no
   single device stands on the card of the runtime, and is a fault in the list of issues and in the count (§5.11). The
@@ -1763,8 +1770,10 @@ the firmware of a chip (specification 34 ARCH-11 and ARCH-14).
   changes. A step that needs an answer or something typed opens the panel with it.
 - **What belongs to the runtime itself stands inside its card** as small buttons, without a line. `Built-in I/O` is
   the inputs and outputs of the board or chip that it runs on: pins, analog, PWM and counters, and the simulated ones,
-  which have no hardware (owner, 23 December 2026). `Lets others read it` is its servers and services. A button has a
-  dot only when something is wrong with it, and opens the panel of what it names.
+  which have no hardware (owner, 23 December 2026). `Lets others read it` is its servers and services that are on in
+  the project, also while the runtime is stopped: what the user adds is there at once, and the card keeps its height
+  when the program starts and stops. One that is turned off stands in the panel only, and so does what the Simulator
+  leaves out. A button has a dot only when something is wrong with it, and opens the panel of what it names.
 - Its panel shows, in this order:
     1. its symbol, its name, what it is, and its state;
     2. a sentence that says what the state means, or the problem with its step (§5.10);

@@ -35,6 +35,8 @@
 - Add Siemens S7, EtherNet/IP, CAN, analog, PWM and counter devices from the canvas, and choose the variables of an OPC UA
   server or a TwinCAT controller from the list that it gives. A TwinCAT controller tells its AMS Net ID by itself, and for one
   that does not know your computer yet, truST creates the route.
+- Several runtimes of one computer can each have an OPC UA server or take part in the mesh. A new server starts with a port that
+  none of the others uses.
 - See what a TCP or UDP block sent and received, save it for Wireshark, and test its connection step by step.
 - The runtime of the open project appears on the canvas by itself, also when you started it in a terminal.
 - The Simulator runs the project's OPC UA, TwinCAT, S7 and EtherNet/IP connections.
@@ -89,6 +91,8 @@
 - A controller that refuses a login shows **Login required** and asks for its token there.
 - An MQTT connection finds the certificate files that it names by a relative path in the project folder, whatever folder the
   runtime was started in. A connection of a runtime on another computer can name files that only that computer has.
+- An OPC UA server is saved with the address that answered. A server that listens in every network, as truST's own does, was
+  saved as `0.0.0.0`, which leads another computer to itself.
 - After Start or Stop the canvas and the controller bar show the same confirmed state.
 - A runtime whose picture is too large to read stays on the canvas with its state.
 - Several runtimes behind forwarded ports stay with their own computer.

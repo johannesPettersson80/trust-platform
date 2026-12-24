@@ -904,11 +904,6 @@
                         "wide": false
                       },
                       {
-                        "label": "Shared secret",
-                        "value": "Not set",
-                        "wide": false
-                      },
-                      {
                         "label": "Gives to the others",
                         "value": "None",
                         "wide": false

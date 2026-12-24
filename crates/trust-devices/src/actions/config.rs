@@ -23,6 +23,7 @@ use trust_runtime::security::SECRET_MARKER;
 
 use super::computers;
 use super::effects;
+use super::ports;
 use super::refusal;
 use super::together;
 use super::write::{self, Asker, Target, Writes, Written};
@@ -200,7 +201,11 @@ fn form_of(
         prefill,
         connection: edited,
     };
-    forms::connection_form(protocol, &inputs)
+    let mut form = forms::connection_form(protocol, &inputs)?;
+    if edited.is_none() {
+        ports::beside_the_others(session, target.runtime, &mut form);
+    }
+    Ok(form)
 }
 
 /// The runtimes that a new connection can be saved to. Two runtimes of one project, as the

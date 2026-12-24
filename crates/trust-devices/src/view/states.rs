@@ -79,10 +79,10 @@ pub(crate) fn is_not_simulated(protocol: &str) -> bool {
     protocol != "tcp_server" && is_service(protocol)
 }
 
-/// Whether a service with this state works for others, or should: the rest is only listed.
-pub(crate) fn is_on(state: &Pill) -> bool {
-    const OFF: [&str; 5] = [
-        texts::OFF,
+/// Whether a service with this state works for others, or does when its runtime runs: the rest is only
+/// listed.
+pub(crate) fn is_wanted(state: &Pill) -> bool {
+    const OFF: [&str; 4] = [
         texts::TURNED_OFF,
         texts::SWITCHED_OFF,
         texts::NOT_SET_UP,

@@ -2,11 +2,14 @@
 //! clients are connected to it, the globals it exposes, and the clients it allows, as the runtime
 //! humanized them.
 
+use std::net::IpAddr;
+
 use serde_json::Value;
 
 use super::fields::{array_of, count_of, non_empty, scalar};
 use super::row;
 use crate::texts::connections as texts;
+use crate::texts::graph;
 use crate::view::types::Row;
 
 /// The scheme of an OPC UA endpoint.
@@ -42,17 +45,40 @@ pub(super) fn lets_nobody_in(protocol: &str, params: Option<&Value>) -> bool {
             .is_some_and(Vec::is_empty)
 }
 
+/// The row that says where a connection is reached, with its copy button. A `service` that listens in every
+/// network of its computer says so in words: nobody can connect to `0.0.0.0`.
+pub(super) fn address_row(address: &str, service: bool) -> Row {
+    match port_on_every_address(address).filter(|_| service) {
+        Some(port) => row(graph::ROW_ADDRESS, texts::every_address(port, "")),
+        None => Row {
+            copy: Some(address.to_owned()),
+            ..row(graph::ROW_ADDRESS, address)
+        },
+    }
+}
+
+/// The port of `listen` when it names every address of the computer: `0.0.0.0:4840` or `[::]:4840`.
+fn port_on_every_address(listen: &str) -> Option<&str> {
+    let (host, port) = listen.rsplit_once(':')?;
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let every = host.parse::<IpAddr>().is_ok_and(|ip| ip.is_unspecified());
+    every.then_some(port)
+}
+
 fn param(params: Option<&Value>, key: &str) -> String {
     scalar(params.and_then(|params| params.get(key)))
 }
 
 /// The URL that an OPC UA server listens at: its listen address with the `opc.tcp://` scheme,
-/// and its endpoint path.
+/// and its endpoint path; in words when it listens in every network of its computer.
 pub(super) fn opcua_server_endpoint(params: Option<&Value>) -> Option<String> {
     let listen = param(params, "listen");
     let path = param(params, "endpoint_path");
     if listen.is_empty() {
         return non_empty(path);
+    }
+    if let Some(port) = port_on_every_address(&listen) {
+        return Some(texts::every_address(port, &path));
     }
     let base = if listen.contains("://") {
         listen

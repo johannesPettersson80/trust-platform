@@ -1853,9 +1853,8 @@
                       },
                       {
                         "label": "Address",
-                        "value": "0.0.0.0:4840",
-                        "wide": false,
-                        "copy": "0.0.0.0:4840"
+                        "value": "Every address of its computer, port 4840",
+                        "wide": false
                       }
                     ]
                   }

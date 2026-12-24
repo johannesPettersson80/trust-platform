@@ -143,13 +143,13 @@ fn built_in(runtime: &Runtime) -> Vec<Service> {
         .collect()
 }
 
-/// What others reach the runtime by, while that is on. That the search finds the runtime goes without
-/// saying, until it does not work.
+/// What others reach the runtime by, while the project has it on. That the search finds the runtime goes
+/// without saying, until it does not work.
 fn services(runtime: &Runtime) -> Vec<Service> {
     runtime
         .connections
         .iter()
-        .filter(|connection| is_service(&connection.protocol) && is_drawn(connection))
+        .filter(|connection| is_service(&connection.protocol) && is_drawn(runtime.icon, connection))
         .map(|connection| {
             let name = protocol_name(&connection.protocol);
             on_the_card(connection, name.clone(), name)
@@ -157,11 +157,20 @@ fn services(runtime: &Runtime) -> Vec<Service> {
         .collect()
 }
 
-/// Whether the picture shows the connection. What others would reach the runtime by has no place there
-/// while it is off.
-pub(crate) fn is_drawn(connection: &Connection) -> bool {
+/// Whether the picture shows a connection of the runtime of this kind. What others would reach the
+/// runtime by has no place there while the user has it off, nor where the simulator leaves it out. That
+/// the runtime is stopped changes nothing: the user finds there what they added, and the card keeps its
+/// height.
+pub(crate) fn is_drawn(runtime: RuntimeIcon, connection: &Connection) -> bool {
     !is_service(&connection.protocol)
-        || (is_offered(connection) && states::is_on(&connection.state))
+        || (is_offered(connection)
+            && states::is_wanted(&connection.state)
+            && !is_left_out(runtime, connection))
+}
+
+/// Whether the runtime of this kind leaves the connection out, also while it runs.
+fn is_left_out(runtime: RuntimeIcon, connection: &Connection) -> bool {
+    runtime == RuntimeIcon::Simulator && states::is_not_simulated(&connection.protocol)
 }
 
 fn is_offered(connection: &Connection) -> bool {
@@ -193,11 +202,10 @@ pub(crate) fn list_in_panels(computers: &mut [Computer]) {
             link: Some(connection.id.clone()),
             ..row(name, connection.state.word.as_str())
         };
-        let simulator = runtime.icon == RuntimeIcon::Simulator;
         let shown = |connection: &&Connection| {
-            let left_out = simulator && states::is_not_simulated(&connection.protocol);
             is_offered(connection)
-                && !(left_out && connection.marks.contains(&Mark::Disabled))
+                && !(is_left_out(runtime.icon, connection)
+                    && connection.marks.contains(&Mark::Disabled))
                 && !connection.hidden
         };
         let built_in = runtime

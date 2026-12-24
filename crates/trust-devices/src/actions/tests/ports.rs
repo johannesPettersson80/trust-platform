@@ -5,12 +5,76 @@ use std::time::Instant;
 
 use serde_json::json;
 
-use super::config::{named, request, seen_in};
+use super::config::{named, request, seen_in, topology_of};
 use crate::actions::act;
+use crate::targets::TargetOrigin;
 use crate::test_project::{fleet_toml, managed_runtime, TempFolder};
 use crate::topology::ManagedState;
 use crate::view::tests::fixtures as fx;
 use crate::view::types::{HostEffect, ManagedAction, SettingTarget};
+
+/// Specification 25 §5.8: a server that is added starts with the next port when another runtime of the same
+/// computer listens at its usual one. Catches a second runtime whose mesh cannot start because the first one
+/// has its port, a port that is moved because a runtime of another computer has it, and one that moves for a
+/// server of another port.
+#[test]
+fn a_new_server_starts_with_a_port_that_no_other_runtime_here_has() {
+    let with_a_mesh = |name: &str| {
+        let mut topology = topology_of("host:dairy", name, name);
+        topology["hosts"][0]["runtimes"][0]["endpoints"] = json!([{
+            "id": format!("endpoint:{name}:mesh"), "kind": "service", "protocol": "mesh",
+            "name": "truST mesh", "role": "peer", "health": "connected", "detail": "",
+            "owned": true, "supports_test": false, "source": "self",
+            "params": { "enabled": true, "listen": "0.0.0.0:5200" },
+        }]);
+        (fx::status("running", "admin"), topology)
+    };
+    let project = TempFolder::new("server-port");
+    let here = "tcp://127.0.0.1:9911";
+    let there = "tcp://192.168.10.20:9901";
+    let (status, topology) = with_a_mesh("filling");
+    let (mut panel, view) = seen_in(
+        &project,
+        None,
+        vec![
+            fx::answered(
+                TargetOrigin::Configured,
+                here,
+                Some("filling"),
+                status,
+                topology,
+            ),
+            fx::managed(
+                "capping",
+                "tcp://127.0.0.1:9912",
+                ManagedState::Stopped,
+                None,
+            ),
+            fx::answered(
+                TargetOrigin::Configured,
+                there,
+                Some("press"),
+                fx::status("running", "admin"),
+                topology_of("host:press", "press", "press"),
+            ),
+        ],
+    );
+    let session = panel.session("dc-test", Instant::now());
+    let mut listens = |runtime: &str, protocol: &str| {
+        let runtime = named(&view, runtime).id.clone();
+        let payload = json!({ "protocol": protocol, "runtime": runtime.as_str() });
+        let form = act(session, request("form.open", payload))
+            .form
+            .expect("the form");
+        let mut fields = form.sections.into_iter().flat_map(|section| section.fields);
+        fields
+            .find(|field| field.id == "listen")
+            .map(|field| field.value)
+    };
+    assert_eq!(listens("capping", "mesh"), Some(json!("0.0.0.0:5201")));
+    assert_eq!(listens("capping", "opcua"), Some(json!("0.0.0.0:4840")));
+    assert_eq!(listens("press", "mesh"), Some(json!("0.0.0.0:5200")));
+}
 
 /// Catches a fix that changes one of the two files, so that the runtime and the fleet commands look
 /// at different ports, one that leaves the run target at the other program's port, and one after

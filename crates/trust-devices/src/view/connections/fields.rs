@@ -131,7 +131,7 @@ fn field_value(
 ) -> String {
     let value = value_of(field, params);
     if field.secret {
-        return secret_value(value);
+        return secret_value(protocol, value);
     }
     match (protocol, field.id.as_str()) {
         (_, "connections") => connection_lines(value),
@@ -226,12 +226,13 @@ fn switch(value: Option<&Value>) -> Option<&'static str> {
     Some(if on { texts::ON } else { texts::OFF })
 }
 
-/// A secret's value: never shown, only whether it is set (specification 25 §5.4).
-fn secret_value(value: Option<&Value>) -> String {
-    let shown = if text_of(value).is_empty() {
-        texts::SECRET_NOT_SET
-    } else {
-        texts::SECRET_SET
+/// A secret's value: never shown, only whether it is set (specification 25 §5.9). A runtime's report leaves
+/// the secret of its mesh out, set or not, so nothing is said of it then.
+fn secret_value(protocol: &str, value: Option<&Value>) -> String {
+    let shown = match (text_of(value).is_empty(), protocol) {
+        (false, _) => texts::SECRET_SET,
+        (true, "mesh") => "",
+        (true, _) => texts::SECRET_NOT_SET,
     };
     shown.to_owned()
 }

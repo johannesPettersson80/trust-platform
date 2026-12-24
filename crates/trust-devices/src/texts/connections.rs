@@ -359,6 +359,17 @@ pub fn unpinned_client(net_id: &str) -> String {
 /// The row of where a server listens.
 pub const ROW_SERVER_ENDPOINT: &str = "Address";
 
+/// Where a server is reached that listens in every network of its computer.
+#[must_use]
+pub fn every_address(port: &str, path: &str) -> String {
+    let path = path.trim_end_matches('/');
+    if path.is_empty() {
+        format!("Every address of its computer, port {port}")
+    } else {
+        format!("Every address of its computer, port {port}, path {path}")
+    }
+}
+
 /// An AMS Net ID.
 #[must_use]
 pub fn ams_net_id(net_id: &str) -> String {

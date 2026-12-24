@@ -277,6 +277,39 @@ fn a_managed_runtime_shows_its_project_and_keeps_its_identity() {
     }
 }
 
+/// Specification 25 §5.12: a server that is on in the project stands on its runtime's card also while the
+/// runtime is stopped, and one that the user turned off does not. Catches the server that somebody adds to
+/// a stopped runtime and then finds nowhere on the canvas, and a card that grows with every start.
+#[test]
+fn a_server_stands_on_the_card_of_a_stopped_runtime() {
+    const CELL: &str = "tcp://127.0.0.1:9902";
+    let on_the_card = |state: ManagedState, health: &str| -> Vec<(String, String)> {
+        let mut own = line_project();
+        own["hosts"][0]["runtimes"][0]["control_endpoint"] = json!(CELL);
+        let mut server = endpoint("RESOURCE", "opcua", "OPC UA server", health);
+        server["role"] = json!("server");
+        own["hosts"][0]["runtimes"][0]["endpoints"] = json!([server]);
+        let mut inputs = project(configured_project());
+        inputs.managed_topologies.insert("cell1".to_owned(), own);
+        let view = project_view(
+            &gathered(inputs, vec![managed("cell1", CELL, state, None)]),
+            &request(host(RunMode::Simulate, "")),
+            None,
+            NOW_MS,
+        );
+        runtime_named(&view, "cell1")
+            .services
+            .iter()
+            .map(|service| (service.label.clone(), service.state.word.clone()))
+            .collect()
+    };
+    let server = |word: &str| vec![("OPC UA server".to_owned(), word.to_owned())];
+    for state in [ManagedState::Stopped, ManagedState::Starting] {
+        assert_eq!(on_the_card(state, "configured_policy"), server("Off"));
+        assert_eq!(on_the_card(state, "disabled"), []);
+    }
+}
+
 /// The line whose PLC runs and reports its drive as `change` leaves it.
 fn plc_with(change: impl FnOnce(&mut Value)) -> DevicesView {
     let mut target = plc("running");
@@ -491,6 +524,11 @@ fn a_service_that_the_simulator_leaves_out_says_what_runs_it() {
         NOW_MS,
     );
 
+    let own = &runtime_named(&view, "Simulator").services;
+    assert!(
+        own.is_empty(),
+        "its card does not promise a server: {own:?}"
+    );
     let server = first_connection(runtime_named(&view, "Simulator"));
     assert_eq!(
         (server.state.word.as_str(), server.state.tone),
