@@ -70,15 +70,26 @@ const SIGNS: [(Loss, &[&str]); 6] = [
             "(os error 110)",
             "(os error 60)",
             "(os error 10060)",
+            "has no notification of its subscription",
+            // The OPC UA client of 0.48.0 and before gave no other reason for any failure.
+            "badnotconnected",
         ],
     ),
     (
         Loss::Closed,
-        &["closed the connection", "badconnectionclosed"],
+        &[
+            "closed the connection",
+            "badconnectionclosed",
+            "badsecurechannelclosed",
+            "badsessionclosed",
+            "badserverhalted",
+            "badshutdown",
+        ],
     ),
     (
         Loss::BrokenOff,
         &[
+            "badcommunicationerror",
             "reset by peer",
             "broken pipe",
             "the connection to the server was lost",
@@ -289,6 +300,23 @@ mod tests {
             (
                 "failed to lookup address information: Name or service not known",
                 Loss::UnknownName,
+            ),
+            (
+                "control error 'no connection to the OPC UA server: Connection refused (os error 111)'",
+                Loss::Refused,
+            ),
+            (
+                "control error 'OPC UA status: BadNotConnected'",
+                Loss::NoAnswer,
+            ),
+            (
+                "OPC UA client connection 'Boiler house' has no notification of its subscription, a value or the \
+                 heartbeat, within 3000 ms.",
+                Loss::NoAnswer,
+            ),
+            (
+                "control error 'OPC UA status: BadServerHalted'",
+                Loss::Closed,
             ),
         ] {
             assert_eq!(Loss::of_words(words), Some(loss), "{words}");

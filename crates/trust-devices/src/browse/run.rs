@@ -121,6 +121,8 @@ pub(crate) struct BrowsedError {
     pub(crate) message: String,
     /// The certificate of truST that the server does not accept, when that is the reason.
     pub(crate) own_certificate: Option<OwnCertificate>,
+    /// The SHA-256 fingerprint of the server's certificate, when nobody trusted that one yet.
+    pub(crate) server_certificate: Option<String>,
 }
 
 /// The certificate with which truST asks a server.
@@ -218,17 +220,14 @@ fn node(value: &Value) -> BrowsedNode {
 
 /// The protocol error of an answer's `error`, when it carries one.
 fn error_of(value: &Value) -> Option<BrowsedError> {
-    let code = value.get("code").and_then(Value::as_str)?;
+    let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
     Some(BrowsedError {
-        code: code.to_owned(),
-        message: value
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned(),
+        code: text("code")?,
+        message: text("message").unwrap_or_default(),
         own_certificate: value
             .get("client_certificate")
             .and_then(|certificate| OwnCertificate::deserialize(certificate).ok()),
+        server_certificate: text("server_certificate_sha256"),
     })
 }
 

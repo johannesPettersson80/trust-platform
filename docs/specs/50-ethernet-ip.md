@@ -493,7 +493,7 @@ one named `enip_msg:<path>`, `<path>` its instance path:
 | State | Cyclic connection | Message block |
 |---|---|---|
 | `Unknown` | | before its first message |
-| `Connecting` | connecting or registering its session | its message is connecting |
+| `Connecting` | connecting or registering its session, before its first failure | its message is connecting |
 | `Connected` | the session is open and no point is in `Error` | its session is open |
 | `Degraded` | the session is open and a point is in `Error` | |
 | `Failed` | after a failure, until it connects again | after a failed message, until one succeeds |

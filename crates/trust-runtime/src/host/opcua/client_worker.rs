@@ -153,13 +153,16 @@ impl<T: OpcUaClientTransport> OpcUaClientWorker<T> {
 
     pub fn connect(&mut self, now_ms: u64) -> Result<(), OpcUaClientBridgeError> {
         let (generation, sink) = self.next_session_candidate()?;
-        self.shared.mark_connecting(
-            now_ms,
-            format!(
-                "OPC UA client connection '{}' is connecting.",
-                self.connection.name
-            ),
-        );
+        // A lost server stays lost, with the reason, while the client tries it again.
+        if self.shared.state() != OpcUaClientConnectionState::Reconnecting {
+            self.shared.mark_connecting(
+                now_ms,
+                format!(
+                    "OPC UA client connection '{}' is connecting.",
+                    self.connection.name
+                ),
+            );
+        }
         let result = self
             .transport
             .connect(&self.connection, sink.clone())

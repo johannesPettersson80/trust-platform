@@ -1387,6 +1387,12 @@ healthy session. The server judges each value of a batch on its own: the
 points whose values it took are written, and only those that it refused are
 faulted, each with the server's status.
 
+`connecting` is the first try of a connection alone. A client that lost its
+server, or whose first try failed, stays `reconnecting` with the reason of the
+last try while it tries again, however long a try takes. (Until 24 December
+2026 every try said `connecting`, so that a server whose computer was off
+looked lost and under way by turns.)
+
 The worker sends the captured outputs while its session is up, whether the
 connection is connected or stale. Staleness describes the read values, not the
 session: a server whose values do not change sends no samples, and the
@@ -1650,6 +1656,13 @@ first session makes the key pair in the project's store, and each server trusts
 the new certificate once; a store that `TRUST_RUNTIME_OPCUA_CLIENT_PKI_DIR`
 names keeps its key pair and the identity that its certificate names.)
 
+A connection that the client does not get has the reason in the words of the
+operating system, such as `no connection to the OPC UA server: Connection
+refused (os error 111)`, or says that the server closed the connection or does
+not answer. (Until 24 December 2026 it said `BadNotConnected` whatever the
+reason was, because the library names no other, and nobody could tell a server
+that was off from an address that was wrong.)
+
 Certificate listing, clearing, and explicit rejected-certificate promotion are
 closed over the configured client PKI directory. They consider only regular
 `.der`, `.pem`, or `.crt` files and return deterministic path order. A
@@ -1680,6 +1693,9 @@ such a refusal after the endpoints were read is therefore the server's: `the
 server does not accept truST's certificate yet`. Only the server's
 administrator can lift it, so no login is asked for and no second attempt
 follows by itself; the answer of a browse names the certificate to accept.
+When the client's store does not trust the server's certificate, the first one
+or another one than before, the client says so: `the server's certificate is
+not trusted yet`.
 
 Client error classification is stable and ordered. A server that refuses the
 client's certificate maps to `client_cert_refused`; other certificate failures
@@ -1972,10 +1988,14 @@ whose target leaves the key out, accepts that certificate and no other. A tool
 on which the user trusts a server therefore sends that one request without a
 login, and the login only with the next one. A server that offers a login only
 is asked without one first, too: its certificate comes before the user types a
-password for it. When a browse fails with `client_cert_refused`, its `error`
-holds `client_certificate` with the `name` and the `thumbprint` (SHA-1, as OPC
-UA servers list it) of the client's own certificate and its bytes in `der`
-(base64), for a server that takes a file. No tool ever stores
+password for it. When a browse fails with `cert_untrusted`, its `error` holds
+the fingerprint of the certificate that the server shows now in
+`server_certificate_sha256`, so that the user can compare it before trusting
+it, also where a connection of the project knew another one. When it fails with
+`client_cert_refused`, its `error` holds `client_certificate` with the `name`
+and the `thumbprint` (SHA-1, as OPC UA servers list it) of the client's own
+certificate and its bytes in `der` (base64), for a server that takes a file. No
+tool ever stores
 `trust_server_certificate = true` in the client file, which would accept
 whatever certificate the server shows from then on. (22 December 2026: "Trust
 certificate" in the canvas saved that key.)

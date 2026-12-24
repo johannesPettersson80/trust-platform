@@ -281,6 +281,17 @@ pub fn discover_opcua_client_endpoints(
     }
 }
 
+/// The SHA-256 fingerprint of the certificate that the server at `endpoint_url` shows; `None` when
+/// it shows none, or does not answer within five seconds.
+#[cfg(feature = "opcua-wire")]
+pub(crate) fn server_certificate_sha256(endpoint_url: &str) -> Option<String> {
+    let within = std::time::Duration::from_secs(5);
+    let endpoints = discover_opcua_client_endpoints(endpoint_url, within).ok()?;
+    endpoints
+        .into_iter()
+        .find_map(|endpoint| endpoint.certificate_sha256)
+}
+
 #[cfg(feature = "opcua-wire")]
 fn discover_opcua_client_endpoints_blocking(
     endpoint_url: &str,
@@ -288,7 +299,7 @@ fn discover_opcua_client_endpoints_blocking(
     let client = build_opcua_client(&opcua_client_pki_dir(None), false)?;
     let endpoints = client
         .get_server_endpoints_from_url(endpoint_url)
-        .map_err(opcua_status_error)?;
+        .map_err(|status| no_connection(endpoint_url, status))?;
     Ok(endpoints.into_iter().map(endpoint_info_from_wire).collect())
 }
 
@@ -787,6 +798,9 @@ fn ensure_certificate_directory(root: &std::path::Path) -> Result<(), RuntimeErr
 
 /// What an error says when the server refuses the client's own certificate.
 const CLIENT_CERTIFICATE_REFUSED: &str = "the server does not accept truST's certificate yet";
+
+/// What an error says when the client does not trust the server's certificate.
+const SERVER_CERTIFICATE_UNTRUSTED: &str = "the server's certificate is not trusted yet";
 
 /// What the text of a client's failure means, as a connection's reported detail gives it.
 #[must_use]

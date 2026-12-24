@@ -309,6 +309,68 @@ fn opcua_security_enforces_user_auth_and_certificate_trust() {
     server.stop();
 }
 
+/// Specification 11, "OPC UA client configuration, trust, and one-shot operation integrity": the
+/// client says whose certificate is refused, and a browse gives the fingerprint of the one that the
+/// server shows. Catches `BadSecurityChecksFailed` alone for a server that the client does not trust,
+/// which sent the user to the login.
+#[test]
+fn a_server_that_is_not_trusted_yet_says_so() {
+    use sha2::Digest as _;
+    use trust_runtime::opcua::{
+        classify_opcua_client_error, opcua_client_pki_dir, test_opcua_client_endpoint,
+        OpcUaClientAuthConfig, OpcUaClientErrorCode,
+    };
+    let mut server = start_fixture_server("secure-anonymous");
+    let project = temp_runtime_root("client-store-untrusted");
+    let store = opcua_client_pki_dir(Some(&project));
+    let test = |trust_server_certificate| {
+        test_opcua_client_endpoint(
+            &store,
+            server.endpoint_url(),
+            server.security_profile(),
+            OpcUaClientAuthConfig::Anonymous,
+            trust_server_certificate,
+        )
+    };
+
+    let error = test(false).expect_err("nobody trusted the server");
+    let said = error.to_string();
+    assert!(
+        said.contains("the server's certificate is not trusted yet"),
+        "{said}"
+    );
+    assert_eq!(
+        classify_opcua_client_error(&error),
+        OpcUaClientErrorCode::CertUntrusted
+    );
+
+    let browsed = trust_runtime::control::offline_comm_browse_symbols_project_json(
+        &project,
+        serde_json::json!({ "protocol": "opcua_client", "kind": "nodes", "target": {
+            "endpoint_url": server.endpoint_url(),
+            "security_policy": "basic256sha256",
+            "security_mode": "sign_and_encrypt",
+            "auth": "anonymous",
+        } }),
+    )
+    .expect("a browse request");
+    let error = &browsed["error"];
+    assert_eq!(error["code"], "cert_untrusted", "{browsed}");
+    // The client keeps the certificate that it refused.
+    let mut refused = std::fs::read_dir(store.join("rejected")).expect("the refused ones");
+    let refused = refused.next().expect("a certificate").expect("a file");
+    let shown = std::fs::read(refused.path()).expect("the certificate");
+    assert_eq!(
+        error["server_certificate_sha256"],
+        hex::encode(sha2::Sha256::digest(shown)),
+        "{browsed}"
+    );
+
+    test(true).expect("the user trusts it");
+    test(false).expect("the store remembers it");
+    server.stop();
+}
+
 #[test]
 fn opcua_load_fixture_rejects_writes_to_snapshot_backed_variables() {
     let mut server = start_fixture_server("perf");

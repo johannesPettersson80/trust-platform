@@ -43,8 +43,8 @@ pub(super) fn problem(data: &Browse<'_>, port: u16, error: &BrowsedError) -> Err
     let mut shown = ErrorBox::new(title, help);
     match error.code.as_str() {
         "cert_untrusted" => {
-            let sum = twincat::text(&data.resolved.params, &["certificate_sha256"]);
-            if let Some(sum) = sum {
+            let found = || twincat::text(&data.resolved.params, &["certificate_sha256"]);
+            if let Some(sum) = error.server_certificate.as_deref().or_else(found) {
                 shown.detail = format!("{help} {}", texts::certificate(sum));
             }
             shown.actions.push(Action {

@@ -287,6 +287,23 @@ fn trusting_a_server_records_its_certificate_before_the_login_goes_out() {
     assert_eq!(asked, [Value::Null, json!(true), Value::Null]);
 }
 
+/// Specification 11, "Communication discovery scope and symbol browsing": a server shows another
+/// certificate than the one that is known. Catches a window that asks to trust it without the
+/// fingerprint to compare, or with the old one.
+#[test]
+fn a_server_with_another_certificate_shows_the_new_one() {
+    let mut other = failure("cert_untrusted");
+    other["error"]["server_certificate_sha256"] = json!("ef56ab90");
+    let mut bench = Bench::new("pane-other", "", &[], answering_in_turn(vec![other]));
+    let view = bench.choose(&found(&json!({ "certificate_sha256": "ab12cd34" })));
+    let error = view.parts[0].error.as_ref().expect("the certificate");
+    assert!(
+        error.detail.ends_with("Its certificate: EF56 AB90"),
+        "{}",
+        error.detail
+    );
+}
+
 /// Specification 25 §5.4: a server that wants a login is asked for its certificate first. The other
 /// way round the user types a password for a server that may be another one.
 #[test]

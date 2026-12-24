@@ -273,7 +273,7 @@ fn connect_until_stopped(shared: &Shared) -> Option<u64> {
             if state.stop {
                 return None;
             }
-            state.phase = Phase::Connecting;
+            // The phase stays: a lost controller is lost until it connects again (§9).
             state.next_attempt = None;
         }
         let attempt = Instant::now() + config.timeout;

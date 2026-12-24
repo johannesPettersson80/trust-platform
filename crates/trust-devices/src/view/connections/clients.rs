@@ -7,9 +7,9 @@ use trust_runtime::opcua::{classify_opcua_client_error_message, OpcUaClientError
 
 use super::fields::scalar;
 use super::live::Live;
-use super::row;
-use crate::browse::twincat;
-use crate::texts::browse::port_title;
+use super::{row, Evidence};
+use crate::browse::{server, twincat};
+use crate::texts::browse::{asked_for_security, port_title, ANOTHER_SECURITY};
 use crate::texts::connections as texts;
 use crate::topology::Endpoint;
 use crate::view::types::{Row, Section, Tone};
@@ -17,13 +17,51 @@ use crate::view::types::{Row, Section, Tone};
 /// The most variables that the panel lists; the choice of the variables shows them all.
 const MOST_SHOWN: usize = 12;
 
-/// Why an OPC UA server lets nobody in, and what helps, when the reason is that it does not know
-/// truST's certificate yet.
-pub(super) fn does_not_know_trust(endpoint: &Endpoint) -> Option<(&'static str, &'static str)> {
-    let refused = endpoint.protocol.trim() == "opcua_client"
-        && classify_opcua_client_error_message(&endpoint.detail)
-            == OpcUaClientErrorCode::ClientCertRefused;
-    refused.then_some((texts::TRUST_REFUSED, texts::LET_TRUST_IN))
+/// Why an OPC UA server that answers is not connected, and what helps: one of the two does not know the
+/// other's certificate, or the login or the security of the settings is not the server's.
+pub(super) fn turned_away(endpoint: &Endpoint) -> Option<Evidence> {
+    if endpoint.protocol.trim() != "opcua_client"
+        || !endpoint.health.trim().eq_ignore_ascii_case("error")
+    {
+        return None;
+    }
+    let security = || {
+        let params = endpoint.settings().and_then(Value::as_object);
+        params.and_then(server::security)
+    };
+    // The choice of the variables shows either certificate, and saves truST's as a file.
+    let (reason, check, fix): (_, _, &[_]) =
+        match classify_opcua_client_error_message(&endpoint.detail) {
+            OpcUaClientErrorCode::ClientCertRefused => (
+                texts::TRUST_REFUSED,
+                texts::LET_TRUST_IN.to_owned(),
+                &["browse"],
+            ),
+            OpcUaClientErrorCode::CertUntrusted => (
+                texts::SERVER_NOT_TRUSTED,
+                texts::TRUST_THE_SERVER.to_owned(),
+                &["browse"],
+            ),
+            OpcUaClientErrorCode::AuthRequired => (
+                texts::LOGIN_NOT_TAKEN,
+                texts::CHECK_THE_LOGIN.to_owned(),
+                &["settings"],
+            ),
+            OpcUaClientErrorCode::UnsupportedSecurityProfile => (
+                texts::SECURITY_NOT_OFFERED,
+                security()
+                    .map_or_else(|| ANOTHER_SECURITY.to_owned(), |it| asked_for_security(&it)),
+                &["settings"],
+            ),
+            OpcUaClientErrorCode::EndpointUnreachable | OpcUaClientErrorCode::BrowseDenied => {
+                return None;
+            }
+        };
+    Some(Evidence {
+        reason: reason.to_owned(),
+        check: Some(check),
+        fix,
+    })
 }
 
 /// Whether `endpoint` is a device whose variables the project lists.

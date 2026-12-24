@@ -93,6 +93,11 @@
   runtime was started in. A connection of a runtime on another computer can name files that only that computer has.
 - An OPC UA server is saved with the address that answered. A server that listens in every network, as truST's own does, was
   saved as `0.0.0.0`, which leads another computer to itself.
+- An OPC UA client that has no connection says why: the server refuses it, closed it or does not answer, or no computer has
+  its name. It said `BadNotConnected` whatever the reason was. A server that refuses the login, lacks the security or shows a
+  certificate that nobody trusted says that too, and **Choose variables** shows the certificate.
+- An OPC UA server or an EtherNet/IP controller that is switched off stays **No connection** until it answers. Its state went
+  back to connecting at every new try.
 - After Start or Stop the canvas and the controller bar show the same confirmed state.
 - A runtime whose picture is too large to read stays on the canvas with its state.
 - Several runtimes behind forwarded ports stay with their own computer.

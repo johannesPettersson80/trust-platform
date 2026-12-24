@@ -3,13 +3,18 @@
 //! which a session opens. The steps are taken one by one, because a server may refuse the client in
 //! one of them and mean something else in the next.
 
+use std::io::{self, Read as _};
+use std::net::{TcpStream, ToSocketAddrs as _};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use ::opcua::client::prelude::{
     Client, ClientBuilder, EndpointDescription, IdentityToken, MessageSecurityMode, Session,
     SessionService as _,
 };
+use ::opcua::core::comms::url::hostname_port_from_url;
+use ::opcua::core::constants::DEFAULT_OPC_UA_SERVER_PORT;
 use ::opcua::crypto::{CertificateStore, SecurityPolicy, X509};
 use ::opcua::sync::RwLock;
 use ::opcua::types::StatusCode;
@@ -19,7 +24,7 @@ use serde::Serialize;
 use super::{
     opcua_status_error, promote_rejected_certificates_in, to_wire_security_mode,
     to_wire_security_policy, OpcUaClientAuthConfig, OpcUaSecurityProfile,
-    CLIENT_CERTIFICATE_REFUSED, OPCUA_CLIENT_APPLICATION_URI,
+    CLIENT_CERTIFICATE_REFUSED, OPCUA_CLIENT_APPLICATION_URI, SERVER_CERTIFICATE_UNTRUSTED,
 };
 use crate::error::RuntimeError;
 
@@ -142,7 +147,7 @@ pub(super) fn connect_opcua_client_session(
     let mut client = build_opcua_client(pki_dir, trust_server_certificate)?;
     let endpoints = client
         .get_server_endpoints_from_url(endpoint_url)
-        .map_err(opcua_status_error)?;
+        .map_err(|status| no_connection(endpoint_url, status))?;
     let endpoint = Client::find_matching_endpoint(
         endpoints.as_slice(),
         endpoint_url,
@@ -168,6 +173,47 @@ pub(super) fn connect_opcua_client_session(
     open(pki_dir, &mut client, endpoint, token)
 }
 
+/// How long the client waits for the server's port when it asks why it got no connection.
+const OPENS_WITHIN: Duration = Duration::from_secs(3);
+
+/// How soon a server that takes no client closes the port that it opened.
+const HANGS_UP_WITHIN: Duration = Duration::from_secs(1);
+
+/// Why the server at `endpoint_url` told nothing. The crate says `BadNotConnected` of every
+/// connection that it did not get, whatever the reason, so the client then tries the port itself
+/// and has the words of the operating system (specification 11).
+pub(super) fn no_connection(endpoint_url: &str, status: StatusCode) -> RuntimeError {
+    if status != StatusCode::BadNotConnected {
+        return opcua_status_error(status);
+    }
+    let reason = try_port(endpoint_url).map_or_else(|error| error.to_string(), str::to_owned);
+    RuntimeError::ControlError(format!("no connection to the OPC UA server: {reason}").into())
+}
+
+/// Opens the port of `endpoint_url`, as the crate does, and tells what the server does there.
+fn try_port(endpoint_url: &str) -> io::Result<&'static str> {
+    let (host, port) = hostname_port_from_url(endpoint_url, DEFAULT_OPC_UA_SERVER_PORT)
+        .map_err(|status| io::Error::new(io::ErrorKind::InvalidInput, status.to_string()))?;
+    let address = format!("{host}:{port}")
+        .to_socket_addrs()?
+        .next()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such host"))?;
+    let mut port = TcpStream::connect_timeout(&address, OPENS_WITHIN)?;
+    port.set_read_timeout(Some(HANGS_UP_WITHIN))?;
+    let hung_up = match port.read(&mut [0]) {
+        Ok(read) => read == 0,
+        Err(error) => !matches!(
+            error.kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+        ),
+    };
+    Ok(if hung_up {
+        "the server closed the connection"
+    } else {
+        "the server does not answer"
+    })
+}
+
 /// Opens a session: the secure channel, in which the client shows its certificate, the session, in
 /// which the server shows its own, and the login (OPC UA Part 4 §5.5 and §5.6).
 fn open(
@@ -191,28 +237,34 @@ fn open(
                 StatusCode::BadTimeout | StatusCode::BadConnectionClosed
             );
             if secured && (hung_up || is_about_a_certificate(status)) {
-                refused(status)
+                certificate_error(CLIENT_CERTIFICATE_REFUSED, status)
             } else {
                 opcua_status_error(status)
             }
         })?;
         opening.create_session().map_err(|status| {
+            if !secured || !is_about_a_certificate(status) {
+                return opcua_status_error(status);
+            }
             // The crate checks the server's certificate in this step too, so the refusal is the
             // server's only when that one is trusted.
-            if secured && is_about_a_certificate(status) && trusts(pki_dir, &endpoint) {
-                refused(status)
-            } else {
-                opcua_status_error(status)
-            }
+            certificate_error(
+                if trusts(pki_dir, &endpoint) {
+                    CLIENT_CERTIFICATE_REFUSED
+                } else {
+                    SERVER_CERTIFICATE_UNTRUSTED
+                },
+                status,
+            )
         })?;
         opening.activate_session().map_err(opcua_status_error)?;
     }
     Ok(session)
 }
 
-/// The server turned the client away because of its certificate.
-fn refused(status: StatusCode) -> RuntimeError {
-    RuntimeError::ControlError(format!("{CLIENT_CERTIFICATE_REFUSED} ({status})").into())
+/// One of the two does not accept the other's certificate: `what` says which one.
+fn certificate_error(what: &str, status: StatusCode) -> RuntimeError {
+    RuntimeError::ControlError(format!("{what} ({status})").into())
 }
 
 /// A server that refuses a certificate often says no more than `BadSecurityChecksFailed`, so that

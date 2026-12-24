@@ -6,7 +6,9 @@ use serde_json::{json, Value};
 use super::fixtures::{
     answered, endpoint, host, keeps_control, report, runtime, runtime_named, status,
 };
-use super::peers::{connection, endpoint_of, pairs, peer_view, plain, topology_of, value, view_of};
+use super::peers::{
+    connection, endpoint_of, pairs, peer_view, plain, topology_of, value, view_of, PEER,
+};
 use crate::request::RunMode;
 use crate::targets::TargetOrigin;
 use crate::view::story;
@@ -30,6 +32,16 @@ fn server(name: &str, points: &[Value]) -> Value {
 
 /// The view of a runtime whose OPC UA client has `params` and reports `live` with `health`.
 fn view(params: Value, health: &str, live: Option<Value>) -> DevicesView {
+    view_of_target(TargetOrigin::Configured, params, health, live)
+}
+
+/// The same for a runtime that the panel knows from `origin`: the project's own one has its files here.
+fn view_of_target(
+    origin: TargetOrigin,
+    params: Value,
+    health: &str,
+    live: Option<Value>,
+) -> DevicesView {
     let mut client = endpoint_of(
         "endpoint:runtime-a:opcua_client",
         "opcua_client",
@@ -44,11 +56,9 @@ fn view(params: Value, health: &str, live: Option<Value>) -> DevicesView {
     if let Some(live) = live {
         client["live"] = live;
     }
-    peer_view(
-        topology_of(vec![client], Vec::new(), Vec::new()),
-        None,
-        plain(),
-    )
+    let topology = topology_of(vec![client], Vec::new(), Vec::new());
+    let target = answered(origin, PEER, None, status("running", "admin"), topology);
+    view_of(vec![target], host(RunMode::Simulate, ""), plain())
 }
 
 #[allow(
@@ -247,30 +257,57 @@ fn a_lost_server_gives_its_reason_once() {
     );
 }
 
-/// Specification 11, "OPC UA client configuration, trust, and one-shot operation integrity": a
-/// server that does not know truST's certificate waits for its administrator. Catches a card that
-/// sends the user to the cable and the address, or shows the library's own status code.
+/// Specification 25 §5.5: an OPC UA server that answers and still gives nothing says why in the words
+/// of the choice of its variables, on its card and in its panel, with the one step that helps. Catches a
+/// card that sends the user to the cable and the address, or shows the library's own status code.
 #[test]
-fn a_server_that_does_not_know_trust_says_what_to_accept() {
-    let view = view(
-        json!({ "enabled": true, "connections": [server("boiler", &[point_of("temperature")])] }),
-        "degraded",
-        live(&json!([{
-            "name": "boiler", "health": "degraded", "state": "reconnecting", "points": [],
-            "detail": "control error: the server does not accept truST's certificate yet (BadTimeout)",
-        }])),
-    );
-    let boiler = connection(&view, "boiler");
-    assert_eq!(boiler.state.word, "No connection");
-    let problem = boiler.inspector.problem.as_ref().expect("what is wrong");
-    assert_eq!(problem.title, "The server does not accept truST yet");
-    assert_eq!(
-        problem.text.as_deref(),
-        Some(
+fn a_server_that_turns_the_program_away_says_why_and_what_helps() {
+    for (detail, title, text, button) in [
+        (
+            "control error 'the server does not accept truST's certificate yet (BadTimeout)'",
+            "The server does not accept truST yet",
             "Accept truST's certificate in the server's settings. Most servers list it under \
-             rejected certificates, some want it as a file."
-        )
-    );
+             rejected certificates, some want it as a file.",
+            "browse",
+        ),
+        (
+            "control error 'the server's certificate is not trusted yet (BadSecurityChecksFailed)'",
+            "The server is not trusted yet",
+            "Choose variables shows its certificate, and Trust this server accepts it.",
+            "browse",
+        ),
+        (
+            "control error 'OPC UA status: BadUserAccessDenied'",
+            "The server does not take the login",
+            "Check the user name and the password in the settings.",
+            "settings",
+        ),
+        (
+            "control error 'no matching OPC UA endpoint for none / none'",
+            "The server does not offer this security",
+            "The settings ask for a connection without encryption. Choose a security that the server \
+             offers in the settings.",
+            "settings",
+        ),
+    ] {
+        let view = view_of_target(
+            TargetOrigin::Project,
+            json!({ "enabled": true, "connections": [server("boiler", &[point_of("temperature")])] }),
+            "degraded",
+            live(&json!([{
+                "name": "boiler", "health": "degraded", "state": "reconnecting", "points": [],
+                "detail": detail,
+            }])),
+        );
+        let boiler = connection(&view, "boiler");
+        assert_eq!(boiler.state.word, "No connection", "{detail}");
+        assert_eq!(boiler.detail.as_deref(), Some(title), "{detail}");
+        let problem = boiler.inspector.problem.as_ref().expect("what is wrong");
+        assert_eq!(problem.title, title);
+        assert_eq!(problem.text.as_deref(), Some(text));
+        let buttons: Vec<_> = problem.fix.iter().map(|fix| fix.id.as_str()).collect();
+        assert_eq!(buttons, [button], "{detail}");
+    }
 }
 
 /// Specification 25 §5.12 and specification 49 §3: a PLC or a block whose address the project does

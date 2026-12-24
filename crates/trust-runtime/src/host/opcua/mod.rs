@@ -43,7 +43,7 @@ pub use client_declarations::{client_declarations, CLIENT_DECLARATIONS};
 pub(crate) use client_endpoints::endpoint_info_from_wire;
 pub use client_endpoints::OpcUaClientEndpointInfo;
 #[cfg(feature = "opcua-wire")]
-use client_session::{build_opcua_client, connect_opcua_client_session};
+use client_session::{build_opcua_client, connect_opcua_client_session, no_connection};
 #[cfg(feature = "opcua-wire")]
 pub use client_session::{own_client_certificate, OpcUaClientCertificate};
 pub use expose_check::{

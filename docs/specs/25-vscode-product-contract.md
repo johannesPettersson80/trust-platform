@@ -1269,6 +1269,16 @@ to check and that the runtime tries it again by itself, unless the program stopp
 runtime's exact words are the panel's row `Error message`. An answer is no loss: a refused password, a missing data
 block or an address that the project does not allow keeps its own words.
 
+An OPC UA server answers with a status code, which nobody has to know. So the card and the panel say what it means, in
+the words of the window that chooses its variables (§5.4), and the panel has the button for it:
+
+| What the server or truST refuses | Sentence | What helps |
+| --- | --- | --- |
+| The server does not know truST's certificate | `The server does not accept truST yet` | `Choose variables` |
+| truST does not know the server's certificate, or it is another one than before | `The server is not trusted yet` | `Choose variables` |
+| The user name or the password | `The server does not take the login` | `Settings` |
+| The security that the settings ask for | `The server does not offer this security` | `Settings` |
+
 ### 5.6 One picture of many reports
 
 Rust asks every runtime of the canvas at the same time and makes one picture of their answers and of the project's

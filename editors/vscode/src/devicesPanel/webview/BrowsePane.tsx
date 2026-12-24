@@ -10,6 +10,7 @@ import { ActionButton, Actions } from "./ActionButton";
 import { Suggestions, ValueInput } from "./Field";
 import type { Notice } from "./formTypes";
 import { Facts, NoticeBox } from "./ItemPanel";
+import { Name } from "./look";
 import type {
   Action,
   BrowsePart,
@@ -287,12 +288,18 @@ function Entry({
         onChange={() => onTick(node)}
       />
       <span className="card-text">
-        <strong>{node.name}</strong>
-        {path && node.path !== node.name && <span className="card-address">{node.path}</span>}
+        <strong>
+          <Name text={node.name} />
+        </strong>
+        {path && node.path !== node.name && (
+          <span className="card-address">
+            <Name text={node.path} />
+          </span>
+        )}
         {node.variable !== undefined && (ticked || !node.used) && (
           <span className="tag-variable">
             <ArrowRight size={12} aria-hidden="true" />
-            {node.variable}
+            <Name text={node.variable} />
           </span>
         )}
         {node.reason !== undefined && <span className="field-help">{node.reason}</span>}

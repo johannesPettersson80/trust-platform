@@ -78,6 +78,17 @@ pub const TRUST_REFUSED: &str = "The server does not accept truST yet";
 /// What lets truST in, a step on the server.
 pub const LET_TRUST_IN: &str = "Accept truST's certificate in the server's settings. Most servers \
     list it under rejected certificates, some want it as a file.";
+/// Why truST stays away from an OPC UA server: it shows a certificate that nobody trusted.
+pub const SERVER_NOT_TRUSTED: &str = "The server is not trusted yet";
+/// What accepts the server's certificate.
+pub const TRUST_THE_SERVER: &str =
+    "Choose variables shows its certificate, and Trust this server accepts it.";
+/// The server refuses the user name or the password of the settings.
+pub const LOGIN_NOT_TAKEN: &str = "The server does not take the login";
+/// What to do about it.
+pub const CHECK_THE_LOGIN: &str = "Check the user name and the password in the settings.";
+/// The server offers another security than the settings ask for.
+pub const SECURITY_NOT_OFFERED: &str = "The server does not offer this security";
 
 // ---- role words (specification 25 §5.13) ----
 

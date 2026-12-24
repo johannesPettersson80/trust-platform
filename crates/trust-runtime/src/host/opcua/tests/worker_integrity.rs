@@ -59,6 +59,72 @@ fn all_refused_nodes_stay_faulted_even_after_a_write() {
     assert_eq!(shared.snapshot().values["point257"], Value::Int(8));
 }
 
+/// A server that refuses each try to connect and writes down what the connection says meanwhile.
+struct RefusingServer {
+    shared: OpcUaSharedClientCache,
+    tries: Vec<(OpcUaClientConnectionState, String)>,
+}
+
+impl OpcUaClientTransport for RefusingServer {
+    fn connect(
+        &mut self,
+        _connection: &OpcUaClientConnectionConfig,
+        _sink: OpcUaClientEventSink,
+    ) -> Result<OpcUaClientSessionInfo, OpcUaClientBridgeError> {
+        let now = self.shared.snapshot();
+        self.tries.push((now.state, now.detail));
+        Err(OpcUaClientBridgeError::transport("connection refused"))
+    }
+
+    fn subscribe_read_points(
+        &mut self,
+        _points: &[OpcUaClientPointConfig],
+        _sink: OpcUaClientEventSink,
+    ) -> Result<(), OpcUaClientBridgeError> {
+        Ok(())
+    }
+
+    fn write_values(
+        &mut self,
+        _values: &[(OpcUaClientPointConfig, Value)],
+    ) -> Result<OpcUaWriteAnswers, OpcUaClientBridgeError> {
+        Ok(Vec::new())
+    }
+
+    fn disconnect(&mut self) -> Result<(), OpcUaClientBridgeError> {
+        Ok(())
+    }
+}
+
+/// Specification 11, "OPC UA client worker, cache, and scalar-output integrity": `connecting` is the
+/// first try alone. Catches a server whose computer is off, where a try takes seconds, that looks lost
+/// and under way by turns.
+#[test]
+fn a_lost_server_stays_lost_while_the_client_tries_it_again() {
+    let points = vec![opcua_point(
+        "line1_temp",
+        "ns=2;i=2",
+        OpcUaDataType::Float,
+        OpcUaClientPointAccess::Read,
+    )];
+    let shared = OpcUaSharedClientCache::new(&points);
+    let server = RefusingServer {
+        shared: shared.clone(),
+        tries: Vec::new(),
+    };
+    let mut worker = OpcUaClientWorker::new(opcua_connection(points), server, shared);
+    worker.tick(0).expect_err("the server refuses");
+    // Two seconds are between two tries.
+    worker.tick(2_000).expect_err("it still does");
+
+    let [first, second] = worker.transport().tries.as_slice() else {
+        panic!("two tries");
+    };
+    assert_eq!(first.0, OpcUaClientConnectionState::Connecting);
+    assert_eq!(second.0, OpcUaClientConnectionState::Reconnecting);
+    assert_eq!(second.1, "connection refused");
+}
+
 #[test]
 fn current_session_samples_require_exact_configured_identity() {
     let configured = opcua_point(

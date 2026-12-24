@@ -341,7 +341,7 @@ fn connection(
 fn loss(endpoint: &Endpoint) -> Option<Loss> {
     let protocol = endpoint.protocol.trim();
     let health = endpoint.health.trim();
-    if clients::does_not_know_trust(endpoint).is_some() || terminals::trouble(endpoint).is_some() {
+    if trouble(endpoint).is_some() {
         return None;
     }
     let own_word = topology::is_client(protocol) || states::is_socket(protocol);
@@ -358,6 +358,11 @@ fn loss(endpoint: &Endpoint) -> Option<Loss> {
         None | Some("" | "None" | "Other") => Loss::of_words(&own_words(endpoint)),
         Some(cause) => Loss::of_cause(cause),
     }
+}
+
+/// What is wrong with a device that answers, where the canvas knows it from the driver's own report.
+fn trouble(endpoint: &Endpoint) -> Option<Evidence> {
+    clients::turned_away(endpoint).or_else(|| terminals::trouble(endpoint))
 }
 
 /// What the runtime itself says about a failure.
@@ -387,7 +392,7 @@ fn said(
     if let Some(lost) = lost {
         return lost.title(reported.protocol);
     }
-    if let Some(trouble) = terminals::trouble(endpoint) {
+    if let Some(trouble) = trouble(endpoint) {
         return trouble.reason;
     }
     let detail = runtimes::clean_detail(&endpoint.detail);
@@ -508,22 +513,19 @@ fn inspector(
     let down = states::is_service(protocol)
         .then(|| story_texts::does_not_run(&endpoint.detail))
         .flatten();
-    let unknown = clients::does_not_know_trust(endpoint)
-        .map(|(reason, check)| (reason.to_owned(), check.to_owned()));
-    let evidence = match (unknown.or(down), lost) {
-        // The choice of the variables shows the certificate and saves it as a file; a server of the
-        // runtime has its port in its settings.
+    let evidence = match (down, lost) {
+        // A server of the runtime has its port in its settings.
         (Some((reason, check)), _) => Evidence {
             reason,
             check: Some(check),
-            fix: &["browse", "settings"],
+            fix: &["settings"],
         },
         (None, Some(lost)) => Evidence {
             reason: lost.title(protocol),
             check: Some(what_helps(lost, endpoint, address, owning)),
             fix: &["diagnose", "test"],
         },
-        (None, None) => terminals::trouble(endpoint).unwrap_or_else(|| Evidence {
+        (None, None) => trouble(endpoint).unwrap_or_else(|| Evidence {
             reason: sockets::reason(endpoint)
                 .unwrap_or_else(|| runtimes::clean_detail(&endpoint.detail)),
             check: sockets::check(endpoint).or_else(|| {

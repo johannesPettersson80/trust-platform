@@ -183,10 +183,18 @@ fn browse_opcua_client_nodes(
                 format!("OPC UA node browse failed: {error}"),
             )?;
             #[cfg(feature = "opcua-wire")]
-            if code == crate::opcua::OpcUaClientErrorCode::ClientCertRefused {
+            match code {
                 // The user takes it to the server, whoever asked.
-                answer["error"]["client_certificate"] =
-                    serde_json::json!(crate::opcua::own_client_certificate(&pki_dir));
+                crate::opcua::OpcUaClientErrorCode::ClientCertRefused => {
+                    answer["error"]["client_certificate"] =
+                        serde_json::json!(crate::opcua::own_client_certificate(&pki_dir));
+                }
+                // The user compares it before truST trusts it.
+                crate::opcua::OpcUaClientErrorCode::CertUntrusted => {
+                    answer["error"]["server_certificate_sha256"] =
+                        serde_json::json!(crate::opcua::server_certificate_sha256(&endpoint_url));
+                }
+                _ => {}
             }
             return Ok(answer);
         }
