@@ -352,7 +352,11 @@ fn a_simulator_whose_program_has_an_error_leads_to_it() {
     assert_eq!(
         effect(show),
         Some(&HostEffect::OpenDocument {
-            path: format!("{PROJECT}/src/main.st"),
+            // Windows joins with a backslash.
+            path: PathBuf::from(PROJECT)
+                .join("src/main.st")
+                .display()
+                .to_string(),
             line: Some(15),
         })
     );

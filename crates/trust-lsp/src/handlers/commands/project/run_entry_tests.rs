@@ -424,8 +424,9 @@ fn a_start_of_one_project_sees_no_file_of_a_project_inside_it() {
         let answer = answer(&state, request).expect("an answer");
         (answer["chosen"].clone(), answer["configurations"].clone())
     };
-    let own = own.display().to_string();
-    let line = line.display().to_string();
+    // In the separators of the system, as the answer has them.
+    let shown = |path: PathBuf| path.components().collect::<PathBuf>().display().to_string();
+    let (own, main, line) = (shown(own), shown(main), shown(line));
 
     let project = &plant.0;
     let ask = json!({
@@ -445,10 +446,7 @@ fn a_start_of_one_project_sees_no_file_of_a_project_inside_it() {
         "options": { "runtimeIncludeGlobs": ["src/**/*.st"] },
     });
     let programs = answer(&state, ask).expect("an answer");
-    assert_eq!(
-        programs["chosen"],
-        json!({ "name": "Main", "path": main.display().to_string() })
-    );
+    assert_eq!(programs["chosen"], json!({ "name": "Main", "path": main }));
     let ask = json!({ "action": "folder", "project": project, "active": line, "folders": [] });
     let folder = answer(&state, ask).expect("an answer");
     assert_eq!(folder["folder"], json!(project));
