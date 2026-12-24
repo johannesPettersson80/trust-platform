@@ -1003,7 +1003,11 @@ services, retain and online change see a Rust instance as they see any other (§
 §6.6.3.4): the caller writes the inputs, the block's body runs, the caller reads the outputs. The
 body sees its instance as the Rust struct it declared: the SDK copies the instance's variables from
 the area into the struct before the body and copies the struct's variables back after it returns
-`Ok`. On `Err` the variables the body changed stay as the area held them before the call, and the
+`Ok`. Of a variable whose address another one's overlaps (specification 03 §5), only the elementary
+values that the body changed go back, in the order of their declarations, each in one step with what it
+shares (specification 44 §7.7): one that the body left alone may be older than what the body gave
+another of its variables there, or than what code that it called wrote. On `Err` the variables the body
+changed stay as the area held them before the call, and the
 fault ends the scan (RU-14). A function is called with its inputs by value and its in-outs as
 `InOut<T>`, and returns its result; it has no instance.
 
@@ -1176,7 +1180,8 @@ with named values or an interface is. Each call of the Rust POU reads the block'
 and outputs from its instance into `input` and `output`; `call` gives the instance `input`, runs
 its body and takes its outputs into `output`; when the Rust POU returns, `input` goes back to the
 instance, as Structured Text's assignment of an instance's input does, and `output`, which only the
-block writes, does not.
+block writes, does not. An input whose address another variable's overlaps goes to the instance, at a
+call and when the Rust POU returns, where the Rust POU changed it since the block last had it (RU-28).
 
 A binding passes each value as the Rust type of RU-25's table that a Rust POU's variable of its
 type has, an array of several dimensions, `ARRAY[1..2, 1..3] OF INT`, as the array of arrays of

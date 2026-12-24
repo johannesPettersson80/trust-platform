@@ -1,68 +1,57 @@
-//! Located variables in the process images (specification 10 §2.5; IEC §6.5.5): each binding of an
-//! `AT` declaration or a `VAR_CONFIG` entry resolved to the variable it names, its symbol and the
-//! member the path selects, and an array or a structure spread into its leaves, each at its own
-//! place on the wire: a `BOOL` a bit, the 8- to 64-bit elementary types a byte, a word, a double
-//! word or a long word, a `TIME` a double word of unsigned whole milliseconds, consecutively, or at
-//! the relative addresses of a relatively located structure, whose extent is its greatest leaf end
-//! rounded to bytes and an array's stride.
+//! Located variables in the process images (specification 10 §2.5; IEC §6.5.5): each part of a
+//! variable that a declaration puts at an address ([`super::addresses`]) spread into its leaves, an
+//! array's and a structure's each at its own place on the wire: a `BOOL` a bit, the 8- to 64-bit
+//! elementary types a byte, a word, a double word or a long word, a `TIME` a double word of unsigned
+//! whole milliseconds, consecutively, or at the relative addresses of a relatively located structure,
+//! whose extent is its greatest leaf end rounded to bytes and an array's stride.
 
 use smol_str::SmolStr;
 use trust_runtime_core::io_address::{IoAddress, IoSize};
 use trust_runtime_core::native::image::{BIND_RAW, BIND_TIME_MILLIS};
 
-use super::model::{Binding, Global, ProgramInstance, ProgramType};
+use super::addresses::Located;
+use super::model::Binding;
 use super::types::{Elem, Kind, Ty, Types};
 use super::NativeError;
 
-/// The bindings of the declared `(path, address)` pairs: each resolved to the symbol of its
-/// variable and spread into the leaves of its type.
+/// The bindings of `declared`, each spread into the leaves of its type.
 ///
 /// # Errors
 ///
-/// [`NativeError`] for a path that names no variable or member, and for a type that a process
-/// image does not hold.
+/// [`NativeError`] for a type that a process image does not hold, and for a leaf too far from its
+/// address or in its variable.
 pub(super) fn bindings(
     types: &Types<'_>,
-    declared: Vec<(Vec<SmolStr>, IoAddress)>,
-    globals: &[Global<'_>],
-    instances: &[ProgramInstance],
-    program_types: &[ProgramType<'_>],
+    declared: &[Located],
 ) -> Result<Vec<Binding>, NativeError> {
     let mut bindings = Vec::new();
-    for (path, address) in declared {
-        let (symbol, offset, ty) = resolve(types, &path, globals, instances, program_types)?;
-        // The image refers to a root symbol and offset. Keep the actual leaf name
-        // while walking its type, before the member and index choices are lost.
-        let mut name = symbol.join(".");
-        for member in &path[symbol.len()..] {
-            name.push('.');
-            name.push_str(member);
-        }
+    for Located { part, address } in declared {
+        let name = &part.name;
         let mut leaves = Vec::new();
-        walk(types, ty, 0, offset, &mut leaves, &name)?;
+        walk(types, part.ty, 0, part.offset, &mut leaves, name)?;
         // A hierarchical address (`%IX1.2.3`, IEC §6.5.5.2) binds one elementary variable, whose
         // value lies in a slot of the kernel's hierarchical image, not in a flat image
         // (specification 44 §5.6).
         if address.path.len() > 1 {
             let [leaf] = leaves.as_slice() else {
                 return Err(NativeError::unsupported(format!(
-                    "the located variable {} at a hierarchical address, which is no elementary \
-                     value",
-                    path.join(".")
+                    "the located variable {name} at a hierarchical address, which is no elementary \
+                     value"
                 )));
             };
             bindings.push(Binding {
-                path: symbol,
+                part: part.clone(),
                 leaf_path: leaf.name.clone(),
-                address,
+                address: address.clone(),
                 leaf: leaf.offset,
                 codec: leaf.codec,
+                initial: false,
             });
             continue;
         }
         for leaf in leaves {
             let bits = u64::from(address.byte) * 8 + u64::from(address.bit) + leaf.wire_bit;
-            let byte = u32::try_from(bits / 8).map_err(|_| too_far(&name))?;
+            let byte = u32::try_from(bits / 8).map_err(|_| too_far(name))?;
             let leaf_address = IoAddress {
                 area: address.area,
                 size: leaf.size,
@@ -73,126 +62,21 @@ pub(super) fn bindings(
             };
             if leaf.offset >= 1 << 24 {
                 return Err(NativeError::unsupported(format!(
-                    "the located variable {}, a leaf of which lies 16 MiB into it",
-                    path.join(".")
+                    "the located variable {name}, a leaf of which lies 16 MiB into {}",
+                    part.symbol.join(".")
                 )));
             }
             bindings.push(Binding {
-                path: symbol.clone(),
+                part: part.clone(),
                 leaf_path: leaf.name,
                 address: leaf_address,
                 leaf: leaf.offset,
                 codec: leaf.codec,
+                initial: false,
             });
         }
     }
     Ok(bindings)
-}
-
-/// The `AT` declarations of the members of the function block instances that the program
-/// instances hold, at any depth, each as its path and address (IEC §6.5.5).
-pub(super) fn block_members(
-    types: &Types<'_>,
-    instances: &[ProgramInstance],
-    program_types: &[ProgramType<'_>],
-) -> Vec<(Vec<SmolStr>, IoAddress)> {
-    let mut declared = Vec::new();
-    for instance in instances {
-        let program = &program_types[instance.program];
-        for member in program.members.iter().chain(&program.retained) {
-            let path = vec![instance.name.clone(), member.name.clone()];
-            block(types, member.ty, &path, &mut declared, 0);
-        }
-    }
-    declared
-}
-
-/// Adds the located members of the instance of type `ty` at `path` to `declared`.
-fn block(
-    types: &Types<'_>,
-    ty: Ty,
-    path: &[SmolStr],
-    declared: &mut Vec<(Vec<SmolStr>, IoAddress)>,
-    depth: usize,
-) {
-    // A function block cannot hold itself; the bound guards a malformed table.
-    if depth > 32 {
-        return;
-    }
-    let Some(owner) = types.owner_of(ty) else {
-        return;
-    };
-    let addresses = owner
-        .params()
-        .iter()
-        .map(|param| (&param.name, param.address.as_ref()))
-        .chain(
-            owner
-                .vars()
-                .iter()
-                .map(|var| (&var.name, var.address.as_ref())),
-        );
-    for (name, address) in addresses {
-        if let Some(address) = address
-            && !address.wildcard
-        {
-            let mut member_path = path.to_vec();
-            member_path.push(name.clone());
-            declared.push((member_path, address.clone()));
-        }
-    }
-    for member in types.info(ty).members() {
-        if matches!(types.info(member.ty).kind, Kind::Fb { .. }) {
-            let mut member_path = path.to_vec();
-            member_path.push(member.name.clone());
-            block(types, member.ty, &member_path, declared, depth + 1);
-        }
-    }
-}
-
-/// The symbol path of the variable `path` names, the offset within it of the member the rest of
-/// the path selects, and that member's type.
-fn resolve(
-    types: &Types<'_>,
-    path: &[SmolStr],
-    globals: &[Global<'_>],
-    instances: &[ProgramInstance],
-    program_types: &[ProgramType<'_>],
-) -> Result<(Vec<SmolStr>, u32, Ty), NativeError> {
-    let names_none = || {
-        NativeError::Compile(format!(
-            "the located variable {} names no variable",
-            path.join(".")
-        ))
-    };
-    let (first, rest) = path.split_first().ok_or_else(names_none)?;
-    let (symbol, mut ty, rest) = if let Some(global) = globals
-        .iter()
-        .find(|global| global.name.eq_ignore_ascii_case(first))
-    {
-        (vec![global.name.clone()], global.ty, rest)
-    } else {
-        let instance = instances
-            .iter()
-            .find(|instance| instance.name.eq_ignore_ascii_case(first))
-            .ok_or_else(names_none)?;
-        let (variable, rest) = rest.split_first().ok_or_else(names_none)?;
-        let (member, _) = program_types[instance.program]
-            .member(variable)
-            .ok_or_else(names_none)?;
-        (
-            vec![instance.name.clone(), member.name.clone()],
-            member.ty,
-            rest,
-        )
-    };
-    let mut offset = 0u32;
-    for name in rest {
-        let member = types.info(ty).member(name).ok_or_else(names_none)?;
-        offset = offset.saturating_add(member.offset);
-        ty = member.ty;
-    }
-    Ok((symbol, offset, ty))
 }
 
 /// One leaf on the wire: its bit from the binding's address, its size and codec, and its offset

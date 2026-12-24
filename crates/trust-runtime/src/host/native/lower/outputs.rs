@@ -7,8 +7,8 @@ use super::{unparenthesized, Lowerer, Place};
 use crate::native::NativeError;
 
 /// The outputs to copy when the call returns, and the in-outs that a pointer to bytes gave, whose
-/// string's length follows what the call wrote into them (`after_write`; docs/IEC_DEVIATIONS.md
-/// DEV-039).
+/// string's length follows what the call wrote into them (`after_text_bytes`;
+/// docs/IEC_DEVIATIONS.md DEV-039).
 #[derive(Default)]
 pub(super) struct Outputs {
     pub(super) copies: Vec<OutputCopy>,
@@ -67,14 +67,14 @@ impl Lowerer<'_, '_> {
         ))
     }
 
-    /// After the call: sets the length of each string whose bytes an in-out names (`after_write`),
-    /// then copies each output's place to its variable, in the order of the callee's parameters
+    /// After the call: sets the length of each string whose bytes an in-out names
+    /// (`after_text_bytes`), then copies each output's place to its variable, in the order of the callee's parameters
     /// (IEC §6.6.1.4). Every value is taken before the first variable is written, so that a value
     /// that does not fit its variable leaves them all as they were, and a variable that is itself
     /// an output of the instance changes no later copy (specification 06 §3.1).
     pub(super) fn copy_outputs(&mut self, mut outputs: Outputs) -> Result<(), NativeError> {
         for place in &outputs.written {
-            self.after_write(place);
+            self.after_text_bytes(place);
         }
         outputs.copies.sort_by_key(|copy| copy.position);
         let mut taken = Vec::with_capacity(outputs.copies.len());
@@ -117,8 +117,9 @@ impl Lowerer<'_, '_> {
     }
 
     /// Whether writing `variable` could change `output`: `variable` is reached through a reference,
-    /// or names the output, a part of it or a variable that holds it. A function's or a method's
-    /// output is a temporary of the caller, which no variable names.
+    /// names the output, a part of it or a variable that holds it, or has an address that the
+    /// output's may overlap (specification 44 §7.7). A function's or a method's output is a temporary
+    /// of the caller, which no variable names.
     fn may_change(&self, variable: &Place, output: &Place) -> bool {
         let holds = |whole: &str, part: &str| {
             part.strip_prefix(whole)
@@ -132,6 +133,7 @@ impl Lowerer<'_, '_> {
                 .any(|local| !local.is_ref && local.rust == root);
         output.expr.contains('.')
             && (!named
+                || (variable.shares && output.shares)
                 || holds(&variable.expr, &output.expr)
                 || holds(&output.expr, &variable.expr))
     }

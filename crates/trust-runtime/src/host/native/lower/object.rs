@@ -34,6 +34,7 @@ impl<'a> Lowerer<'_, 'a> {
                 expr: "me".into(),
                 ty,
                 is_ref: true,
+                shares: self.model.types.holds_shared(ty),
             }),
             _ => Err(self.unsupported(node, "THIS outside a function block or a class")),
         }
@@ -52,6 +53,7 @@ impl<'a> Lowerer<'_, 'a> {
             expr: "me.__BASE".into(),
             ty: base,
             is_ref: false,
+            shares: self.model.types.holds_shared(base),
         })
     }
 
@@ -377,6 +379,7 @@ impl<'a> Lowerer<'_, 'a> {
                     expr: temp,
                     ty,
                     is_ref: false,
+                    shares: false,
                 }))
             }
             Called::Place(place) => Ok(Some(place)),

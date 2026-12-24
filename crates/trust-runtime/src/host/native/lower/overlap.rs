@@ -59,6 +59,7 @@ impl Lowerer<'_, '_> {
             expr: self.view(&region, elem, 0, None).unwrap_or(region),
             ty: elem,
             is_ref: false,
+            shares: array.shares,
         })
     }
 
@@ -105,6 +106,7 @@ impl Lowerer<'_, '_> {
             expr,
             ty: place.ty,
             is_ref: true,
+            shares: place.shares,
         })
     }
 
@@ -185,6 +187,7 @@ impl Lowerer<'_, '_> {
         } else {
             self.copy_region(&place.expr, source, place.ty, true);
         }
+        self.after_write(place);
     }
 
     /// The value of the region `place` as a value of `ty`, its region type's own type: a temporary
@@ -199,6 +202,7 @@ impl Lowerer<'_, '_> {
             expr: temp,
             ty,
             is_ref: false,
+            shares: false,
         };
         self.copy_region(&place.expr, &value, place.ty, false);
         value
@@ -264,6 +268,7 @@ impl Lowerer<'_, '_> {
                         expr: format!("{}.{}", own.expr, own_member.field()),
                         ty: own_member.ty,
                         is_ref: false,
+                        shares: false,
                     };
                     match self.view(region, member.ty, member.offset as usize, *bit) {
                         Some(view) => self.copy_leaf(&view, &own_place, into),
@@ -296,6 +301,7 @@ impl Lowerer<'_, '_> {
                     expr: own_expr,
                     ty: own_elem,
                     is_ref: false,
+                    shares: false,
                 };
                 match self.view(&element_region, elem, 0, None) {
                     Some(view) => self.copy_leaf(&view, &own_place, into),

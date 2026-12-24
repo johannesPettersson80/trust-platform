@@ -7,7 +7,7 @@
 use alloc::vec::Vec;
 use core::cell::Cell;
 
-use trust_plc_abi::kernel::{self as abi_kernel, StopSink};
+use trust_plc_abi::kernel::{self as abi_kernel, CallSink};
 use trust_plc_abi::{Cx, FaultCode};
 
 use super::image::{Image, StmtRecord, BIND_TIME_MILLIS};
@@ -124,10 +124,20 @@ impl Stop<'_> {
         })
     }
 
-    // The kernel's areas and frames are cells, so a write needs only a shared reference to the
-    // context (`abi_kernel::write_area`); the module waits in the stop meanwhile, on this thread.
+    /// Writes `data` into area `id` at `offset`, and the variables at the addresses of the variables
+    /// there take what they share with them (specification 44 §7.7).
+    ///
+    /// The kernel's areas and frames are cells, so a write needs only a shared reference to the
+    /// context (`abi_kernel::write_area`); the module waits in the stop meanwhile, on this thread.
     fn write_held_area(&self, id: u8, offset: usize, data: &[u8]) -> bool {
-        abi_kernel::write_area(self.cx, id, offset, data)
+        let written = abi_kernel::write_area(self.cx, id, offset, data);
+        if written {
+            let offset = u32::try_from(offset).unwrap_or(u32::MAX);
+            let length = u32::try_from(data.len()).unwrap_or(u32::MAX);
+            let overlaps = self.images.overlaps;
+            overlaps.written(&mut &*self.cx, id, offset, length);
+        }
+        written
     }
 
     fn write_held_frame(&self, frame: usize, offset: usize, data: &[u8]) -> bool {
@@ -139,8 +149,8 @@ impl Stop<'_> {
 
     /// Writes `value` at the process-image `address` of the held scan, whose images are the areas
     /// that it sampled its inputs into (`%I`), publishes its outputs from (`%Q`) and shares (`%M`):
-    /// into its area, an input also where the next scan samples it, and into every variable bound
-    /// to what it wrote, so that the statements after the hold read it (specification 44 §13.2).
+    /// into its area, an input also where the next scan samples it, and what it wrote into every
+    /// variable bound there, so that the statements after the hold read it (specification 44 §13.2).
     fn write_held_image(&self, address: &IoAddress, value: Value) -> Result<(), RuntimeError> {
         let Some(write) = FlatWrite::at(address)? else {
             return self.write_held_slot(address, value);
@@ -158,9 +168,21 @@ impl Stop<'_> {
             return Err(outside());
         }
         write_flat_image(&mut bytes, address, value)?;
-        for binding in self.images.bindings {
+        let given = |binding: &Binding| {
+            let mut image = [0; 8];
+            let held = bytes.get(binding.byte as usize..).unwrap_or(&[]);
+            for (byte, held) in image.iter_mut().zip(held).take(binding.image_bytes()) {
+                *byte = *held;
+            }
+            image
+        };
+        for binding in self.images.overlaps.bindings {
             if write.reaches(binding) {
-                self.check_held(binding, bytes.get(binding.byte as usize..).unwrap_or(&[]))?;
+                let image = given(binding);
+                let (start, bytes, mask) = write.given(binding, &image);
+                if let Some(taken) = binding.with_bits(&&*self.cx, start, bytes, mask) {
+                    self.check_held(binding, &taken)?;
+                }
             }
         }
         if !abi_kernel::write_area(self.cx, area, 0, &bytes) {
@@ -173,9 +195,11 @@ impl Stop<'_> {
                 }
             }
         }
-        for binding in self.images.bindings {
+        for binding in self.images.overlaps.bindings {
             if write.reaches(binding) {
-                self.sample_held(binding, bytes.get(binding.byte as usize..).unwrap_or(&[]));
+                let image = given(binding);
+                let (start, bytes, mask) = write.given(binding, &image);
+                binding.take_bits(&mut &*self.cx, start, bytes, mask);
             }
         }
         Ok(())
@@ -189,7 +213,7 @@ impl Stop<'_> {
         let cells = self.images.hierarchical.get(slot).unwrap_or(&[]);
         let held: Vec<u8> = cells.iter().map(Cell::get).collect();
         let written = written_slot(&held, address, value)?;
-        for binding in self.images.bindings {
+        for binding in self.images.overlaps.bindings {
             if binding.hierarchical && binding.byte as usize == start {
                 self.check_held(binding, &written)?;
             }
@@ -197,7 +221,7 @@ impl Stop<'_> {
         for (cell, byte) in cells.iter().zip(written) {
             cell.set(byte);
         }
-        for binding in self.images.bindings {
+        for binding in self.images.overlaps.bindings {
             if binding.hierarchical && binding.byte as usize == start {
                 self.sample_held(binding, &written);
             }
@@ -223,7 +247,9 @@ impl Stop<'_> {
         let count = binding.image_bytes().min(image.len());
         bytes[..count].copy_from_slice(&image[..count]);
         let (value, length) = binding.taken(bytes);
-        self.write_held_area(binding.area, binding.offset as usize, &value[..length]);
+        // Every binding's variable lies in its area, which the program's admission checked.
+        let offset = binding.offset as usize;
+        let _ = abi_kernel::write_area(self.cx, binding.area, offset, &value[..length]);
     }
 
     /// What the next scan samples, including the bits beside a written bit of an overlay.
@@ -256,12 +282,15 @@ impl Stop<'_> {
         let bytes = offset..offset.saturating_add(size);
         let bound = self
             .images
+            .overlaps
             .bindings
             .iter()
             .filter(|binding| binding.image != 2 && binding.covered_by(area, &bytes));
         if bound.clone().any(|binding| binding.exceeds_millis(self)) {
             for binding in bound.filter(|binding| binding.codec == BIND_TIME_MILLIS) {
                 self.sample_held(binding, &self.held_bytes(binding));
+                let overlaps = self.images.overlaps;
+                overlaps.take_back(&mut &*self.cx, binding);
             }
             return Err(RuntimeError::Overflow);
         }
@@ -271,12 +300,13 @@ impl Stop<'_> {
             } else {
                 0
             };
-            let (value, length) = binding.encoded(self, previous, bit)?;
+            let (value, length) = binding.encoded(&&*self.cx, previous, bit)?;
             let start = binding.byte as usize;
             let cells = if binding.hierarchical {
                 self.images.hierarchical
             } else {
-                self.write_held_area(binding.image, start, &value[..length]);
+                // Every binding's address lies in its image, as its variable lies in its area.
+                let _ = abi_kernel::write_area(self.cx, binding.image, start, &value[..length]);
                 if binding.image != 1 {
                     continue;
                 }
@@ -386,7 +416,8 @@ pub(super) fn arm_bits(bits: &[Cell<u8>], every: bool, wanted: &dyn Fn(u32) -> b
     any
 }
 
-/// The kernel's sink for the stops of one call: it hands each to the scan's hooks, and keeps the
+/// The kernel's sink for a call that a debugger may hold: it hands each stop to the scan's hooks,
+/// shares what the call writes with the variables at the same addresses, and keeps the
 /// error a hook ended the scan with, which the call reports in place of the module's fault.
 pub(super) struct HeldScan<'h, 'i> {
     pub(super) hooks: &'h mut dyn ScanHooks,
@@ -396,7 +427,7 @@ pub(super) struct HeldScan<'h, 'i> {
     pub(super) error: Option<RuntimeError>,
 }
 
-impl StopSink for HeldScan<'_, '_> {
+impl CallSink for HeldScan<'_, '_> {
     fn stop(&mut self, cx: &mut Cx, _stmt: u32) -> u32 {
         let mut stop = Stop::new(cx, self.image, self.bits, self.images);
         match self.hooks.on_stop(&mut stop) {
@@ -406,5 +437,9 @@ impl StopSink for HeldScan<'_, '_> {
                 FaultCode::ModuleInternal as u32
             }
         }
+    }
+
+    fn share(&mut self, mut cx: &Cx, area: u8, offset: u32, length: u32) {
+        self.images.overlaps.written(&mut cx, area, offset, length);
     }
 }

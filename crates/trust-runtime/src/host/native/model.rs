@@ -10,6 +10,8 @@ use std::collections::HashMap;
 use smol_str::SmolStr;
 use trust_hir::TypeId;
 
+use super::addresses::{Part, Variables};
+use super::shared::SharedVariables;
 use super::types::{lay_out, mangle, Kind, Member, Span, StdFb, Ty, Types};
 use super::NativeError;
 use crate::harness::{AccessPart, AccessPath, ConfigModel, ConnectionEnd, LoweredApplication};
@@ -17,7 +19,6 @@ use crate::io::{IoAddress, IoSize};
 use crate::program_model::{Expr, InitArg, VarDef};
 use crate::task::ProgramDef;
 use crate::RetainPolicy;
-use trust_runtime_core::memory::IoArea;
 use trust_runtime_core::native::image::{SYMBOL_CONSTANT, SYMBOL_INSTANCE, SYMBOL_RETAINED};
 
 /// Whether a declaration's qualifier keeps the variable across a warm restart.
@@ -128,15 +129,18 @@ pub(super) struct BlockTask {
 /// A variable bound to a process image address (`AT %…` or `VAR_CONFIG`), or one leaf of a located
 /// array or structure (`located`).
 pub(super) struct Binding {
-    /// The path of the variable's symbol: a global's name, or the program instance first.
-    pub(super) path: Vec<SmolStr>,
+    /// The variable that a declaration puts at the address.
+    pub(super) part: Part,
     /// Full engineering name, including any VAR_CONFIG member and array subscripts.
     pub(super) leaf_path: SmolStr,
     pub(super) address: IoAddress,
-    /// The offset of the bound leaf within the variable.
+    /// The offset of the bound leaf within the variable of an area that holds `part`.
     pub(super) leaf: u32,
     /// The leaf's codec: `BIND_RAW` or `BIND_TIME_MILLIS`.
     pub(super) codec: u32,
+    /// Whether a declaration gives the leaf an initial value, which only a program whose variables
+    /// overlap at their addresses asks (`init::starting_memory`).
+    pub(super) initial: bool,
 }
 
 /// One field of an area: a global, or a program instance's part.
@@ -261,14 +265,15 @@ impl<'a> Model<'a> {
         let (program_types, instances, block_tasks) =
             instances(lowered, configuration, &mut types)?;
         let tasks = tasks(configuration, tests, &block_tasks);
-        let mut declared = bindings(configuration, &globals, &instances, &program_types)?;
-        declared.extend(super::located::block_members(
-            &types,
-            &instances,
-            &program_types,
-        ));
-        let bindings =
-            super::located::bindings(&types, declared, &globals, &instances, &program_types)?;
+        let variables = Variables {
+            types: &types,
+            globals: &globals,
+            instances: &instances,
+            program_types: &program_types,
+        };
+        let declared = variables.located(configuration)?;
+        let bindings = super::located::bindings(&types, &declared)?;
+        types.shared = SharedVariables::of(&types, &bindings, &globals, &instances, &program_types);
         let images = images(&bindings)?;
         let area_g = AreaLayout::new(
             globals
@@ -329,6 +334,16 @@ impl<'a> Model<'a> {
             rust_places: std::collections::BTreeSet::new(),
             function_files: HashMap::new(),
         })
+    }
+
+    /// The variables that the program's areas hold.
+    pub(super) fn variables(&self) -> Variables<'_, 'a> {
+        Variables {
+            types: &self.types,
+            globals: &self.globals,
+            instances: &self.instances,
+            program_types: &self.program_types,
+        }
     }
 
     /// The conversion rules the program is built with: those of its language rules (specification
@@ -545,13 +560,59 @@ fn globals<'a>(
                 no_exit: local.no_exit,
                 retained: retained(local.retain),
                 constant: local.constant,
-                address: None,
+                address: local.address.clone(),
                 noinit: local.noinit,
                 hidden: true,
             });
         }
     }
+    // So does a frame's variable that is declared at an address: it is the one variable there
+    // (specification 03 §5), which its body starts at a declared initial value itself.
+    for (owner, local) in located_locals(lowered) {
+        globals.push(Global {
+            name: crate::program_model::static_storage_name(&owner, &local.name),
+            ty: types.of(local.type_id)?,
+            type_id: Some(local.type_id),
+            initializer: None,
+            init_args: &[],
+            no_exit: false,
+            retained: false,
+            constant: local.constant,
+            address: local.address.clone(),
+            noinit: false,
+            hidden: true,
+        });
+    }
     Ok(globals)
+}
+
+/// The variables that a call would hold, were they not declared at an address (specification 03 §5): of
+/// a function's or a method's `VAR` and of `VAR_TEMP`, each with the name that its storage has its
+/// owner by.
+fn located_locals(lowered: &LoweredApplication) -> impl Iterator<Item = (SmolStr, &VarDef)> {
+    let builder = &lowered.builder;
+    let functions = builder.functions().values();
+    let functions = functions.map(|def| (def.name.clone(), def.locals.as_slice()));
+    let programs = lowered.program_defs.values();
+    let programs = programs.map(|def| (&def.name, def.temps.as_slice(), def.methods.as_slice()));
+    let blocks = builder.function_blocks().values();
+    let blocks = blocks.map(|def| (&def.name, def.temps.as_slice(), def.methods.as_slice()));
+    let classes = builder.classes().values();
+    let classes = classes.map(|def| (&def.name, <&[VarDef]>::default(), def.methods.as_slice()));
+    let owners = programs.chain(blocks).chain(classes);
+    let owned = owners.flat_map(|(owner, temps, methods)| {
+        let methods = methods.iter().map(move |method| {
+            let owner = crate::program_model::method_static_storage_owner(owner, &method.name);
+            (owner, method.locals.as_slice())
+        });
+        std::iter::once((owner.clone(), temps)).chain(methods)
+    });
+    functions.chain(owned).flat_map(|(owner, locals)| {
+        let located = locals
+            .iter()
+            .filter(|local| local.address.is_some() && !local.external);
+        located.map(move |local| (owner.clone(), local))
+    })
 }
 
 /// The program instances of the configuration and the layout of each program type they use.
@@ -677,182 +738,6 @@ fn tasks(configuration: &ConfigModel, tests: &[SmolStr], block_tasks: &[BlockTas
     tasks
 }
 
-/// The variables bound to the process image: the directly addressed globals, `VAR_CONFIG` and `AT`
-/// in the programs.
-#[allow(clippy::type_complexity)]
-fn bindings(
-    configuration: &ConfigModel,
-    globals: &[Global<'_>],
-    instances: &[ProgramInstance],
-    program_types: &[ProgramType<'_>],
-) -> Result<Vec<(Vec<SmolStr>, IoAddress)>, NativeError> {
-    // A variable at an incomplete location (`AT %I*`) takes the address the configuration's
-    // `VAR_CONFIG` gives it (IEC §6.5.5.4), and a build without one fails.
-    let mut incomplete: Vec<(Vec<SmolStr>, IoArea)> = Vec::new();
-    let mut bindings: Vec<(Vec<SmolStr>, IoAddress)> = Vec::new();
-    for global in globals {
-        let Some(address) = global.address.clone() else {
-            continue;
-        };
-        let path = vec![global.name.clone()];
-        if address.wildcard {
-            incomplete.push((path, address.area));
-        } else {
-            bindings.push((path, address));
-        }
-    }
-    for init in &configuration.config_inits {
-        let Some(address) = init.address.clone() else {
-            continue;
-        };
-        let AccessPath::Parts(parts) = &init.path else {
-            return Err(NativeError::unsupported("a VAR_CONFIG direct path".into()));
-        };
-        let mut path = Vec::with_capacity(parts.len());
-        for part in parts {
-            let AccessPart::Name(name) = part else {
-                return Err(NativeError::unsupported(
-                    "a VAR_CONFIG path with an index or a partial access".into(),
-                ));
-            };
-            path.push(name.clone());
-        }
-        bindings.push((path, address));
-    }
-    for instance in instances {
-        let program = &program_types[instance.program];
-        for var in &program.def.vars {
-            if let Some(address) = var.address.clone() {
-                let path = vec![instance.name.clone(), var.name.clone()];
-                if address.wildcard {
-                    incomplete.push((path, address.area));
-                } else {
-                    bindings.push((path, address));
-                }
-            }
-        }
-    }
-    // An input or an output that the configuration connects to a directly represented variable
-    // lies there for its instance, as `VAR_CONFIG` locates a variable: the scan samples the input
-    // and publishes the output (IEC §6.8.2, Table 62 8a, 9a). An input reads an input or a marker
-    // address, an output writes an output or a marker address.
-    for instance in instances {
-        let program = &program_types[instance.program];
-        for connection in &instance.connections {
-            let ConnectionEnd::Address { address, text } = &connection.end else {
-                continue;
-            };
-            let named = || format!("{}.{}", instance.name, connection.parameter);
-            let Some(var) = program
-                .def
-                .vars
-                .iter()
-                .find(|var| var.name.eq_ignore_ascii_case(&connection.parameter))
-            else {
-                return Err(NativeError::Compile(format!(
-                    "the program {} of instance {} has no input or output {}",
-                    program.def.name, instance.name, connection.parameter
-                )));
-            };
-            if var.address.is_some() {
-                return Err(NativeError::Compile(format!(
-                    "{} is connected to {text} and declared at an address",
-                    named()
-                )));
-            }
-            let (allowed, what) = if connection.output {
-                (
-                    IoArea::Output,
-                    "an output writes an output or a marker address",
-                )
-            } else {
-                (IoArea::Input, "an input reads an input or a marker address")
-            };
-            if address.area != allowed && address.area != IoArea::Memory {
-                return Err(NativeError::Compile(format!(
-                    "{} is connected to {text}: {what} (IEC 61131-3 Table 62 8a, 9a)",
-                    named()
-                )));
-            }
-            let path = vec![instance.name.clone(), var.name.clone()];
-            if bindings.iter().any(|(bound, _)| same_path(bound, &path)) {
-                return Err(NativeError::Compile(format!(
-                    "{} is connected to {text} and located by VAR_CONFIG",
-                    named()
-                )));
-            }
-            bindings.push((path, address.clone()));
-        }
-    }
-    // A location entry that names a variable by its name alone, no global, completes the one
-    // incomplete location of that name (specification 03 §2): `out AT %QX0.1` gives `P1.out` its
-    // address when no other program instance declares an `out` at an incomplete location.
-    for (bound, _) in &mut bindings {
-        if let [name] = bound.as_slice()
-            && !globals
-                .iter()
-                .any(|global| global.name.eq_ignore_ascii_case(name))
-        {
-            let mut named = incomplete.iter().map(|(path, _)| path).filter(|path| {
-                path.last()
-                    .is_some_and(|last| last.eq_ignore_ascii_case(name))
-            });
-            match (named.next(), named.next()) {
-                (Some(path), None) => *bound = path.clone(),
-                (Some(_), Some(_)) => {
-                    return Err(NativeError::Compile(format!(
-                        "VAR_CONFIG {name} names an incomplete location of several program \
-                         instances"
-                    )));
-                }
-                _ => {}
-            }
-        }
-    }
-    // The asterisk stands for the size and the address only: the completion keeps the declared
-    // area (IEC §6.5.5.4; specification 03 §5).
-    for (path, area) in incomplete {
-        let configured = bindings.iter().find(|(bound, _)| {
-            bound.len() == path.len()
-                && bound
-                    .iter()
-                    .zip(&path)
-                    .all(|(a, b)| a.eq_ignore_ascii_case(b))
-        });
-        match configured {
-            None => {
-                return Err(NativeError::Compile(format!(
-                    "{} lies at an incomplete location that no VAR_CONFIG completes",
-                    path.join(".")
-                )));
-            }
-            Some((_, address)) if address.area != area => {
-                return Err(NativeError::Compile(format!(
-                    "VAR_CONFIG completes {}, declared at {}*, with an address of another area",
-                    path.join("."),
-                    area_prefix(area)
-                )));
-            }
-            Some(_) => {}
-        }
-    }
-    Ok(bindings)
-}
-
-/// Whether two symbol paths are the same, compared without case.
-fn same_path(a: &[SmolStr], b: &[SmolStr]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.eq_ignore_ascii_case(b))
-}
-
-/// The prefix of the process image area `area`: `%I`, `%Q` or `%M`.
-fn area_prefix(area: IoArea) -> &'static str {
-    match area {
-        IoArea::Input => "%I",
-        IoArea::Output => "%Q",
-        IoArea::Memory => "%M",
-    }
-}
-
 /// The bytes of the input, output and marker images the bindings reach.
 fn images(bindings: &[Binding]) -> Result<[u32; 3], NativeError> {
     let mut images = [0u32; 3];
@@ -864,7 +749,7 @@ fn images(bindings: &[Binding]) -> Result<[u32; 3], NativeError> {
         let Ok(Some(end)) = binding.address.flat_byte_end() else {
             return Err(NativeError::unsupported(format!(
                 "the address of {}",
-                binding.path.join(".")
+                binding.part.name
             )));
         };
         let (image, area) = match binding.address.area {
@@ -875,7 +760,7 @@ fn images(bindings: &[Binding]) -> Result<[u32; 3], NativeError> {
         // Each process image holds at most 16 MiB (specification 11 §6.4).
         let len = usize::try_from(end).unwrap_or(usize::MAX);
         trust_runtime_core::io_image::validate_process_image_area_len(
-            &format!("the {area} image of {}", binding.path.join(".")),
+            &format!("the {area} image of {}", binding.part.name),
             len,
         )
         .map_err(|error| NativeError::Compile(error.to_string()))?;

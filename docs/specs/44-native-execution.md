@@ -640,15 +640,24 @@ test image (specification 22) are program instances with their entries, which no
 test's invocation (`cycle.step`'s `run`) runs one, and no start of the image does. `IOBIND` carries one
 record per `VAR_CONFIG` binding and each `AT %…` declaration: symbol index (4), direct address
 as specification 10 §9.2 parses it (area 1, size 1, byte offset 4, bit 1, kind 1), flags (4).
+A declaration in a function block, a class, a structure or a union has one record for each variable that
+holds one of the type, at any depth (specification 03 §5): its symbol is the member's own
+(`Main.Lamps[2].Lit`, §5.7), by which the list of the inputs and outputs and a recording name the
+address. Where two members have one name, as a base's `PRIVATE` variable may have, the record of the one
+that the name does not find has the symbol of the variable that holds them, and its offset is the member's
+in it. The records follow the declarations: the globals, each followed by what it holds, in the members'
+order (a base's first) and the elements' (row-major); the `VAR_CONFIG` entries; each program instance's
+variables in the same way; the inputs and outputs that the configuration connects to an address.
 A directly represented variable that a body names (`x := %IX0.1;`, IEC §6.5.5.1) is a global of
 its address's own name, `%IX0.1`, of the size's type, with one record as a global declared `AT` it
 has (specification 03 §5).
 A hierarchical address (`%IX1.2.3`, IEC §6.5.5.2) binds one elementary variable: its kind is 1 and
 the byte offset's place holds the offset in `STRINGS` of the address as the declaration spells it.
-Its value lies in a slot of the kernel's hierarchical image, 8 bytes per such address, which the variables
-bound there share and no driver fills: Live Values and a test write and read it by its address, the scan samples and
-publishes it as it does an image's, and an online change carries the values at the addresses both
-programs bind. The kernel refuses, before a scan samples anything, an input or marker value that is
+A slot of the kernel's hierarchical image, 8 bytes per such address, stands there for a process image:
+it holds the value at the address and no driver fills it. Every variable bound there has storage of its
+own (§7.7), which the scan samples from the slot and publishes to it as it does with an image's; Live
+Values and a test write and read the slot by its address; and an online change carries the values at the
+addresses both programs bind. The kernel refuses, before a scan samples anything, an input or marker value that is
 no declared value of its variable's enumeration (`IoDriver`, specification 32 §5), and an input whose
 bound `REAL` or `LREAL` leaf holds bits that are no finite number (`IoDriver` `typed REAL
 process-image value must be finite`, or `LREAL`; specification 11, "Floating-point boundary admission
@@ -657,8 +666,9 @@ program's input area and the output image as its output area: a write at an addr
 refused as one past the marker area is, and the sample copies the area's length.
 A located structure or array is one record per leaf, each at its own address (specification 10
 §2.5): the flags carry the leaf's codec in bits 0 to 6, 0 for its bytes as they are and 1 for a
-`TIME` that the wire carries as a double word of unsigned whole milliseconds, in bit 7 whether the
-declaration gives the leaf an initial value (§7.7), and the leaf's offset in its variable from bit 8. The kernel builds its process image and task state from these records
+`TIME` that the wire carries as a double word of unsigned whole milliseconds, in bit 7 whether a
+declaration gives the leaf an initial value (§7.7; written for a program whose variables overlap at
+their addresses), and the leaf's offset in its variable from bit 8. The kernel builds its process image and task state from these records
 as it does today from `RESOURCE_META`.
 
 ### 5.7 Symbol table
@@ -688,14 +698,17 @@ name a member of a structure, union, function block, class or program instance (
 inherited members included, its hidden `__BASE` and `__CLASS` not), and each index list an element
 of an array in row-major order within its declared bounds; an index list of an open array's type
 (the sentinel bounds of §5.8) names nothing, as its elements and their bounds are the caller's
-array's (§7.3); a path outside the program is refused with its reason. A member marked `noinit`
-inside an array has a hidden symbol at each element's path (`Main.Meters[1].Count`) for the
-restart (§6.7). The lists of variables reach it through the array as usual, once. A walk of the type table finds
+array's (§7.3); a path outside the program is refused with its reason. A member inside an array that is
+marked `noinit` has a hidden symbol at each element's path (`Main.Meters[1].Count`) for the restart
+(§6.7), and one at an address has it for its binding (§5.6). The lists of variables reach them through the
+array as usual, once. A walk of the type table finds
 every function block and class instance where it is declared, the elements of an array of instances in
 row-major order. A function block's and a class's instance also holds its methods' `VAR_STAT` variables
 (specification 01 §3), an inherited method's too: they are members of its type named
 `__STAT::<owner>::<method>::<name>`, and a function's are globals named `__STAT::<function>::<name>`, the
-owner with its namespace. A path and a walk lead into them under these names, and the lists of
+owner with its namespace. A variable of a function's or a method's `VAR` or of `VAR_TEMP` that is declared
+at an address, which is one variable for all calls (specification 03 §5), is such a global too, named
+`__STAT::<function, program or block>::<name>` or `__STAT::<owner>::<method>::<name>`. A path and a walk lead into them under these names, and the lists of
 variables leave them out. (Until 23 December 2026, checklist G940, no walk led into a function block's:
 a TCP, UDP, S7, EtherNet/IP or link block in a method's `VAR_STAT` exchanged nothing and reported no
 error, and an alarm there was never shown.) A path has at most 32 steps after its variable's name, and a
@@ -1677,9 +1690,9 @@ common (§5.6), each variable's value taken in the form that its address holds.
   alone, no image and no value at a hierarchical address; it changes no other variable, allocates
   nothing and never fails.
 - **A value that its address cannot hold**, a `TIME` that whole unsigned 32-bit milliseconds cannot,
-  has no bits there: it gives the others none, and the scan's publication faults on it as it does at
-  every address. A variable that holds such a value and takes some of its bits from another takes the
-  others as zeros. A `TIME` whose milliseconds another one leaves as they are keeps its part of a
+  has no bits there: it gives the others none. At an output or a marker the scan's publication faults
+  on it, at an input the next sample replaces it, as with every such value. A variable that holds one and
+  takes some of its bits from another takes the others as zeros. A `TIME` whose milliseconds another one leaves as they are keeps its part of a
   millisecond. An enumeration takes a number that it does not declare, a `REAL` the bits of a NaN: the
   sample refuses both where §5.6 says so.
 - **After a write** the generated code calls `share` (§8.2) with the place of what was written: its
@@ -1689,29 +1702,34 @@ common (§5.6), each variable's value taken in the form that its address holds.
 - **Where the generated code calls it.** After the store of every statement whose target is such a
   variable or a part of one: an assignment, a copy of a structure, an array or an instance, a write of
   a bit or a character, a `FOR` loop's control variable at the start of each pass, an output taken with
-  `=>`, and a function's or a method's result. A member of a function block or a class is such a target
+  `=>`, a function's or a method's result, and in the start entry the values that a declaration gives an
+  instance's variables around its `FB_init` (§6.7). A member of a function block or a class is such a target
   when an instance of its type has such an address. After a write through a reference, a pointer or a
-  `VAR_IN_OUT`, when the program takes a reference to any such variable or gives one as a `VAR_IN_OUT`.
-  The build leaves all of it out of a program without such variables, so that such a program's code is
-  what it was.
-- **The place.** The build knows it for a variable that the statement names. For one that it reaches
-  through a reference, a pointer, a `VAR_IN_OUT` or `THIS`, the code finds the area and the offset from
-  the variable's address, as `REF` does (§7.3). A function's own variable lies in no area, and a place
-  that no record of the list has shares nothing.
+  `VAR_IN_OUT` too, which may name any variable. The build leaves all of it out of a program without
+  such variables, so that such a program's code is what it was.
+- **The place.** The code finds the area and the offset from the written variable's address, as `REF`
+  does (§7.3), whether the statement names the variable or reaches it through a reference, a pointer, a
+  `VAR_IN_OUT` or `THIS`. A function's own variable lies in no area, and a place that no record of the
+  list has shares nothing.
 - **One step.** Nothing lies between a store and its `share`: no statement hook, no count of the
   budget, no other call and no check that can fault. A statement that writes several variables has one
   such step for each, so that neither a fault nor a hold ever finds two of them apart.
 - **Rust POUs** (specification 48 RU-29). The SDK shares a write through a `Ref`, which has the call's
-  context, as the generated code shares one through a reference. A function's or a method's `InOut`
+  context, as the generated code shares one through a reference, but in every program, since it does
+  not know the program: the kernel finds nothing to share. A function's or a method's `InOut`
   writes the caller's variable without the context and lives no longer than its call: the caller's code
-  shares each such variable once the call has ended, also when it ended with a fault.
+  shares each such variable directly after the call, also when it ended with a fault. The variables that
+  a Rust body works on as copies go back as specification 48 RU-28 says: of one that overlaps another,
+  each elementary value that the body changed, with its `share`.
 - **Library code** (§8.11) that writes such a member: the kernel's `write` ends with `share`'s work.
 - **At a start** the kernel settles the whole list, in the order of specification 11, "Directly
   represented variables at restart": the records of variables without an initial value, those with one
-  (bit 7 of §5.6's flags), and those whose value the restart keeps, each of the three in the order of
-  `IOBIND`, which is the declarations'. It does so once the starting memory and the kept values lie in
-  the areas, before the start entry (§6.7) runs. The `noinit` values, which return after that entry,
-  are settled then, in the same order.
+  (bit 7 of §5.6's flags), and those of the retained variables that a warm restart keeps, each of the
+  three in the order of `IOBIND`, which is the declarations'. It does so once the starting memory and
+  the retained values lie in the areas, before the start entry (§6.7) runs. A `noinit` variable is among
+  the first two there, since its kept value returns only after that entry (specification 10 §4.8). When
+  the `noinit` values have returned, the kernel settles the records of all kept variables, the retained
+  and the `noinit` ones, in the order of `IOBIND`: they count over what the entry wrote.
 
 ## 8. The kernel
 
@@ -3329,8 +3347,10 @@ interpreter's device loop takes (`RunControl`), and whose control requests (`bre
   writes and forces (§13.3) are applied when the hold ends, before the statement runs, as at a cycle
   start. Those at addresses give their value to the variables bound there at once, an input's too, and
   the next scan samples an input's where it was written. Those of variables, and a debugger's write
-  below, are shared with the variables at their address (§7.7) before the held statement runs. Before a write at a flat or hierarchical
-  address changes anything, the checks of the sample (§5.6) apply to every binding it reaches.
+  below, are shared with the variables at their address (§7.7) before the held statement runs. A write at
+  an address gives those variables the bits that it writes, and each keeps its others, as the program left
+  them. Before a write at a flat or hierarchical address changes anything, the checks of the sample
+  (§5.6) apply to the value that every binding it reaches would have.
   A refusal reports the same error for that request alone and the held scan goes on.
 - **A debugger's write at a hold** (`debug.set`, specification 11 §6.13.4; specification 13,
   "setVariable and setExpression"; the owner, 26 October 2026: "did you run a program, simulate and
@@ -3428,14 +3448,16 @@ over a one-shot write of its address, and a force of the address, applied after 
 written marker keeps its value; and a written input keeps it until a driver's next input read
 replaces it, as an I/O update replaces a written input. A `TIME` bound in whole milliseconds to an input
 or a marker that its address cannot hold is refused, after the scan as well, before any binding of
-the written variable is written out, and each such `TIME` of it takes back its address's value. A write at a hold
+the written variable is written out, and each such `TIME` of it takes back its address's value, with the
+bits that other variables at the address hold (§7.7). A write at a hold
 reaches its variable for the rest of the held scan, which sampled its inputs before it stopped
 (§13.2). A write of a variable, by a tool, a service or a link of the runtime, and a force of one, is shared
 with the variables at its address as a statement's write is (§7.7), at each point of the scan above
 where it is applied. Between two of these points a statement of the program that writes one of them
 counts in the forced variable, as one that writes the forced variable itself does. A write at an output or a marker address, a queued write or a force, is the value of its
-variables at once: it also writes every variable bound to the bytes or the bit it writes, through its
-binding's codec, and at an output the program's output area there, so that the program and the
+variables at once: it also gives every variable bound to a byte or to the bit that it writes the bits
+that it wrote, through the binding's codec, while the variable keeps its others, and at an output the
+program's output area there, so that the program and the
 runtime's links read it, and each scan's publication carries it on, an output's to the drivers, until
 the program writes the variable itself, as CODESYS writes the variable of an output. The value a request
 carries is an IEC 61131-3 literal of the declared type of its target, through aliases and
@@ -3745,7 +3767,7 @@ call of library code by a misuse is reported as the runtime error `LibraryMisuse
 | 0.106 | 23 December 2026 | §12.2: the drivers' images of the inputs and outputs get no shorter by an online change. §13.3: one set of forces holds for a whole cycle, the one that held when it started, and a write at an output or a marker address is the value of its variables at once. |
 | 0.107 | 23 December 2026 | §8.11 NX-25, NX-26, NX-28, NX-33: a number that the member's type does not take, outside a subrange or not declared by an enumeration, is misuse and is not written; no form of a link or an event has a layout before step 3 of specification 52, and the SDK offers no call that stages one; the watchdog's action `restart` drives the safe outputs at a call that does not return, since no restart follows. |
 | 0.108 | 23 December 2026 | §5.6: the variables at one hierarchical address share its slot. §8.5: a program that starts or restarts without its scan thread, and one in a test, a bench or a conformance case, has a stack whose end is checked. §13.2: a write or a force at an address while a program is held reaches the variables bound there before the held statement runs. §13.3: a device without memory for the copy that undoes a tool's method call refuses the call. §8.11 NX-33: the log names the fault of a late Stop once. |
-| 0.110 | 24 December 2026 | §7.7 (new, NX-35): the variables whose addresses overlap hold one value in the bits that they share, so that a write of one is read in the others by the next statement; until now each kept its own until the end of the scan. §8.2: the kernel's sixth function `share` and interface version 12. §5.6: bit 7 of an I/O binding's flags says that the declaration gives an initial value. §6.6: a `FOR` loop's control variable at such an address is held in no local. §12.3, §13.2, §13.3: the same at an online change, at a hold, and for a tool's write or force. |
+| 0.110 | 24 December 2026 | §7.7 (new, NX-35): the variables whose addresses overlap hold one value in the bits that they share, so that a write of one is read in the others by the next statement; until now each kept its own until the end of the scan. §8.2: the kernel's sixth function `share` and interface version 12. §5.6: bit 7 of an I/O binding's flags says that the declaration gives an initial value. §6.6: a `FOR` loop's control variable at such an address is held in no local. §12.3, §13.2, §13.3: the same at an online change, at a hold, and for a tool's write or force. §13.2, §13.3: a write at an address gives a variable there the bits that it writes alone; until now it also put the image's other bits back into the variable, which the program or a tool had written by name since. §5.6, §5.7: a variable that a function block, a class, a structure or a union declares at an address has a record in every instance, until now only in one that a program or a block there declares by itself, with the variable's own symbol; and a variable of a call at an address is a global. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

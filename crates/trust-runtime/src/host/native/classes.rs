@@ -14,6 +14,7 @@ use smol_str::SmolStr;
 
 use super::types::{lay_out, mangle, Elem, Kind, Member, Ty, TypeInfo, Types};
 use super::NativeError;
+use crate::io::IoAddress;
 use crate::program_model::{
     property_setter_method_name, ClassDef, EdgeInput, FunctionBlockBase, FunctionBlockDef,
     InterfaceDef, MethodDef, Param, PropertyAlias, VarDef,
@@ -405,6 +406,16 @@ impl<'a> Owner<'a> {
         false
     }
 
+    /// The address that its own variable `name` is declared `AT`, an input or output of a function
+    /// block included.
+    fn declared_address(self, name: &str) -> Option<&'a IoAddress> {
+        let is_named = |param: &&Param| param.name.eq_ignore_ascii_case(name);
+        match self.params().iter().find(is_named) {
+            Some(param) => param.address.as_ref(),
+            None => self.variable(name)?.address.as_ref(),
+        }
+    }
+
     /// Its input, output or in-out `name`, where it or a type it extends declares it.
     pub(in crate::native) fn declared_param(
         self,
@@ -486,6 +497,10 @@ impl<'a> Types<'a> {
         };
         let fields = self.own_members(owner, first)?;
         let (mut members, size, align) = lay_out(fields, self);
+        let mut addresses: Vec<Option<IoAddress>> = members
+            .iter()
+            .map(|member| owner.declared_address(&member.name).cloned())
+            .collect();
         if let Some(base) = base {
             // The base's variables, which lie inside `__BASE` at offset 0.
             let inherited: Vec<Member> = self
@@ -497,6 +512,11 @@ impl<'a> Types<'a> {
                     ..member.clone()
                 })
                 .collect();
+            let count = inherited.len();
+            addresses.splice(
+                0..1,
+                (0..count).map(|index| self.member_address(base, index).cloned()),
+            );
             members.splice(0..1, inherited);
         }
         // The id is the type's place among the types with an id, which its members' types, laid
@@ -519,6 +539,7 @@ impl<'a> Types<'a> {
             name: name.clone(),
             rust,
         });
+        self.note_addresses(ty, addresses);
         if has_class {
             self.class_ids.push(ty);
         }

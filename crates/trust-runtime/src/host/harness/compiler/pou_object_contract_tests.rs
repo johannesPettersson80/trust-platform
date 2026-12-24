@@ -635,7 +635,7 @@ END_PROGRAM
 "#,
     );
     assert!(
-        error.contains("wildcard") || error.contains("VAR_CONFIG"),
+        error.contains("incomplete direct address not allowed in VAR_INPUT or VAR_IN_OUT"),
         "{error}"
     );
 }

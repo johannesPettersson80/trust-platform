@@ -47,6 +47,11 @@ pub(super) fn clock(api: &KernelApi, cx: &mut Cx, nanos: &mut i64) -> u32 {
 }
 
 #[inline(never)]
+pub(super) fn share(api: &KernelApi, cx: &mut Cx, area: u32, offset: u32, length: u32) {
+    kernels(&api.share)(cx, area, offset, length);
+}
+
+#[inline(never)]
 pub(super) fn read_member(
     api: &LibApi,
     cx: &mut LibCx,

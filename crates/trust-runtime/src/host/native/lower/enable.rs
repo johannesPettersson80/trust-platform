@@ -73,6 +73,7 @@ impl Lowerer<'_, '_> {
                     expr: temp,
                     ty: ret_ty,
                     is_ref: false,
+                    shares: false,
                 };
                 super::super::frame_init::start(self, &place, ret_id, None, "result")?;
                 Some(place)

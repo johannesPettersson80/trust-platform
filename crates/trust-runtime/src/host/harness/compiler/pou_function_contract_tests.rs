@@ -326,9 +326,11 @@ END_PROGRAM
     assert_eq!(harness.get_output("result"), Some(Value::Int(12)));
 }
 
+/// Specification 03 §5, "Symbolic Mapping with AT". Catches: an input of a function built with an
+/// address at which its value never lies.
 #[test]
-fn pou_function_contract_direct_input_is_retained_in_metadata() {
-    let runtime = runtime(
+fn pou_function_contract_input_at_an_address_is_rejected() {
+    let error = compile_error(
         r#"
 FUNCTION ReadPort : BOOL
 VAR_INPUT
@@ -340,13 +342,10 @@ PROGRAM Main
 END_PROGRAM
 "#,
     );
-    let function = runtime
-        .functions()
-        .values()
-        .find(|function| function.name == "ReadPort")
-        .expect("ReadPort");
-    let address = function.params[0].address.as_ref().expect("direct address");
-    assert_eq!((address.byte, address.bit), (1, 2));
+    assert!(
+        error.contains("an input or an output of a function or a method takes no address"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -364,7 +363,7 @@ END_PROGRAM
 "#,
     );
     assert!(
-        error.contains("wildcard") || error.contains("VAR_CONFIG"),
+        error.contains("incomplete direct address not allowed in VAR_INPUT or VAR_IN_OUT"),
         "{error}"
     );
 }

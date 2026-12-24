@@ -100,7 +100,7 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
             }
             None => self.start_as_replacement(now)?,
         }
-        let events = super::carry(old, self)?;
+        let events = self.carry_from(old)?;
         for entry in calls.reinits {
             record(self.call(entry, u32::MAX, now, None));
         }
@@ -122,14 +122,16 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
         Ok(())
     }
 
-    /// The program's own areas take their starting memory; its process images keep what they hold
-    /// (§12.3, step 4).
+    /// The program's own areas take their starting memory, in which the variables whose addresses
+    /// overlap hold one value (§7.7); its process images keep what they hold (§12.3, step 4).
     ///
     /// # Errors
     ///
     /// The error of an area table that does not read.
     fn start_replacement_memory(&mut self) -> Result<(), RuntimeError> {
-        self.start_memory(|id| !process_image(id), &[])
+        self.start_memory(|id| !process_image(id), &[])?;
+        self.settle_start(&[]);
+        Ok(())
     }
 
     /// Takes over from `old` at the logical time `now`: the images the drivers fill and drive keep

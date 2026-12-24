@@ -574,6 +574,25 @@ components. Later lowering may normalize the address into process-image
 coordinates, but it must not silently change the source-level binding retained
 by HIR.
 
+**Rules**:
+- A variable that a function block or a class declares at an address lies there in every instance, wherever
+  the instance is: in a program, in a global, in an element of an array, in a structure, in another
+  function block, and in a block or class that inherits the variable. All these instances have the one
+  address, so that what one of them writes the others read ("Variables at Overlapping Addresses").
+- The same holds for a component that a structure or a union declares at an address of a process image
+  (`%I`, `%Q`, `%M`), in every variable of the type, and for a `VAR_STAT` variable. A component's
+  relative address (`%X`, `%B`, `%W`, `%D`, `%L`) gives its place in the structure instead
+  (`02-data-types.md` §3.6).
+- A variable of a function's or a method's `VAR`, or of `VAR_TEMP`, that is declared at an address is the
+  one variable at that address. A call begins with the value that lies there, not with the default of its
+  type; an initial value that the declaration gives is written there at the start of each call.
+- Such a section holds no instance of a type that has a variable at an address, and no array or structure
+  of one: it would last no longer than the call. The build refuses it by the variable's name; the instance
+  belongs into `VAR_STAT`, into a program, a function block or a class, or among the globals.
+- `VAR_EXTERNAL`, `VAR_IN_OUT`, and the inputs and outputs of a function or a method take no address: they
+  name a variable that is declared elsewhere, or have their value from the call. An address there is an
+  error (`docs/IEC_DECISIONS.md`).
+
 ### Variables at Overlapping Addresses
 
 Two variables may lie at addresses that overlap: two variables `AT` one address, in one program or in
@@ -607,8 +626,10 @@ Fault  := FALSE;            // Status is 16#0000, its other bits as they were
   enumeration may so hold a number that it does not declare. What the inputs, the markers and the
   outputs refuse at the start and the end of a scan stays refused there (`11-runtime-engine.md` §6.4).
 - A value that its address cannot hold, such as a `TIME` past the milliseconds of a double word, has no
-  bits there: the others keep theirs, and the scan ends with the fault that such a value has at any
-  address.
+  bits there: the others keep theirs, and at an output or a marker the scan ends with the fault that such
+  a value has there.
+- What a program writes to a variable at an input address holds, in it and in the others, until the next
+  scan samples the inputs, whose image the program does not write (`11-runtime-engine.md` §6.4).
 - At a start and a restart, a value that the restart keeps counts over an initial value, an initial
   value that is declared over the default of a variable without one, and of two such values the one
   whose variable is declared last (`11-runtime-engine.md`, "Directly represented variables at
@@ -624,7 +645,10 @@ END_VAR
 
 **Rules**:
 - Incomplete direct addresses (`%I*`, `%Q*`, `%M*`) are not allowed in `VAR_INPUT` or `VAR_IN_OUT` sections. (IEC 61131-3 Ed.3, 6.5.5.4)
-- Each incomplete direct address must be fully specified in a `VAR_CONFIG` entry using `AT` and a concrete address (no `*`). (IEC 61131-3 Ed.3, 6.5.5.4)
+- A variable of a structure type with a component at an incomplete address is not declared in `VAR_INPUT`, `VAR_IN_OUT` or `VAR_TEMP`. (IEC 61131-3 Ed.3, 6.4.4.8)
+- An incomplete address is for a variable of a program, a function block or a class, and for a global. No entry can name a variable of a call, so `VAR_TEMP` and the variables of a function or a method take none. (IEC 61131-3 Ed.3, 6.5.5.4)
+- Each incomplete direct address that an instance has must be fully specified in a `VAR_CONFIG` entry using `AT` and a concrete address (no `*`). A block or a class of which the program has no instance, one of a library for example, needs no entry. The block, the program and the entry may stand in different files and namespaces of the project. (IEC 61131-3 Ed.3, 6.5.5.4)
+- Each instance needs an entry of its own, and so does each variable of a structure type with such a component. An entry names the variable by its path, with the index of an array's element: `P1.Lamps[2].Lit AT %QX0.2 : BOOL;`. The path begins with the program instance, or with the global, to which a program's `VAR_EXTERNAL` only refers. The build refuses a program in which one instance is left without, and names it. (IEC 61131-3 Ed.3, 6.5.5.4 and 6.4.4.8)
 - The asterisk stands for the size prefix and the address only, so the entry keeps the declared area: `%Q*` is completed by a `%Q` address, and an entry of another area is an error. (IEC 61131-3 Ed.3, 6.5.5.4)
 
 ## 6. Variable-Length Arrays (Tables 15-16, Section 6.5.4.5)

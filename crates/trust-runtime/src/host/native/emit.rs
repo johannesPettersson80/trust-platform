@@ -4,8 +4,10 @@
 
 mod bodies;
 mod connections;
+mod frames;
 mod rust_glue;
 mod rust_places;
+mod rust_shared;
 mod st_bindings;
 mod st_blocks;
 mod st_defaults;
@@ -387,7 +389,7 @@ fn structured_text_calls<'a>(
             } else {
                 "function block"
             };
-            let Some(ty) = model.types.by_rust(&owner.rust()) else {
+            let Some(ty) = st_blocks::held_type(front, model, owner)? else {
                 return Err(NativeError::Compile(format!(
                     "{call} names the Structured Text {what} {}, which a Rust function block or \
                      program holds as a field, `name: st::{}`, and no field holds (specification \

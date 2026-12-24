@@ -964,3 +964,16 @@ This file tracks implementation decisions made where IEC 61131-3 leaves room for
   - Every value of the source type is a value of the target type, which is the condition of
     §6.6.1.6. The matrix had left these pairs out, so that truST refused programs that the
     standard calls valid.
+
+## 2026-12-24 - Which declarations take an address
+
+- Area: located variables (`AT`)
+- IEC context: IEC 61131-3 Ed.3 §6.5.5.3 lets a variable of every section of Table 13 be declared `AT` a directly represented variable, and has an implementer who does not support it in a section say so. Annex A admits a complete address only for a global and for a variable of a program's `VAR`, and an incomplete one (`%Q*`) also in a function block and a class. The text does not say what an address means where a declaration has no storage of its own, or none that lasts longer than a call.
+- Decision (specification 03 §5, "Symbolic Mapping with AT"):
+  - Taken: `VAR_GLOBAL`; `VAR`, `VAR_INPUT`, `VAR_OUTPUT` and `VAR_STAT` of a program, a function block and a class, as far as each has the section; `VAR_STAT` of a function and a method; the components of a structure or a union. The variable lies at the address in every instance and in every variable of the type.
+  - Taken with the storage that the address is: `VAR` of a function and a method, and `VAR_TEMP`. The variable is the one at the address, for all calls.
+  - Refused: `VAR_EXTERNAL`, `VAR_IN_OUT`, and the inputs and outputs of a function and a method.
+- Reason:
+  - Until this was decided truST built all of them and gave most of them no address: an output that a function block declares was dead when the block was a global, an element of an array, a component of a structure or derived from the block that declares it, and so was one of a function.
+  - CODESYS takes `AT` for local and global variables, not for the input and output variables of its POUs, and says that all instances of a function block with such a variable use the same memory.
+  - A section that is refused names a variable that is declared elsewhere, whose own declaration gives the address, or takes its value from the call, which leaves nothing at an address.

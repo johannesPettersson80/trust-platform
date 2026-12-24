@@ -681,12 +681,50 @@ pub(in crate::db) fn resolve_access_path_target(
     let current_symbol = match lookup_program_instance(program_instances, access.root.as_str()) {
         Some(ProgramInstanceTarget::Resolved(symbol_id)) => *symbol_id,
         Some(ProgramInstanceTarget::Ambiguous(_)) => return None,
-        None => match symbols.resolve_unique_symbol_name(access.root.as_str()) {
-            UniqueSymbolResolution::Single(symbol_id) => symbol_id,
-            UniqueSymbolResolution::NotFound | UniqueSymbolResolution::Ambiguous => return None,
-        },
+        None => access_path_root(symbols, program_instances, access.root.as_str())?,
     };
     resolve_access_path_target_from_symbol(symbols, current_symbol, &access.segments)
+}
+
+/// What the first name of an access path names when no program instance has it (specification 10 §11.1):
+/// the global of that name, to which a `VAR_EXTERNAL` only refers; else the configured programs' variable
+/// of that name, the one at an incomplete address when several have one (specification 03 §2); else the
+/// only symbol of that name. `None` when there is none, or no single one.
+fn access_path_root(
+    symbols: &SymbolTable,
+    program_instances: &ProgramInstanceMap,
+    name: &str,
+) -> Option<SymbolId> {
+    let named: Vec<&Symbol> = symbols
+        .iter()
+        .filter(|symbol| symbol.name.eq_ignore_ascii_case(name))
+        .collect();
+    let only = |choice: &dyn Fn(&Symbol) -> bool| {
+        let mut chosen = named.iter().filter(|symbol| choice(symbol));
+        match (chosen.next(), chosen.next()) {
+            (first, None) => Ok(first.map(|symbol| symbol.id)),
+            (_, Some(_)) => Err(()),
+        }
+    };
+    let global = |symbol: &Symbol| symbol.declared_qualifier == Some(VarQualifier::Global);
+    if let Some(global) = only(&global).ok()? {
+        return Some(global);
+    }
+    let of_a_program = |symbol: &Symbol| {
+        symbol.parent.is_some_and(|parent| {
+            let mut programs = program_instances.values();
+            programs.any(|program| program.candidates().contains(&parent))
+        })
+    };
+    let incomplete = |symbol: &Symbol| {
+        let address = symbol.direct_address.as_deref();
+        of_a_program(symbol) && address.is_some_and(direct_address_has_wildcard)
+    };
+    match only(&of_a_program) {
+        Ok(None) => only(&|_| true).ok()?,
+        Ok(variable) => variable,
+        Err(()) => only(&incomplete).ok()?,
+    }
 }
 
 pub(in crate::db) fn resolve_access_path_target_from_symbol(

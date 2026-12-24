@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use super::{ModuleCode, NativeProgram, ScanHooks};
 use crate::error::RuntimeError;
-use crate::native::change::{carry, CarriedValueEvent};
+use crate::native::change::CarriedValueEvent;
 use crate::native::memory::ProgramMemory;
 use crate::value::Duration;
 
@@ -20,7 +20,7 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
         &mut self,
         recorded: &dyn ProgramMemory,
     ) -> Result<Vec<CarriedValueEvent>, RuntimeError> {
-        let events = carry(recorded, self)?;
+        let events = self.carry_from(recorded)?;
         self.publish_markers()?;
         Ok(events)
     }

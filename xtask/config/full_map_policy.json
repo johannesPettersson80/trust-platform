@@ -4356,7 +4356,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel.rs",
-        "line": 254,
+        "line": 256,
         "owner": "native execution (specification 44)",
         "invariant": "out is the module's own aligned i64, which it holds for the call (module::clock); null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi (a_debug_image_notes_a_rust_pou_call_in_the_record_of_its_number); cargo test -p trust-runtime --test native_rust_budget.",
@@ -4364,7 +4364,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel.rs",
-        "line": 299,
+        "line": 301,
         "owner": "native execution (specification 44)",
         "invariant": "out is the module's own aligned i64, which it holds for the call (module::wall_clock); null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi; cargo test -p trust-runtime --lib runtime_clock_source (CURRENT_DT on this computer's wall clock).",
@@ -4372,7 +4372,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel.rs",
-        "line": 326,
+        "line": 328,
         "owner": "native execution (specification 44)",
         "invariant": "In-place code is sound only for the module of an admitted image in memory the CPU executes that stays mapped and unchanged while its entries are called; the caller (a device's loader after the checks of specification 44 \u00a710.2) promises it.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4380,7 +4380,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel.rs",
-        "line": 339,
+        "line": 341,
         "owner": "native execution (specification 44)",
         "invariant": "The module is executable and unchanged as the caller of InPlace::new promised, and offset is checked inside the module.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4388,7 +4388,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel.rs",
-        "line": 349,
+        "line": 351,
         "owner": "native execution (specification 44)",
         "invariant": "The module is executable and unchanged as the caller of InPlace::new promised, and offset is checked inside the module; the kernel asks only for the offsets of the entries of kinds 10 to 12 of an admitted image (specification 44 \u00a75.4, NX-34).",
         "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
@@ -4396,7 +4396,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel.rs",
-        "line": 392,
+        "line": 394,
         "owner": "native execution (specification 44)",
         "invariant": "A computer kernel's executable mapping holds an admitted module's code copied in before the mapping was made executable and never written after; offset is checked inside the mapping, and the program keeps the mapping alive as long as its entries.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4404,7 +4404,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel.rs",
-        "line": 403,
+        "line": 405,
         "owner": "native execution (specification 44)",
         "invariant": "A computer kernel's executable mapping holds an admitted module's code copied in before the mapping was made executable and never written after; offset is checked inside it, and the kernel asks only for the offsets of the entries of kinds 10 to 12 of an admitted image (specification 44 \u00a75.4, NX-34).",
         "test_evidence": "cargo test -p trust-plc-abi --lib library (a call of each function through the ABI, null pointers, a call outside an entry); cargo test -p trust-runtime-core --lib library_code.",
@@ -4532,23 +4532,23 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/stops.rs",
-        "line": 53,
+        "line": 89,
         "owner": "native execution (specification 44)",
-        "invariant": "stop_to_sink is called only by a module, with the context the kernel gave its entry point, valid for the call and untouched by the module until the stop returns.",
+        "invariant": "stop_to_sink and share_with_sink are called only by a module, with the context the kernel gave its entry point or a clone of it that lives as long as the call of a Rust POU, valid for the call and untouched by the module until the function returns.",
         "test_evidence": "cargo test -p trust-plc-abi; trust-runtime tests/native_debugger.rs (a debug image stops at its breakpoint with its call stack and frame variables read and written) and trust-runtime-services runner::compiled tests (holds of the stand-in debug body).",
         "review_date": "2026-10-24"
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/stops.rs",
-        "line": 62,
+        "line": 98,
         "owner": "native execution (specification 44)",
-        "invariant": "call_with_sink puts a pointer to its own &mut dyn StopSink behind cx.kernel for the length of the entry's call, which every stop is inside, and nothing else reads it; the pointer is cleared when the call returns.",
+        "invariant": "call_with_sink puts a pointer to its own &mut dyn CallSink behind cx.kernel for the length of the entry's call, which every stop and share is inside; the module waits in one kernel function at a time and no sink calls the module, so nothing else holds the sink; the pointer is cleared when the call returns.",
         "test_evidence": "cargo test -p trust-plc-abi; trust-runtime tests/native_debugger.rs (a debug image stops at its breakpoint with its call stack and frame variables read and written) and trust-runtime-services runner::compiled tests (holds of the stand-in debug body).",
         "review_date": "2026-10-24"
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/stops.rs",
-        "line": 124,
+        "line": 160,
         "owner": "native execution (specification 44)",
         "invariant": "A frame's locals point at the frame structure of a POU whose call waits in the stop, of the size its POU symbol records; its fields are cells, so the kernel's reads and writes during the stop alias no unique reference.",
         "test_evidence": "cargo test -p trust-plc-abi; trust-runtime tests/native_debugger.rs (a debug image stops at its breakpoint with its call stack and frame variables read and written) and trust-runtime-services runner::compiled tests (holds of the stand-in debug body).",
@@ -4556,7 +4556,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/stops.rs",
-        "line": 158,
+        "line": 194,
         "owner": "native execution (specification 44)",
         "invariant": "Every frame of the chain was linked by a POU whose call has not returned, as each POU unlinks its frame before it returns, so each one is live while the module waits in the stop; the walk stops after MAX_FRAMES.",
         "test_evidence": "cargo test -p trust-plc-abi; trust-runtime tests/native_debugger.rs (a debug image stops at its breakpoint with its call stack and frame variables read and written) and trust-runtime-services runner::compiled tests (holds of the stand-in debug body).",
@@ -4564,7 +4564,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/kernel/stops.rs",
-        "line": 199,
+        "line": 235,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel gave the area len bytes at base, never null, for the call the context is lent to; the module views them as cells, and during a stop nothing else reads or writes them.",
         "test_evidence": "cargo test -p trust-plc-abi; trust-runtime tests/native_debugger.rs (a debug image stops at its breakpoint with its call stack and frame variables read and written) and trust-runtime-services runner::compiled tests (holds of the stand-in debug body).",
@@ -4660,7 +4660,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 390,
+        "line": 407,
         "owner": "native execution (specification 44)",
         "invariant": "The elements of an open array, or the bytes of a string that a reference to its bytes names, are viewed only after checking that the reference is not NULL and of the current generation, and that count elements of size_of::<T>() bytes at its offset lie inside an existing area, or inside the variables of a call that runs, or a value a Rust POU lends to one (module/calls.rs), and are aligned for T (specification 44 \u00a77.3); T: Plain makes every bit pattern a value of T, and the 's lifetime of the entry call makes the shared view of an area sound as for view; a call's variables lie on the stack of a function that waits for the code that uses the view, which no function of a module gives back to its caller.",
         "test_evidence": "cargo test -p trust-plc-abi (text_bytes_tests among them); cargo test -p trust-runtime --test var_vla --test pointer_to_open_array --test codesys_language_profile.",
@@ -4668,7 +4668,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 398,
+        "line": 415,
         "owner": "native execution (specification 44)",
         "invariant": "A reference's target is viewed only after checking that the reference is not NULL and of the current generation, and that size_of::<T>() bytes at its offset lie inside an existing area, or inside the variables of a call that runs, or a value a Rust POU lends to one (module/calls.rs), and are aligned for T; a dereference also checks that the reference spans exactly those bytes, or, for a reference to a string's bytes, that they lie in the string's bytes from its byte and T is a byte or an array of bytes, and an instance view that the instance holds the expected class id (specification 44 \u00a76.4, \u00a77.3); T: Plain makes every bit pattern of those bytes a value of T, and the 's lifetime of the entry call makes the shared view of an area sound as for view; a call's variables lie on the stack of a function that waits for the code that uses the view, which no function of a module gives back to its caller.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4676,7 +4676,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 518,
+        "line": 535,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel calls an entry point with its own non-null context, valid and used by nothing else until the call returns (specification 44 \u00a78.3); null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4684,7 +4684,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 633,
+        "line": 650,
         "owner": "native execution (specification 44)",
         "invariant": "index is below breakpoint_bytes and the kernel keeps breakpoint_bytes readable bytes at breakpoints for the call (specification 44 \u00a713.2); null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4692,7 +4692,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 638,
+        "line": 655,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel's function table is a static that outlives every call; null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4700,7 +4700,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 658,
+        "line": 675,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel's function table is a static that outlives every call; null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi (layouts, views, budget, breakpoint stop, fault records); every generated module runs through these sites in the pasteurizer runs of specification 44 \u00a714.1.",
@@ -4708,7 +4708,15 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 681,
+        "line": 693,
+        "owner": "native execution (specification 44)",
+        "invariant": "The kernel's function table is a static that outlives every call; null is refused before.",
+        "test_evidence": "cargo test -p trust-plc-abi (a_write_reaches_the_kernels_share_with_its_place); cargo test -p trust-runtime --test native_shared_addresses.",
+        "review_date": "2026-12-24"
+      },
+      {
+        "path": "crates/trust-plc-abi/src/module.rs",
+        "line": 711,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel's function table is a static that outlives every call; null is refused before.",
         "test_evidence": "cargo test -p trust-runtime --lib runtime_clock_source (CURRENT_DT reads the wall clock through the table).",
@@ -4716,7 +4724,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 703,
+        "line": 733,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel's function table is a static that outlives every call; null is refused before.",
         "test_evidence": "cargo test -p trust-plc-abi (a_debug_image_notes_a_rust_pou_call_in_the_record_of_its_number); cargo test -p trust-runtime --test native_rust_budget.",
@@ -4724,7 +4732,7 @@
       },
       {
         "path": "crates/trust-plc-abi/src/module.rs",
-        "line": 732,
+        "line": 762,
         "owner": "native execution (specification 44)",
         "invariant": "The kernel keeps rust_pous records at rust_times for the program's life, built once when the program is made and never grown, and touches none during a call; the index is below their count, which is checked before, as null is.",
         "test_evidence": "cargo test -p trust-plc-abi (a_debug_image_notes_a_rust_pou_call_in_the_record_of_its_number); cargo test -p trust-runtime --test native_rust_budget.",

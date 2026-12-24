@@ -112,6 +112,7 @@ impl Lowerer<'_, '_> {
             expr,
             ty: target,
             is_ref: true,
+            shares: self.model.types.reference_shares(target),
         }
     }
 
@@ -155,6 +156,7 @@ impl Lowerer<'_, '_> {
                 expr: local.rust.clone(),
                 ty: local.ty,
                 is_ref: local.is_ref,
+                shares: local.shares,
             });
         }
         match self.frame {
@@ -166,6 +168,7 @@ impl Lowerer<'_, '_> {
                         expr: format!("{owner}.{}", member.field()),
                         ty: member.ty,
                         is_ref: false,
+                        shares: self.model.program_shares(index, member),
                     });
                 }
             }
@@ -180,6 +183,7 @@ impl Lowerer<'_, '_> {
                                 expr: format!("me.{}", member.field()),
                                 ty: member.ty,
                                 is_ref: false,
+                                shares: false,
                             };
                             return Ok(self.open_target(&reference, target));
                         }
@@ -190,6 +194,7 @@ impl Lowerer<'_, '_> {
                         expr: format!("me.{}", member.field()),
                         ty: member.ty,
                         is_ref: false,
+                        shares: self.model.types.member_shares(&member),
                     });
                 }
             }
@@ -213,6 +218,7 @@ impl Lowerer<'_, '_> {
                 expr: format!("{area}.{}", rust_field(&global.name)),
                 ty: global.ty,
                 is_ref: false,
+                shares: self.model.global_shares(&global.name, global.ty),
             });
         }
         // An access path of the body's own program names its variable in the instance that runs
@@ -267,6 +273,7 @@ impl Lowerer<'_, '_> {
             expr: format!("{owner}.{}", member.field()),
             ty: member.ty,
             is_ref: false,
+            shares: self.model.program_shares(index, member),
         };
         self.access_rest(node, &access.name, place, rest)
     }
@@ -307,6 +314,7 @@ impl Lowerer<'_, '_> {
                 expr: format!("{area}.{}.{}", rust_field(&instance), member.field()),
                 ty: member.ty,
                 is_ref: false,
+                shares: self.model.program_shares(program, member),
             }
         } else if let Some(global) = self.model.global(first) {
             let area = if global.retained { "w.r" } else { "w.g" };
@@ -314,6 +322,7 @@ impl Lowerer<'_, '_> {
                 expr: format!("{area}.{}", rust_field(&global.name)),
                 ty: global.ty,
                 is_ref: false,
+                shares: self.model.global_shares(&global.name, global.ty),
             }
         } else {
             return Err(names_none(self));
@@ -341,6 +350,7 @@ impl Lowerer<'_, '_> {
             expr: format!("{area}.{}", rust_field(&global.name)),
             ty: global.ty,
             is_ref: false,
+            shares: self.model.global_shares(&global.name, global.ty),
         };
         self.access_rest(node, label, place, rest).map(Some)
     }
@@ -368,6 +378,7 @@ impl Lowerer<'_, '_> {
                         expr: format!("{}.{}", place.expr, member.field()),
                         ty: member.ty,
                         is_ref: false,
+                        shares: self.member_shares(&place, member),
                     }
                 }
                 (AccessPart::Index(indices), Kind::Array { elem, dims })
@@ -384,12 +395,32 @@ impl Lowerer<'_, '_> {
                         expr,
                         ty: *elem,
                         is_ref: false,
+                        shares: self.element_shares(&place, *elem),
                     }
                 }
                 _ => return Err(names_none(self)),
             };
         }
         Ok(place)
+    }
+
+    /// Whether a write of the member `member` of `base` is shared: an instance's when the member's own
+    /// declaration has such an address, a structure's when the structure's has.
+    pub(super) fn member_shares(&self, base: &Place, member: &Member) -> bool {
+        match self.info(base.ty).kind {
+            Kind::Fb { .. } => self.model.types.member_shares(member),
+            _ => self.element_shares(base, member.ty),
+        }
+    }
+
+    /// Whether a write of a part of `base` of type `ty` is shared: a value that holds an instance has
+    /// no address of its own, any other one is a variable at one address or lies in one.
+    pub(super) fn element_shares(&self, base: &Place, ty: Ty) -> bool {
+        if self.model.types.holds_instance(base.ty) {
+            self.model.types.holds_shared(ty)
+        } else {
+            base.shares
+        }
     }
 
     /// The name of the symbol trust-hir resolved `node` to, qualified by the namespaces that hold
@@ -445,6 +476,7 @@ impl Lowerer<'_, '_> {
             expr,
             ty: member.ty,
             is_ref: false,
+            shares: self.member_shares(&base, member),
         })
     }
 
@@ -507,6 +539,7 @@ impl Lowerer<'_, '_> {
             expr: format!("w.{area}.{}.{}", rust_field(&instance.name), member.field()),
             ty: member.ty,
             is_ref: false,
+            shares: self.model.program_shares(instance.program, member),
         })
     }
 
@@ -545,6 +578,7 @@ impl Lowerer<'_, '_> {
             expr,
             ty: member.ty,
             is_ref: false,
+            shares: base.shares,
         })
     }
 
@@ -654,6 +688,7 @@ impl Lowerer<'_, '_> {
             expr: current,
             ty: *elem,
             is_ref: true,
+            shares: self.element_shares(&array, *elem),
         };
         Ok((element, Some(array)))
     }

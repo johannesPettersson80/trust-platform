@@ -80,29 +80,46 @@ impl<'s> Areas<'s> {
         extent: usize,
         kind: u8,
     ) -> Result<RefValue, Fault> {
-        for (index, area) in self.areas.iter().enumerate() {
-            let base = area.base.addr();
-            let end = usize::try_from(area.len)
-                .ok()
-                .and_then(|len| base.checked_add(len));
-            let inside = address >= base
-                && address
-                    .checked_add(extent)
-                    .zip(end)
-                    .is_some_and(|(target_end, end)| target_end <= end);
-            if inside {
-                return Ok(RefValue {
-                    area: u8::try_from(index + 1).unwrap_or(u8::MAX),
-                    kind,
-                    generation: GENERATION,
-                    offset: u32::try_from(address - base).unwrap_or(u32::MAX),
-                    extent: u32::try_from(extent).unwrap_or(u32::MAX),
-                    position: 0,
-                });
-            }
+        if let Some((area, offset)) = self.place(address, extent) {
+            return Ok(RefValue {
+                area,
+                kind,
+                generation: GENERATION,
+                offset,
+                extent: u32::try_from(extent).unwrap_or(u32::MAX),
+                position: 0,
+            });
         }
         calls::refer(cx, address, extent, kind)
             .ok_or_else(|| fault(cx, FaultCode::ReferenceLifetime, 0, 0, 0))
+    }
+
+    /// The id of the area that holds the `extent` bytes at `address`, and their offset there; `None`
+    /// for bytes that lie in no area, such as a call's own variable.
+    fn place(&self, address: usize, extent: usize) -> Option<(u8, u32)> {
+        self.areas.iter().enumerate().find_map(|(index, area)| {
+            let base = area.base.addr();
+            let end = base.checked_add(usize::try_from(area.len).ok()?)?;
+            let inside = address >= base && address.checked_add(extent)? <= end;
+            inside.then(|| {
+                (
+                    u8::try_from(index + 1).unwrap_or(u8::MAX),
+                    u32::try_from(address - base).unwrap_or(u32::MAX),
+                )
+            })
+        })
+    }
+
+    /// Gives what a statement wrote into `written` to the variables whose addresses overlap that of
+    /// the variable that it is, or is a part of (specification 44 §7.7). The generated code calls it
+    /// directly after the store. It cannot fail, and a call's own variable, which has no address,
+    /// shares nothing.
+    pub fn share<T: ?Sized>(&self, cx: &mut Cx, written: &T) {
+        let address = core::ptr::from_ref(written).addr();
+        let length = core::mem::size_of_val(written);
+        if let Some((area, offset)) = self.place(address, length) {
+            share(cx, area, offset, length);
+        }
     }
 
     /// A reference of kind [`RefValue::TEXT_BYTES`] to the bytes of `text`, a `STRING` that lies
@@ -663,6 +680,19 @@ pub fn read_real(cx: &mut Cx, text: &[u8]) -> Result<f64, Fault> {
         Some(code) => Err(fault(cx, code, 0, 0, 0)),
         None => Err(fault(cx, FaultCode::ModuleInternal, i64::from(code), 0, 0)),
     }
+}
+
+/// Tells the kernel that the module wrote `length` bytes from `offset` of area `area` (specification 44
+/// §7.7, §8.2); a context without the kernel's functions has no variables to share them with.
+#[allow(unsafe_code)]
+fn share(cx: &mut Cx, area: u8, offset: u32, length: usize) {
+    if cx.api.is_null() {
+        return;
+    }
+    // SAFETY: the kernel's function table lives as long as the kernel, which outlives the call.
+    let api = unsafe { &*cx.api };
+    let length = u32::try_from(length).unwrap_or(u32::MAX);
+    kernel_calls::share(api, cx, area.into(), offset, length);
 }
 
 /// The platform's wall clock, the UTC Unix time in whole milliseconds, which `CURRENT_DT` returns as

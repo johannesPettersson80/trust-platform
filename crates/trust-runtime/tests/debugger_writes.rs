@@ -137,12 +137,17 @@ fn ask(debugger: &CompiledDebugger, kind: &str, params: Option<Json>) -> Json {
         .expect("a response serializes")
 }
 
-/// Sets the breakpoints of [`PATH`] on the zero-based source lines that contain `needles`.
+/// Sets the breakpoints of [`PATH`] on the zero-based lines of [`SOURCE`] that contain `needles`.
 fn set_breakpoints(debugger: &CompiledDebugger, needles: &[&str]) {
+    set_breakpoints_in(SOURCE, debugger, needles);
+}
+
+/// Sets the breakpoints of the program of `source` as [`set_breakpoints`] sets those of [`SOURCE`].
+fn set_breakpoints_in(source: &str, debugger: &CompiledDebugger, needles: &[&str]) {
     let lines: Vec<usize> = needles
         .iter()
         .map(|needle| {
-            SOURCE
+            source
                 .lines()
                 .position(|line| line.contains(needle))
                 .unwrap_or_else(|| panic!("the source has no line containing {needle}"))
@@ -400,15 +405,7 @@ fn a_force_set_at_a_hold_that_its_input_cannot_hold_is_refused_before_the_output
     // program that computes with 50 days for the rest of the held scan, and a force that stays in
     // place and is refused in every scan.
     let (runtime, debug, debugger) = start_image(time_image());
-    let line = TIME_SOURCE
-        .lines()
-        .position(|line| line.contains("Waited := Delay;"))
-        .expect("the source has the held statement");
-    let set = ask(
-        &debugger,
-        "breakpoints.set",
-        Some(json!({ "source": PATH, "lines": [line] })),
-    );
+    set_breakpoints_in(TIME_SOURCE, &debugger, &["Waited := Delay;"]);
     let scan = scan_on_thread(runtime);
     let stop = next_stop(&debugger);
     let fifty_days = Value::Time(Duration::from_millis(50 * 86_400_000));
@@ -431,7 +428,6 @@ fn a_force_set_at_a_hold_that_its_input_cannot_hold_is_refused_before_the_output
     runtime.execute_cycle().expect("the next scan");
     let next = (values(&runtime), rejected(&debug));
 
-    assert_eq!(set["ok"], json!(true), "{set}");
     assert_eq!(stop.as_deref(), Some("breakpoint"), "the scan holds");
     assert_eq!(cleared["ok"], json!(true), "{cleared}");
     assert_eq!(result, Ok(()), "the released scan ends");
@@ -483,15 +479,7 @@ fn a_write_and_a_force_at_an_address_at_a_hold_reach_the_rest_of_the_held_scan()
     // Catches a write at an address that waits for the next scan, so that a value changed at a breakpoint is
     // not the one the program goes on with, and an input's that the next scan's sample takes away again.
     let (runtime, debug, debugger) = start_image(built(ADDRESS_SOURCE));
-    let line = ADDRESS_SOURCE
-        .lines()
-        .position(|line| line.contains("SawMark := Mark;"))
-        .expect("the source has the held statement");
-    let set = ask(
-        &debugger,
-        "breakpoints.set",
-        Some(json!({ "source": PATH, "lines": [line] })),
-    );
+    set_breakpoints_in(ADDRESS_SOURCE, &debugger, &["SawMark := Mark;"]);
     let scan = scan_on_thread(runtime);
     let stop = next_stop(&debugger);
     let at = |address| IoAddress::parse(address).expect("an address");
@@ -521,7 +509,6 @@ fn a_write_and_a_force_at_an_address_at_a_hold_reach_the_rest_of_the_held_scan()
     runtime.execute_cycle().expect("the next scan");
     let next = saw(&runtime);
 
-    assert_eq!(set["ok"], json!(true), "{set}");
     assert_eq!(stop.as_deref(), Some("breakpoint"), "the scan holds");
     assert_eq!(cleared["ok"], json!(true), "{cleared}");
     assert_eq!(result, Ok(()), "the released scan ends");
@@ -537,4 +524,66 @@ fn a_write_and_a_force_at_an_address_at_a_hold_reach_the_rest_of_the_held_scan()
     };
     assert_eq!(held, after(1), "the held scan");
     assert_eq!(next, after(2), "the next scan");
+}
+
+/// `Both` lies at the two bytes of `Low` and `High`.
+const SHARED_SOURCE: &str = r#"
+PROGRAM Main
+VAR
+    Both AT %MW0 : WORD;
+    Low AT %MB0 : BYTE;
+    High AT %MB1 : BYTE;
+    Seen : WORD;
+END_VAR
+High := 16#12;
+Seen := Both;
+END_PROGRAM
+"#;
+
+/// Specification 03 §5 and specification 44 §7.7 with §13.2 and §13.3, worked by hand: the first scan holds
+/// at `Seen := Both;`, when the program has written 16#12 into the upper byte. 16#34 comes into the lower byte
+/// meanwhile, in four ways: a write and a force of the variable, a write and a force at its address. Every
+/// time the held statement reads 16#1234. The next scan keeps the byte, as the marker's image does and
+/// the force. Catches a write at a hold that the word does not take, and one that brings the word its
+/// other byte from the image of the scan before, 16#0034.
+#[test]
+fn a_write_at_a_hold_is_shared_beside_what_the_program_wrote() {
+    let image = built(SHARED_SOURCE);
+    let low = || IoAddress::parse("%MB0").expect("an address");
+    for way in ["set", "force", "address", "forced address"] {
+        let (runtime, debug, debugger) = start_image(image.clone());
+        set_breakpoints_in(SHARED_SOURCE, &debugger, &["Seen := Both;"]);
+        let scan = scan_on_thread(runtime);
+        let stop = next_stop(&debugger);
+        match way {
+            "address" => debug
+                .try_enqueue_io_write(low(), Value::Byte(0x34))
+                .expect("a new target is inside the bound"),
+            "forced address" => debug
+                .try_force_io(low(), Value::Byte(0x34))
+                .expect("a new target is inside the bound"),
+            _ => {
+                let params = json!({"path": "Low", "value": "16#34", "force": way == "force"});
+                let written = ask(&debugger, "debug.set", Some(params));
+                assert_eq!(written["result"]["written"], json!(true), "{written}");
+            }
+        }
+        ask(&debugger, "breakpoints.clear_all", None);
+        debugger.resume();
+        let (mut runtime, result) = scan.join().expect("the scan thread ends");
+        let held = read(&runtime, "Main.Seen");
+        runtime.execute_cycle().expect("the next scan");
+
+        assert_eq!(stop.as_deref(), Some("breakpoint"), "{way}: the scan holds");
+        assert_eq!(result, Ok(()), "{way}: the released scan ends");
+        assert_eq!(held, Value::Word(0x1234), "{way}: the held scan");
+        for (name, value) in [
+            ("Main.Seen", Value::Word(0x1234)),
+            ("Main.Both", Value::Word(0x1234)),
+            ("Main.Low", Value::Byte(0x34)),
+            ("Main.High", Value::Byte(0x12)),
+        ] {
+            assert_eq!(read(&runtime, name), value, "{way}: {name}, the next scan");
+        }
+    }
 }

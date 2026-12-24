@@ -8,13 +8,14 @@ use trust_syntax::syntax::SyntaxKind as K;
 
 use super::super::classes::Owner;
 use super::super::front::{Front, StatementIds};
-use super::super::lower::{Frame, Lowerer, Need, Place};
+use super::super::lower::{Frame, Lowerer, Need};
 use super::super::model::{AreaLayout, Model};
 use super::super::recursion::Recursion;
-use super::super::types::{mangle, rust_field, Kind, Ty};
+use super::super::types::{mangle, Kind, Ty};
 use super::super::NativeError;
-use super::{method_function, return_type, signature, structure, PouFrame, PouInstance, Work};
-use crate::program_model::{FunctionDef, MethodDef, Param, VarDef};
+use super::frames::{bind_storage, declare_locals, frame};
+use super::{method_function, structure, PouFrame, PouInstance, Work};
+use crate::program_model::{method_static_storage_owner, FunctionDef, MethodDef};
 
 /// What the lowering of every body takes besides its POU: the sources, the statement ids, whether
 /// the image is a debug image with statement hooks, the recursive calls, the POU's id and those of
@@ -114,7 +115,7 @@ fn program_body(
         )));
     };
     let mut lowerer = context.lowerer(model, file, Frame::Program(index), &name);
-    declare_locals(&mut lowerer, &def.temps)?;
+    declare_locals(&mut lowerer, &def.name, &def.temps)?;
     edge_inputs(&mut lowerer, &def.name, |model, input| {
         let (member, retained) = model.program_types[index].member(input)?;
         let owner = if retained { "mr" } else { "me" };
@@ -177,7 +178,7 @@ fn block_body(
     };
     let name = format!("fb_{}", mangle(&def.name));
     let mut lowerer = context.lowerer(model, file, Frame::FunctionBlock(ty), &name);
-    declare_locals(&mut lowerer, &def.temps)?;
+    declare_locals(&mut lowerer, &def.name, &def.temps)?;
     edge_inputs(&mut lowerer, &def.name, |model, input| {
         model
             .types
@@ -236,6 +237,7 @@ fn method_pou_body(
     let mut lowerer = context.lowerer(model, file, Frame::Method(ty), &name);
     let (parameters, returns) = frame(
         &mut lowerer,
+        &method_static_storage_owner(owner.name(), &method.name),
         &method.name,
         method.return_type,
         &method.params,
@@ -259,7 +261,13 @@ fn method_pou_body(
                 method.name
             )));
         };
-        lowerer.bind_static(&local.name, format!("me.{}", member.field()), member.ty);
+        let shares = lowerer.model.types.member_shares(&member);
+        lowerer.bind_static(
+            &local.name,
+            format!("me.{}", member.field()),
+            member.ty,
+            shares,
+        );
     }
     // A Rust function block's method is its Rust method, which the glue calls (specification 48
     // RU-32): its declaration holds no statements, and its function stays one of its own, so that
@@ -331,6 +339,7 @@ fn program_method_body(
     let mut lowerer = context.lowerer(model, file, Frame::Program(index), &name);
     let (parameters, returns) = frame(
         &mut lowerer,
+        &method_static_storage_owner(&def.name, &method.name),
         &method.name,
         method.return_type,
         &method.params,
@@ -349,10 +358,12 @@ fn program_method_body(
             )));
         };
         let owner = if retained { "mr" } else { "me" };
+        let shares = lowerer.model.program_shares(index, &member);
         lowerer.bind_static(
             &local.name,
             format!("{owner}.{}", member.field()),
             member.ty,
+            shares,
         );
     }
     if let Some(list) = list {
@@ -388,25 +399,14 @@ fn function_body(
     let (parameters, returns) = frame(
         &mut lowerer,
         &def.name,
+        &def.name,
         Some(def.return_type),
         &def.params,
         &def.locals,
     )?;
     // Its `VAR_STAT` variables are globals of hidden names (specification 01 §3).
     for local in &def.static_locals {
-        let hidden = crate::program_model::static_storage_name(&def.name, &local.name);
-        let Some((retained, ty)) = lowerer
-            .model
-            .global(&hidden)
-            .map(|global| (global.retained, global.ty))
-        else {
-            return Err(NativeError::Compile(format!(
-                "VAR_STAT {} of {} is not laid out",
-                local.name, def.name
-            )));
-        };
-        let area = if retained { "w.r" } else { "w.g" };
-        lowerer.bind_static(&local.name, format!("{area}.{}", rust_field(&hidden)), ty);
+        bind_storage(&mut lowerer, &def.name, &local.name)?;
     }
     // A Rust function's body is the call of its Rust item (specification 48 RU-28), a function of
     // its own that carries the POU's name (RU-45).
@@ -570,7 +570,7 @@ fn edge_inputs(
         };
         lowerer.line(&format!("{trigger}.CLK.set({input}.get());"));
         lowerer.line(&format!("{function}(&{trigger});"));
-        lowerer.bind_static(&edge.name, format!("{trigger}.Q"), bool_ty);
+        lowerer.bind_static(&edge.name, format!("{trigger}.Q"), bool_ty, false);
     }
     Ok(())
 }
@@ -676,254 +676,4 @@ fn finished(lowerer: Lowerer<'_, '_>, signature: &str, name: String, of: PouOf) 
         frame,
         refers,
     }
-}
-
-/// Declares the `VAR_TEMP` of a program or a function block, each at its starting value at each
-/// call (IEC §6.5.2.1), its instances' `FB_init` and `FB_exit` with it (specification 10 §4.8).
-fn declare_locals(lowerer: &mut Lowerer<'_, '_>, temps: &[VarDef]) -> Result<(), NativeError> {
-    let mut exits = Vec::new();
-    for temp in temps {
-        let ty = local_type(lowerer, &temp.name, temp.type_id)?;
-        let variable = lowerer.declare(&temp.name, ty, temp.hidden);
-        let place = Place {
-            expr: variable,
-            ty,
-            is_ref: false,
-        };
-        crate::native::frame_init::start(
-            lowerer,
-            &place,
-            temp.type_id,
-            temp.initializer.as_ref(),
-            &temp.name,
-        )?;
-        start_instances(lowerer, &place, temp, &mut exits)?;
-    }
-    leave_instances(lowerer, exits);
-    Ok(())
-}
-
-/// Under the CODESYS profiles, the call of `FB_init(bInitRetains := FALSE, bInCopyCode := FALSE)`
-/// of the instances of the frame variable `local` at `place`, right after its starting values, and
-/// the `FB_exit(bInCopyCode := FALSE)` of them, which `exits` gathers for the body's exit
-/// (specification 10 §4.8).
-fn start_instances(
-    lowerer: &mut Lowerer<'_, '_>,
-    place: &Place,
-    local: &VarDef,
-    exits: &mut Vec<String>,
-) -> Result<(), NativeError> {
-    let (init, needs) = crate::native::fb_init::frame_calls(
-        lowerer.model,
-        &place.expr,
-        place.ty,
-        &local.init_args,
-        local.initializer.as_ref(),
-    )?;
-    for need in needs {
-        need.add_to(&mut lowerer.needs);
-    }
-    if !init.is_empty() {
-        lowerer.note_own(&local.name);
-        lowerer.line("{");
-        lowerer.line("let (retains, copy) = (false, false);");
-        for line in init {
-            lowerer.line(&line);
-        }
-        lowerer.line("}");
-    }
-    let (exit, needs) =
-        crate::native::fb_exit::frame_calls(lowerer.model, &place.expr, place.ty, local.no_exit)?;
-    for need in needs {
-        need.add_to(&mut lowerer.needs);
-    }
-    if !exit.is_empty() {
-        lowerer.note_own(&local.name);
-        exits.push(format!(
-            "{{\n        let copy = false;\n        {}\n        }}",
-            exit.join("\n        ")
-        ));
-    }
-    Ok(())
-}
-
-/// Puts the frame's `FB_exit` calls `exits`, in the reverse of the frame's order, before what a
-/// `RETURN` and the end of the body do.
-fn leave_instances(lowerer: &mut Lowerer<'_, '_>, mut exits: Vec<String>) {
-    if exits.is_empty() {
-        return;
-    }
-    exits.reverse();
-    lowerer.exit = format!("{}\n        {}", exits.join("\n        "), lowerer.exit);
-}
-
-/// The type of the frame variable `name`: never one that holds an instance with a class id, which
-/// a dynamic call reaches only where it lies in an area (specification 44 §6.4, §7.3).
-fn local_type(
-    lowerer: &mut Lowerer<'_, '_>,
-    name: &SmolStr,
-    type_id: trust_hir::TypeId,
-) -> Result<Ty, NativeError> {
-    let ty = lowerer.model.ty(type_id)?;
-    if lowerer.model.types.holds_class(ty) {
-        return Err(NativeError::unsupported(format!(
-            "the frame variable {name}, an instance of a class with inheritance or interfaces"
-        )));
-    }
-    Ok(ty)
-}
-
-/// Declares a function's or a method's frame: its return variable first, its inputs copied from the call's arguments, its in-outs and outputs as the caller's
-/// variables, its locals; the result, the outputs and the locals start at their starting values
-/// (IEC §6.5.1, §6.5.2.1). Returns the Rust parameters after `w` (or `me`) and the Rust return
-/// type, and sets the body's exit.
-fn frame(
-    lowerer: &mut Lowerer<'_, '_>,
-    name: &SmolStr,
-    ret: Option<trust_hir::TypeId>,
-    params: &[Param],
-    locals: &[VarDef],
-) -> Result<(String, String), NativeError> {
-    let signature = signature(lowerer.model, ret, params)?;
-    if let (Some(ret_id), Some(ret)) = (ret, return_type(lowerer.model, ret)?) {
-        let info = lowerer.info(ret).clone();
-        let own = SmolStr::new(name.rsplit('.').next().unwrap_or(name));
-        let variable = lowerer.declare(&own, ret, false);
-        let place = Place {
-            expr: variable.clone(),
-            ty: ret,
-            is_ref: false,
-        };
-        // A reference to an instance starts as `NULL`, as the declaration leaves it.
-        if !matches!(info.kind, Kind::Ref { .. }) {
-            crate::native::frame_init::start(lowerer, &place, ret_id, None, &own)?;
-        }
-        lowerer.result = Some(place.clone());
-        if crate::native::lower::is_scalar(&info.kind) {
-            let value = lowerer.load(&place);
-            lowerer.exit = format!("return Ok({value});");
-        } else {
-            let copy = lowerer.whole_copy(ret, "out", &format!("&{variable}"));
-            lowerer.exit = format!("{copy}\n        return Ok(());");
-        }
-    }
-    for param in params {
-        let ty = lowerer.model.ty(param.type_id)?;
-        let info = lowerer.info(ty).clone();
-        // `EN` reads TRUE in the body, which runs only when the call is enabled (specification 10
-        // §7.5).
-        if param.name.eq_ignore_ascii_case("EN") {
-            let local = lowerer.declare(&param.name, ty, param.hidden);
-            lowerer.line(&format!("{local}.set(1);"));
-            continue;
-        }
-        let argument = crate::native::lower::parameter(&param.name);
-        // An open array names the caller's array through its view, whatever the direction: an
-        // input reads it, and an output or an in-out writes it in place (specification 03 §6).
-        if matches!(info.kind, Kind::Open { .. }) {
-            lowerer.declare_reference(&param.name, ty, &argument);
-            if param.direction == trust_hir::symbols::ParamDirection::In {
-                lowerer.read_only.push(param.name.clone());
-            }
-            continue;
-        }
-        if param.direction != trust_hir::symbols::ParamDirection::In {
-            // An in-out is the caller's variable itself (IEC §6.6.1.2.2); an output is the
-            // caller's place for it, which the caller copies to the output's variable after the
-            // call, and which starts at the output's starting value; one that something refers to
-            // is a variable of the frame, copied there as the body returns.
-            let output = param.direction == trust_hir::symbols::ParamDirection::Out;
-            if param.default.is_some() && !output {
-                return Err(NativeError::unsupported(format!(
-                    "the initial value of in-out {} of {name}",
-                    param.name
-                )));
-            }
-            // A string in-out is the caller's string seen through the capacity it declares
-            // (docs/IEC_DEVIATIONS.md DEV-035; specification 44 §7.3), a view named `sv_…`.
-            if let (false, Kind::Str(capacity) | Kind::WStr(capacity)) = (output, &info.kind) {
-                let within = if matches!(info.kind, Kind::WStr(_)) {
-                    "within_wide"
-                } else {
-                    "within"
-                };
-                let view = format!("sv_{argument}");
-                lowerer.line(&format!("let {view} = {within}({argument}, {capacity});"));
-                lowerer.declare_reference(&param.name, ty, &view);
-                continue;
-            }
-            if !output {
-                lowerer.declare_reference(&param.name, ty, &argument);
-                continue;
-            }
-            let (variable, is_ref) =
-                lowerer.declare_output(&param.name, ty, param.hidden, &argument);
-            if !is_ref {
-                lowerer.exit = format!(
-                    "Plain::copy_cells({argument}, &{variable});\n        {}",
-                    lowerer.exit
-                );
-            }
-            if param.name.eq_ignore_ascii_case("ENO") {
-                // `ENO` starts TRUE, and the body may set it FALSE (specification 10 §7.5).
-                lowerer.line(&format!("{variable}.set(1);"));
-                continue;
-            }
-            let place = Place {
-                expr: variable,
-                ty,
-                is_ref,
-            };
-            crate::native::frame_init::start(
-                lowerer,
-                &place,
-                param.type_id,
-                param.default.as_ref(),
-                &param.name,
-            )?;
-            continue;
-        }
-        // A function block instance given as an input is the caller's instance (§6.4).
-        if info.kind.is_instance() {
-            lowerer.declare_reference(&param.name, ty, &argument);
-            continue;
-        }
-        let local = lowerer.declare(&param.name, ty, param.hidden);
-        if crate::native::lower::is_scalar(&info.kind) {
-            let elem = info.scalar().map_or("u8", |elem| elem.rust());
-            let stored = if elem == "bool" {
-                format!("u8::from({argument})")
-            } else {
-                argument.clone()
-            };
-            lowerer.line(&format!("{local}.set({stored});"));
-        } else {
-            let copy = lowerer.whole_copy(ty, &format!("&{local}"), &argument);
-            lowerer.line(&copy);
-        }
-    }
-    let mut exits = Vec::new();
-    for local in locals {
-        // A `VAR_EXTERNAL` names the global itself (IEC §6.5.2.2), which the frame does not hold.
-        if local.external {
-            continue;
-        }
-        let ty = local_type(lowerer, &local.name, local.type_id)?;
-        let variable = lowerer.declare(&local.name, ty, local.hidden);
-        let place = Place {
-            expr: variable,
-            ty,
-            is_ref: false,
-        };
-        crate::native::frame_init::start(
-            lowerer,
-            &place,
-            local.type_id,
-            local.initializer.as_ref(),
-            &local.name,
-        )?;
-        start_instances(lowerer, &place, local, &mut exits)?;
-    }
-    leave_instances(lowerer, exits);
-    Ok((signature.parameters, signature.returns))
 }

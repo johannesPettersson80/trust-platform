@@ -556,110 +556,6 @@ impl SymbolCollector<'_> {
         }
     }
 
-    /// `config_inits`: the `ConfigInit` nodes of the project, in project order (see
-    /// `config_inits_of`).
-    pub(super) fn check_at_bindings(&mut self, config_inits: &[SyntaxNode]) {
-        let mut wildcard_vars = FxHashSet::default();
-        // Declaration order, so the missing mappings are reported in a stable order.
-        let mut wildcard_order = Vec::new();
-
-        for symbol in self.table.iter() {
-            if symbol.origin.is_some() {
-                continue;
-            }
-            let Some(address) = symbol.direct_address.as_deref() else {
-                continue;
-            };
-            if !direct_address_has_wildcard(address) {
-                continue;
-            }
-
-            if matches!(
-                symbol.kind,
-                SymbolKind::Parameter {
-                    direction: ParamDirection::In | ParamDirection::InOut
-                }
-            ) {
-                self.diagnostics.error(
-                    DiagnosticCode::InvalidOperation,
-                    symbol.range,
-                    "incomplete direct address not allowed in VAR_INPUT or VAR_IN_OUT",
-                );
-            }
-
-            if symbol.parent.is_some() && wildcard_vars.insert(symbol.id) {
-                wildcard_order.push(symbol.id);
-            }
-        }
-
-        let mut configured = FxHashSet::default();
-        for config_init in config_inits {
-            let Some(access_path) = config_init
-                .children()
-                .find(|n| n.kind() == SyntaxKind::AccessPath)
-            else {
-                continue;
-            };
-            if let Some(parsed) = parse_access_path(&access_path)
-                && let Some(program_instance) =
-                    lookup_program_instance(&self.program_instances, parsed.root.as_str())
-                && program_instance.is_ambiguous()
-            {
-                if let Some(address) = config_init_direct_address(config_init) {
-                    if direct_address_has_wildcard(&address) {
-                        self.diagnostics.error(
-                            DiagnosticCode::InvalidOperation,
-                            access_path.text_range(),
-                            "VAR_CONFIG must provide a fully specified direct address",
-                        );
-                    } else {
-                        for candidate in program_instance.candidates() {
-                            if let Some(target) = resolve_access_path_target_from_symbol(
-                                &self.table,
-                                *candidate,
-                                &parsed.segments,
-                            ) && wildcard_vars.contains(&target.symbol_id)
-                            {
-                                configured.insert(target.symbol_id);
-                            }
-                        }
-                    }
-                }
-                continue;
-            }
-            let Some(target) = self.resolve_access_path_target(&access_path) else {
-                continue;
-            };
-
-            if let Some(address) = config_init_direct_address(config_init) {
-                if direct_address_has_wildcard(&address) {
-                    self.diagnostics.error(
-                        DiagnosticCode::InvalidOperation,
-                        access_path.text_range(),
-                        "VAR_CONFIG must provide a fully specified direct address",
-                    );
-                } else if wildcard_vars.contains(&target.symbol_id) {
-                    configured.insert(target.symbol_id);
-                }
-            }
-        }
-
-        for symbol_id in wildcard_order {
-            if configured.contains(&symbol_id) {
-                continue;
-            }
-            let Some(symbol) = self.table.get(symbol_id) else {
-                continue;
-            };
-            let address = symbol.direct_address.as_deref().unwrap_or("%*");
-            self.diagnostics.error(
-                DiagnosticCode::InvalidOperation,
-                symbol.range,
-                format!("direct address '{}' requires VAR_CONFIG mapping", address),
-            );
-        }
-    }
-
     pub(super) fn check_access_decl(&mut self, node: &SyntaxNode) {
         let Some((name, _)) = node
             .children()
@@ -767,6 +663,15 @@ impl SymbolCollector<'_> {
         let Some(access_path) = node.children().find(|n| n.kind() == SyntaxKind::AccessPath) else {
             return;
         };
+        if config_init_direct_address(node)
+            .is_some_and(|address| direct_address_has_wildcard(&address))
+        {
+            self.diagnostics.error(
+                DiagnosticCode::InvalidOperation,
+                access_path.text_range(),
+                "VAR_CONFIG must provide a fully specified direct address",
+            );
+        }
         let Some(target) = self.resolve_access_path_target(&access_path) else {
             if let Some(parsed) = parse_access_path(&access_path) {
                 let program_instance =
@@ -790,7 +695,7 @@ impl SymbolCollector<'_> {
                         access_path.text_range(),
                         format!(
                             "VAR_CONFIG target '{}' cannot be resolved",
-                            access_path.text()
+                            access_path.text().to_string().trim()
                         ),
                     );
                 } else {

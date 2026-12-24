@@ -191,6 +191,7 @@ impl Lowerer<'_, '_> {
             expr: temp,
             ty,
             is_ref: false,
+            shares: false,
         }
     }
 }

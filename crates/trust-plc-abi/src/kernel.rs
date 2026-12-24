@@ -191,7 +191,8 @@ fn read_real_with<R: RealReader>(text: *const u8, len: u32, out: *mut f64) -> u3
 }
 
 /// The functions of a kernel without a debugger that reads reals with `read_real`: a stop
-/// continues at once, no write is queued and no wall clock is read.
+/// continues at once, no write is queued and no wall clock is read. What a call writes is shared
+/// with the variables at its address by the call's sink ([`call_with_sink`]).
 #[must_use]
 pub const fn without_debugger(read_real: ReadRealFn) -> KernelApi {
     KernelApi {
@@ -200,6 +201,7 @@ pub const fn without_debugger(read_real: ReadRealFn) -> KernelApi {
         read_real,
         wall_clock: wall_clock::<NoWallClock>,
         clock: clock::<NoClock>,
+        share: stops::share_with_sink,
     }
 }
 
@@ -420,6 +422,6 @@ pub use stack::{mark_end, MARK_BYTES};
 #[cfg(feature = "host")]
 pub use stack::{spawn_marked, with_marked_stack};
 pub use stops::{
-    area_address, call_with_sink, frames, read_area, stop_to_sink, with_debugger, write_area,
-    FrameView, Frames, StopSink, MAX_FRAMES,
+    area_address, call_with_sink, frames, read_area, share_with_sink, stop_to_sink, with_debugger,
+    write_area, CallSink, FrameView, Frames, MAX_FRAMES,
 };

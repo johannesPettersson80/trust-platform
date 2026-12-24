@@ -1877,6 +1877,9 @@ file's memory grows with what it uses, not with the size of its project.
   members, its bases and its interfaces), and those bring theirs in turn.
 - Completion, the learner's suggestions and rename's conflict check read every declaration of the project for each
   request (§6.1.2, §6.4.1).
+- Whether a `VAR_CONFIG` entry completes a variable's incomplete address (specification 03 §5) is answered for the
+  whole project, since the file of a function block names neither the program nor the configuration. The answer keeps
+  which variables are completed, not the declarations on the way to them.
 
 Two files that declare the same name are reported where the name is declared or used; a file that neither declares
 nor uses the name does not report it.
