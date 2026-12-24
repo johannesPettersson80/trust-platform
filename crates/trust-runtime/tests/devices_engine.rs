@@ -534,7 +534,7 @@ fn cell(view: &DevicesView) -> Option<&Runtime> {
 }
 
 /// Specification 25 §5.1 and §5.12: a runtime that this computer manages is on the canvas beside
-/// the Simulator, stopped or running, and its card offers the start while it is stopped. The
+/// the Simulator, stopped or running, and its card has `Stop` or `Start` accordingly (§5.5). The
 /// lifecycle runs the installed `trust-runtime`. Catches a card that does not follow the process,
 /// a start that reports a state it did not reach, and a runtime that is drawn as a project of its
 /// own beside its card.
@@ -581,11 +581,12 @@ fn a_managed_runtime_follows_its_process_on_the_canvas() {
             move |view| cell(view).is_some_and(|cell| cell.state.word == word),
         )
     };
+    let button = |view: &DevicesView| {
+        let next = cell(view).and_then(|cell| cell.next.as_ref());
+        next.map(|next| next.id.clone())
+    };
     let running = shows("Running");
-    assert!(
-        cell(&running).is_some_and(|cell| cell.next.is_none()),
-        "a running runtime needs nothing"
-    );
+    assert_eq!(button(&running).as_deref(), Some("stop"));
     assert_eq!(
         runtimes(&running)
             .map(|runtime| runtime.name.as_str())
@@ -597,8 +598,7 @@ fn a_managed_runtime_follows_its_process_on_the_canvas() {
         fleet_lifecycle(&executable, root, FleetStep::Stop, CELL).expect("the tool answers a stop");
     assert!(lifecycle_reached(false, status_of(&stopped)), "{stopped}");
     let stopped = shows("Stopped");
-    let next = cell(&stopped).and_then(|cell| cell.next.as_ref());
-    assert_eq!(next.map(|next| next.id.as_str()), Some("start"));
+    assert_eq!(button(&stopped).as_deref(), Some("start"));
 }
 
 /// The state that a lifecycle answer of the tool reached.
