@@ -8,7 +8,7 @@
 
 import type { DevicesView, PeerWire } from "../types";
 import type { Box, Plan, PlcPlace, Point, SharedPlace } from "./plan";
-import { exitsOf, gapsFor, heightsOf } from "./routes";
+import { arrivals, exitsOf, gapsFor, heightsOf, NEAR, SMALL } from "./routes";
 import { widthOf } from "./ruler";
 
 /** The heights of a line's parts: from the card above to where the first line goes across, between two heights, from the
@@ -22,11 +22,9 @@ const ABOVE = 18;
 const EXITS = { step: 70, reach: 140 };
 /** How far beside everything a line goes on to another row, and how far under its own row. */
 const LANE = { beside: 24, under: 14, apart: 12 };
-/** The lines of one protocol side by side, and the room between the words of two. */
-const BUNDLE = { apart: 12, between: 20 };
+/** The lines of one protocol side by side, how far their word reaches beyond them, and the room between the words of two. */
+const BUNDLE = { apart: 12, beyond: 14, between: 20 };
 const WORDS = { size: 11.5, weight: 600 };
-/** A step to the side that looks like a mistake. */
-const SMALL = 26;
 
 /** A line's end at something that hangs under a runtime. */
 export interface LeadEnd {
@@ -149,34 +147,70 @@ interface SharedEntry {
   runtime: string;
   connections: string[];
   end: SharedPlace;
+  /** The word that it arrives under. */
+  label: LabelPlace;
   /** Where it arrives. */
   x: number;
 }
 
+/** How much room the words above a card take. */
+const roomOfWords = (words: string, secure: boolean): number => widthOf(words, WORDS) + 10 + (secure ? 15 : 0);
+
+/** Lines that arrive at `places` under one word: its middle, and how wide it is when it covers all of them. */
+function wordOver(places: number[]): { middle: number; width?: number } {
+  const [first, last] = [places[0], places[places.length - 1]];
+  return { middle: (first + last) / 2, width: places.length > 1 ? last - first + BUNDLE.beyond : undefined };
+}
+
+/** The words at the end of `lines`, each with the places where its lines arrive. */
+function wordsOf(lines: SharedEntry[], places: number[]): { label: LabelPlace; places: number[] }[] {
+  return [...new Set(lines.map(({ label }) => label))].map((label) => ({
+    label,
+    places: places.filter((_, index) => lines[index].label === label),
+  }));
+}
+
+/** Whether lines that arrive at `places` stay apart, each under its own word, at the straight part of the edge. */
+function isRoom({ box }: SharedPlace, lines: SharedEntry[], places: number[]): boolean {
+  const words = wordsOf(lines, places).map(({ label, places: under }) => {
+    const { middle, width = 0 } = wordOver(under);
+    const half = Math.max(roomOfWords(label.words, label.secure), width) / 2;
+    return { from: middle - half, to: middle + half };
+  });
+  return (
+    places.every((x, index) => index === 0 || x - places[index - 1] >= NEAR) &&
+    words.every(({ from }, index) => index === 0 || from >= words[index - 1].to) &&
+    places[0] >= box.x + CORNER &&
+    places[places.length - 1] <= box.x + box.w - CORNER
+  );
+}
+
 /** Moves the ends of the lines at a shared device a little, so that they come straight down from the gaps that they
- *  take, instead of in a small step. */
-function alignEntries(entries: SharedEntry[], labels: LabelPlace[], leads: Lead[]): void {
+ *  take, instead of in a small step. Those of one word stay apart, and all stay where they are when the words would
+ *  lie on each other. */
+function alignEntries(entries: SharedEntry[], leads: Lead[]): void {
+  // A line that passes nothing on its way has no gap: it comes down wherever it ends.
   const stops = new Map<string, number>();
-  for (const lead of leads.filter(({ rows }) => rows.length > 0)) {
-    const threads = threadsOf(lead, entries);
-    const last = stopsAt(lead, threads, lead.rows.length - 1);
-    threads.forEach(({ id, row }, index) => row === undefined && stops.set(id, last[index]));
+  for (const lead of leads) {
+    const last = stopsOf(lead, threadsOf(lead, entries)).at(-1);
+    last?.forEach((x, id) => stops.set(id, x));
   }
   for (const end of new Set(entries.map((entry) => entry.end))) {
     const lines = entries.filter((entry) => entry.end === end);
-    const steps = lines.flatMap(({ id, x }) => (stops.has(id) ? [(stops.get(id) ?? x) - x] : []));
-    const small = (by: number) => steps.filter((step) => step !== by && Math.abs(step - by) < SMALL).length;
-    const [best] = [0, ...steps.filter((step) => Math.abs(step) < SMALL)].sort(
-      (a, b) => small(a) - small(b) || Math.abs(a) - Math.abs(b),
-    );
-    lines.forEach((entry) => {
-      entry.x += best;
+    const even = lines.map(({ x }) => x);
+    const wanted = wordsOf(lines, even).flatMap(({ label }) => {
+      const same = lines.filter((entry) => entry.label === label);
+      return arrivals(same.map(({ id, x }) => ({ x, stop: stops.get(id) })), BUNDLE.apart - 2);
     });
-    labels
-      .filter(({ id }) => id.startsWith(`${end.id}#`))
-      .forEach((label) => {
-        label.at.x += best;
-      });
+    const places = isRoom(end, lines, wanted) ? wanted : even;
+    lines.forEach((entry, index) => {
+      entry.x = places[index];
+    });
+    for (const { label, places: under } of wordsOf(lines, places)) {
+      const { middle, width } = wordOver(under);
+      label.at.x = middle;
+      label.width = width;
+    }
   }
 }
 
@@ -195,26 +229,26 @@ function sharedEntries({ plcs, shared }: Plan): { entries: SharedEntry[]; labels
         .filter((wire) => wire.label === words)
         .sort((a, b) => middleOf(plcs[order(a.runtime)].box) - middleOf(plcs[order(b.runtime)].box));
       const secure = lines.every((wire) => wire.secure);
-      const said = widthOf(words, WORDS) + 10 + (secure ? 15 : 0);
-      return { words, lines, secure, w: Math.max(said, (lines.length - 1) * BUNDLE.apart + 14) };
+      const said = roomOfWords(words, secure);
+      return { words, lines, secure, w: Math.max(said, (lines.length - 1) * BUNDLE.apart + BUNDLE.beyond) };
     });
     const whole = bundles.reduce((sum, { w }) => sum + w, 0) + BUNDLE.between * (bundles.length - 1);
     let left = middleOf(end.box) - whole / 2;
     for (const { words, lines, secure, w } of bundles) {
       const middle = left + w / 2;
-      lines.forEach(({ runtime, connections, protocol }, index) => {
-        const x = middle + (index - (lines.length - 1) / 2) * BUNDLE.apart;
-        entries.push({ id: `${end.id}#${runtime}#${protocol}`, runtime, connections, end, x });
-      });
-      labels.push({
+      const label: LabelPlace = {
         id: `${end.id}#${words}`,
         item: lines.length === 1 ? (lines[0].connections[0] ?? only) : only,
         items: [...devices, ...lines.flatMap(({ connections }) => connections)],
         words,
         secure,
         at: { x: middle, y: end.box.y - ABOVE },
-        width: lines.length > 1 ? (lines.length - 1) * BUNDLE.apart + 14 : undefined,
         dimmed: branch.cards.every(({ dimmed }) => dimmed),
+      };
+      labels.push(label);
+      lines.forEach(({ runtime, connections, protocol }, index) => {
+        const x = middle + (index - (lines.length - 1) / 2) * BUNDLE.apart;
+        entries.push({ id: `${end.id}#${runtime}#${protocol}`, runtime, connections, end, label, x });
       });
       left += w + BUNDLE.between;
     }
@@ -234,7 +268,7 @@ export function wiringOf(view: DevicesView, plan: Plan, leads: Lead[]): Wiring {
   const wiring: Wiring = { lines: [], labels: [] };
   const inRow = (row: number) => plcs.filter((plc) => plc.row === row).sort((a, b) => a.box.x - b.box.x);
   const { entries, labels } = sharedEntries(plan);
-  alignEntries(entries, labels, leads);
+  alignEntries(entries, leads);
   wiring.labels.push(...labels);
   const talk = peersOf(view, plcs, inRow);
   const exits = new Map<string, number>();
@@ -243,8 +277,10 @@ export function wiringOf(view: DevicesView, plan: Plan, leads: Lead[]): Wiring {
   for (const lead of leads) {
     const { plc } = lead;
     const threads = threadsOf(lead, entries);
-    const first = stopsAt(lead, threads, 0);
-    const sorted = threads.map((thread, index) => ({ thread, x: first[index] })).sort((a, b) => a.x - b.x);
+    const stops = stopsOf(lead, threads);
+    const sorted = threads
+      .map((thread) => ({ thread, x: stops[0]?.get(thread.id) ?? thread.goal }))
+      .sort((a, b) => a.x - b.x);
     const beside = (side: -1 | 1) => (talk.exits.get(plc.id) ?? []).filter((exit) => exit.side === side);
     const [left, right] = [beside(-1), beside(1)];
     const places = exitsOf(
@@ -262,7 +298,7 @@ export function wiringOf(view: DevicesView, plan: Plan, leads: Lead[]): Wiring {
       thread.points.push({ x, y: under(plc.box) });
       passing.set(plc.row, [...(passing.get(plc.row) ?? []), x]);
     });
-    drawDown(wiring, lead, sorted.map(({ thread }) => thread));
+    drawDown(wiring, lead, sorted.map(({ thread }) => thread), stops);
     onward.push(...sorted.filter(({ thread }) => thread.row === undefined).map(({ thread }) => ({ plc, thread })));
   }
   const beside = toShared(wiring, plan, leads, onward);
@@ -302,40 +338,48 @@ function threadsOf({ plc, rows }: Lead, entries: SharedEntry[]): Thread[] {
   ];
 }
 
-/** Where lines stand at a row: at their device, or in a gap on the way to a later one. */
-function stopsAt({ plc, rows }: Lead, threads: Thread[], row: number): number[] {
-  const on = threads
-    .map((thread, index) => ({ thread, index }))
-    .filter(({ thread }) => thread.row !== row)
-    .sort((a, b) => a.thread.goal - b.thread.goal);
+/** Where the lines of a runtime stand at each row of its devices: in a gap on the way to a later one, or at their
+ *  device: at its middle, or right under the gap before when that is hardly beside it. */
+function stopsOf({ plc, rows }: Lead, threads: Thread[]): ReadonlyMap<string, number>[] {
   const own = [plc.box, ...rows.flat().map(({ box }) => box)];
   const room = {
     from: Math.min(...own.map((box) => box.x)) - LANE.beside,
     to: Math.max(...own.map((box) => box.x + box.w)) + LANE.beside,
   };
-  const goals = on.map(({ thread }) => thread.goal);
-  const gaps = rows[row] === undefined ? goals : gapsFor(rows[row].map(({ box }) => box), goals, room);
-  const stops = threads.map((thread) => thread.goal);
-  on.forEach(({ index }, at) => {
-    stops[index] = gaps[at];
+  let before = new Map<string, number>();
+  return rows.map((row, index) => {
+    const on = threads
+      .filter((thread) => thread.row === undefined || thread.row > index)
+      .sort((a, b) => a.goal - b.goal);
+    const passes = on.map(({ id, goal, row: last = rows.length }) => ({
+      goal,
+      from: before.get(id),
+      next: last > index + 1 ? (rows[index + 1] ?? []).map(({ box }) => box) : [],
+    }));
+    const gaps = gapsFor(row.map(({ box }) => box), passes, room);
+    const ends = threads.filter((thread) => thread.row === index).map(({ id, goal }): [string, number] => {
+      const gap = before.get(id) ?? goal;
+      return [id, Math.abs(gap - goal) < SMALL ? gap : goal];
+    });
+    before = new Map([...ends, ...on.map(({ id }, at): [string, number] => [id, gaps[at]])]);
+    return before;
   });
-  return stops;
 }
 
-/** Draws the lines of a runtime down through the rows of its devices. */
-function drawDown(wiring: Wiring, lead: Lead, threads: Thread[]): void {
+/** Draws the lines of a runtime down through the rows of its devices, past which they stand at `stops`. */
+function drawDown(wiring: Wiring, lead: Lead, threads: Thread[], stops: ReadonlyMap<string, number>[]): void {
   let ceiling = lead.plc.floor;
   lead.rows.forEach((row, index) => {
     const present = threads.filter((thread) => thread.row === undefined || thread.row >= index);
     const top = Math.min(...row.map(({ box }) => box.y));
-    across(present, stopsAt(lead, present, index), ceiling, top);
+    across(present, present.map(({ id, goal }) => stops[index].get(id) ?? goal), ceiling, top);
     ceiling = Math.max(...row.map(({ box }) => under(box)));
     for (const end of row) {
       const thread = present.find(({ id, row: ends }) => ends === index && id === end.id);
       if (thread === undefined) {
         continue;
       }
-      const at = { x: middleOf(end.box), y: end.box.y };
+      const at = { x: here(thread).x, y: end.box.y };
       thread.points.push(at);
       wiring.lines.push({ ...thread, points: straighten(thread.points) });
       wiring.labels.push({

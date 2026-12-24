@@ -79,6 +79,8 @@ to install.
 
 ![The debugger stepping through a compiled program, with its locals and call stack](https://raw.githubusercontent.com/johannesPettersson80/trust-platform/main/docs/public/assets/images/readme/debugger.png)
 
+![Devices & Connections: a computer with the Simulator and two running runtimes, each connected to a device of its own and both to one MQTT broker](https://raw.githubusercontent.com/johannesPettersson80/trust-platform/main/docs/public/assets/images/readme/devices-and-connections.png)
+
 ![An operator opens the LIC-101 faceplate of the hmi_equipment example at /hmi and raises its setpoint; the level follows](https://raw.githubusercontent.com/johannesPettersson80/trust-platform/main/docs/public/assets/images/readme/hmi-operation.gif)
 
 ## Commands you will use most

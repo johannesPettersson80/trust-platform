@@ -21,6 +21,8 @@ interface Box extends Point {
 const NEAR = 1.5;
 /** Two lines that are nearer to each other than this look like one. */
 const APART = 3;
+/** A line goes at least this far to the side, or not at all: its two rounded corners take that much. */
+const STEP = 20;
 /** Half the height of the words on a line, and how far above a card they stand at most. */
 const WORDS = { half: 8, above: 30 };
 
@@ -40,6 +42,19 @@ function piecesOf(corners: Point[]): Box[] {
     const from = corners[index];
     return { x: Math.min(from.x, to.x), y: Math.min(from.y, to.y), w: Math.abs(to.x - from.x), h: Math.abs(to.y - from.y) };
   });
+}
+
+/** How far a line goes to the side, each time that it does. */
+function stepsOf(corners: Point[]): number[] {
+  const widths: number[] = [];
+  let before = 0;
+  for (const { w } of piecesOf(corners)) {
+    if (w > 0) {
+      widths.push((before > 0 ? (widths.pop() ?? 0) : 0) + w);
+    }
+    before = w;
+  }
+  return widths;
 }
 
 /** Whether a line goes over or behind a box. */
@@ -229,6 +244,35 @@ suite("Devices & Connections lines", function () {
         followed.add(own[0]);
       }
       assert.strictEqual(followed.size, drawn.length, "every line leads from a runtime to what it reaches");
+    });
+  }
+
+  /** Two runtimes of one computer, each with a device of its own, and what both use between them. */
+  function sharedBetweenTwo(uses: number): DevicesView {
+    const view = crowdedView();
+    const [first, second] = runtimesOf(view);
+    const [computer] = view.computers;
+    [first.branches, second.branches] = [[first.branches[2]], [second.branches[0]]];
+    second.branches[0].cards = second.branches[0].cards.slice(0, 1);
+    view.computers = [{ ...computer, runtimes: [first, second] }];
+    view.peers = [];
+    view.shared = view.shared.slice(0, uses).map(({ branch, wires }) => ({
+      branch,
+      wires: [first, second].map((runtime) => ({ ...wires[0], runtime: runtime.id, connections: [`${runtime.id}/${branch.label}`] })),
+    }));
+    return view;
+  }
+
+  for (const [name, viewOf] of [
+    ...views,
+    ["two runtimes with a broker between them", () => sharedBetweenTwo(1)],
+    ["two runtimes with two devices between them", () => sharedBetweenTwo(2)],
+  ] as typeof views) {
+    test(`no line of ${name} goes a small step to the side`, async () => {
+      // Catches a line with a kink: its two rounded corners need more room than the step, so it looks like a mistake.
+      page = await DevicesDrawn.open(viewOf());
+      const bent = linesOf(".wires path.wire").filter((line) => stepsOf(line).some((step) => step < STEP));
+      assert.deepStrictEqual(bent, [], `lines with a kink: ${JSON.stringify(bent)}`);
     });
   }
 

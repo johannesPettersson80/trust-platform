@@ -1336,7 +1336,8 @@ share none).
   one line, one word and one group, not eight lines that say the same. A single device is no group. The terminals of
   an EtherCAT bus are a group, in their order on the cable.
 - **Lines never run together.** No two lines share a piece, none branches, none ends on another, and none passes
-  behind a card or a word. Where two have to cross, they cross at a right angle, and the crossing means nothing.
+  behind a card or a word. Where two have to cross, they cross at a right angle, and the crossing means nothing. A
+  line goes straight down or clearly to the side, never in a small step that looks like a mistake.
 - **Every line looks the same**: solid, equally thick, in one quiet grey, with rounded corners. None is dashed,
   coloured, crossed out, moving or an arrow. How a connection is stands on the card at its end.
 - **Every line has its word**, just above the card or the group that it leads to: the protocol in small plain text, on

@@ -223,6 +223,8 @@ LIC-101's setpoint, and the level follows.</em>
 - Prometheus metrics and historian files for monitoring.
 - Discovery and pairing between runtimes, data sharing over Zenoh, and fleet federation.
 
+<img src="docs/public/assets/images/readme/devices-and-connections.png" alt="Devices &amp; Connections in VS Code: a computer with the Simulator and two running runtimes, Filling and Capping, each connected to a device of its own, a Modbus device and a Siemens PLC, and both to one MQTT broker" width="100%">
+
 [Protocol matrix](https://johannespettersson80.github.io/trust-platform/connect/protocol-matrix/) ·
 [Add a device](https://johannespettersson80.github.io/trust-platform/connect/add-a-device/) ·
 [Databases](https://johannespettersson80.github.io/trust-platform/operate/openot-database-persistence/) ·
