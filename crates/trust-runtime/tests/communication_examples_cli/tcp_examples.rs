@@ -74,12 +74,27 @@ fn start(port: u16, connect: bool) -> runtime_process::Runtime {
         .start()
 }
 
-/// The values that `ctl read` prints for `paths`, each as the JSON the line ends with.
+/// The values that `ctl read` prints for `paths`, each as the JSON the line ends with. The read
+/// answers `no completed scan` until the program's first scan is done (specification 11, "Safe state
+/// in the reads"), and is then asked again.
 pub(super) fn read(runtime: &runtime_process::Runtime, paths: &[&str]) -> Vec<Value> {
     let args: Vec<&str> = std::iter::once("read")
         .chain(paths.iter().copied())
         .collect();
-    let text = runtime.ctl_ok(&args);
+    let mut text = String::new();
+    runtime.wait_until(WAIT, "the first completed scan", || {
+        let output = runtime.ctl(&args);
+        text = String::from_utf8_lossy(&output.stdout).into_owned();
+        let waits = runtime_process::stderr_text(&output).contains("no completed scan");
+        assert!(
+            waits || output.status.success(),
+            "`ctl {}` failed\n{}\n{}",
+            args.join(" "),
+            runtime_process::describe(&output),
+            runtime.diagnostics()
+        );
+        !waits
+    });
     paths
         .iter()
         .map(|path| {
@@ -105,10 +120,6 @@ pub(super) fn wait_for_value(
     expected: &str,
     what: &str,
 ) {
-    // A read before the runtime's first completed scan answers `no completed scan`.
-    runtime.wait_until(WAIT, "the first completed scan", || {
-        runtime.snapshot().is_some()
-    });
     let deadline = Instant::now() + WAIT;
     let mut seen: Vec<Value> = Vec::new();
     loop {

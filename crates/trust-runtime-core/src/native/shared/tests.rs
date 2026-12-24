@@ -96,9 +96,9 @@ impl Program {
     }
 }
 
-/// `%MW0`, `%MX0.3` and `%MB1`: the word 16#1208 has bit 3 set and 16#12 in its second byte;
-/// clearing the bit leaves 16#1200, and the byte 16#34 makes the word 16#3400. Catches a write that
-/// reaches the others at the end of the scan only, one that takes a whole byte for a bit, and a
+/// `%MW0`, `%MX0.3` and `%MB1`: the word 16#1209 has the bits 0 and 3 set and 16#12 in its second
+/// byte; clearing bit 3 leaves 16#1201, and the byte 16#34 makes the word 16#3401. Catches a write
+/// that reaches the others at the end of the scan only, one that takes a whole byte for a bit, and a
 /// word whose other bits are lost.
 #[test]
 fn a_written_variable_gives_its_bits_to_the_others_at_its_address() {
@@ -107,12 +107,12 @@ fn a_written_variable_gives_its_bits_to_the_others_at_its_address() {
         at(2, MARKERS, 0, 0, 3),
         at(3, MARKERS, 1, 1, 0),
     ]);
-    program.write(0, &0x1208u16.to_le_bytes());
+    program.write(0, &0x1209u16.to_le_bytes());
     assert_eq!((program.read(2), program.read(3)), ([1], [0x12]));
     program.write(2, &[0]);
-    assert_eq!(u16::from_le_bytes(program.read(0)), 0x1200);
+    assert_eq!(u16::from_le_bytes(program.read(0)), 0x1201);
     program.write(3, &[0x34]);
-    assert_eq!(u16::from_le_bytes(program.read(0)), 0x3400);
+    assert_eq!(u16::from_le_bytes(program.read(0)), 0x3401);
     assert_eq!(program.read(2), [0]);
 }
 

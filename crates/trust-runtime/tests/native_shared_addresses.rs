@@ -426,6 +426,34 @@ ByResult := Fault;",
     harness.assert_eq("ByResult", Value::Bool(true));
 }
 
+/// Every output of a call is taken before the first variable is written (specification 10 §7.5, step 6), also one
+/// at the address of a variable that is written before it: `Copy` takes the 1 and the 2 that the block gave
+/// `Values`, and then `First` leaves 16#77 in `Low` and in the first byte of `Values`. Catches an output that is
+/// copied from its place after a write at its address: `Copy` would begin with 16#77.
+#[test]
+fn an_output_at_an_address_is_taken_before_a_variable_there_is_written() {
+    let harness = after_one_scan(
+        "FUNCTION_BLOCK Pair
+VAR_OUTPUT
+    First : BYTE;
+    Values AT %MB0 : ARRAY[0..1] OF BYTE;
+END_VAR
+First := 16#77;
+Values[0] := 1;
+Values[1] := 2;
+END_FUNCTION_BLOCK
+",
+        "Low AT %MB0 : BYTE; Both : Pair; Copy : ARRAY[0..1] OF BYTE; Left : BYTE;",
+        "Both(First => Low, Values => Copy);
+Left := Both.Values[0];",
+        Dialect::Iec,
+    );
+    harness.assert_eq("Copy[0]", Value::Byte(1));
+    harness.assert_eq("Copy[1]", Value::Byte(2));
+    harness.assert_eq("Low", Value::Byte(0x77));
+    harness.assert_eq("Left", Value::Byte(0x77));
+}
+
 /// Specification 11, "Directly represented variables at restart", for the start alone. A declared initial value
 /// counts over the default of a variable without one, whichever is declared last (`Bare`); of two declared ones
 /// the later counts in the bits that they share: 16#07 over the lower byte of 16#0102 (`Early`), and 16#0102 over
@@ -533,6 +561,80 @@ END_PROGRAM
         .read_variable("Main.Begin.Wide")
         .expect("the member reads");
     assert_eq!(wide, Value::Word(0x0209));
+}
+
+/// CODESYS's order for an instance whose declaration gives a member its value (specification 10 §4.8): `Level` holds
+/// its type's 3 while `FB_init` runs, and the declaration's 5 right after it. The byte at its address has each at
+/// once: `FB_init` reads the 3 there, and the 5 replaces the 7 that it leaves. Catches the two writes around the
+/// call that no other variable sees: `Seen` would be the 5 that the start begins with, and `Low` 7.
+#[test]
+fn the_values_that_a_declaration_gives_around_fb_init_are_shared() {
+    let harness = after_one_scan(
+        "FUNCTION_BLOCK Starter
+VAR
+    Level AT %MW0 : INT := 3;
+    Seen : BYTE;
+END_VAR
+METHOD FB_init : BOOL
+VAR_INPUT
+    bInitRetains : BOOL;
+    bInCopyCode : BOOL;
+END_VAR
+Seen := %MB0;
+Level := 7;
+END_METHOD
+END_FUNCTION_BLOCK
+",
+        "Begin : Starter := (Level := 5); Low AT %MB0 : BYTE;",
+        "",
+        Dialect::Codesys,
+    );
+    harness.assert_eq("Begin.Seen", Value::Byte(3));
+    harness.assert_eq("Begin.Level", Value::Int(5));
+    harness.assert_eq("Low", Value::Byte(5));
+}
+
+/// A static variable at an address, written by its own function (16#11), by a block's method (16#22) and by
+/// the program's method (16#33): the byte at its lower half holds the value in the next statement. Catches a
+/// static variable that keeps what it is given to itself, in each of the three places where the build binds
+/// one: the byte would read 0.
+#[test]
+fn a_static_variable_is_shared_at_once() {
+    let harness = after_one_scan(
+        "FUNCTION OfFunction : BYTE
+VAR_STAT
+    Kept AT %MW0 : WORD;
+END_VAR
+Kept := 16#0011;
+OfFunction := %MB0;
+END_FUNCTION
+
+FUNCTION_BLOCK Holder
+METHOD PUBLIC OfBlock : BYTE
+VAR_STAT
+    Kept AT %MW2 : WORD;
+END_VAR
+Kept := 16#0022;
+OfBlock := %MB2;
+END_METHOD
+END_FUNCTION_BLOCK
+",
+        "Held : Holder; First : BYTE; Second : BYTE; Third : BYTE;",
+        "First := OfFunction();
+Second := Held.OfBlock();
+Third := OfProgram();
+METHOD PRIVATE OfProgram : BYTE
+VAR_STAT
+    Kept AT %MW4 : WORD;
+END_VAR
+Kept := 16#0033;
+OfProgram := %MB4;
+END_METHOD",
+        Dialect::Codesys,
+    );
+    harness.assert_eq("First", Value::Byte(0x11));
+    harness.assert_eq("Second", Value::Byte(0x22));
+    harness.assert_eq("Third", Value::Byte(0x33));
 }
 
 /// An online change carries the word, 16#0203, and adds a byte at its lower half with the initial value
