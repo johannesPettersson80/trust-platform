@@ -2,6 +2,8 @@
 
 pub mod doc_commands;
 pub mod fake_chip;
+#[cfg(unix)]
+pub mod program;
 pub mod stack;
 pub mod tls_control;
 

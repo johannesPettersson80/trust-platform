@@ -66,9 +66,7 @@ fn postgres_tls_mount_is_traversable_with_private_keys_under_umask_077() {
         // Run real chmod/chown as the file owner, without requesting privileges.
         ("sudo", "#!/bin/sh\nexec \"$@\"\n"),
     ] {
-        let file = root.join("bin").join(name);
-        fs::write(&file, body).unwrap();
-        fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+        trust_test_support::program::write_program(&root.join("bin").join(name), body);
     }
     let script = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),

@@ -32,17 +32,13 @@ struct Tool {
 #[cfg(unix)]
 impl Tool {
     fn new(name: &str, body: &str) -> Self {
-        use std::os::unix::fs::PermissionsExt;
-
         let root = temp_root(name);
         let tool = Self { root };
         let script = format!(
             "#!/bin/sh\necho \"$*\" >> \"{}\"\n{body}\n",
             tool.root.join("calls").display()
         );
-        std::fs::write(tool.path(), script).expect("the tool");
-        std::fs::set_permissions(tool.path(), std::fs::Permissions::from_mode(0o700))
-            .expect("an executable tool");
+        trust_test_support::program::write_program(&tool.path(), &script);
         tool
     }
 

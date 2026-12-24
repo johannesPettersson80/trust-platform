@@ -576,8 +576,6 @@ fn each_platforms_bundle_carries_the_compiler_of_its_own_computers() {
 #[cfg(unix)]
 #[test]
 fn a_folder_with_another_computers_compiler_writes_no_bundle() {
-    use std::os::unix::fs::PermissionsExt;
-
     let Some(this) = this_platform() else {
         return;
     };
@@ -592,17 +590,14 @@ fn a_folder_with_another_computers_compiler_writes_no_bundle() {
     let write_rustc = |host: &str| {
         std::fs::create_dir_all(rustc.parent().expect("bin")).expect("bin");
         let sysroot = folder.0.join("sysroot");
-        std::fs::write(
+        trust_test_support::program::write_program(
             &rustc,
-            format!(
+            &format!(
                 "#!/bin/sh\nif [ \"$1\" = --print ]; then echo '{}'; else printf 'rustc 1.99.0\\n\
                  binary: rustc\\nhost: {host}\\nrelease: 1.99.0\\n'; fi\n",
                 sysroot.display()
             ),
-        )
-        .expect("the compiler");
-        std::fs::set_permissions(&rustc, std::fs::Permissions::from_mode(0o755))
-            .expect("an executable compiler");
+        );
     };
 
     write_rustc(other);

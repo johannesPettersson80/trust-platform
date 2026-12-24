@@ -450,14 +450,7 @@ fn temp_folder(label: &str) -> TempFolder {
 /// requests answer.
 #[cfg(unix)]
 fn slow_executable(folder: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-
     let path = folder.join("slow-trust-runtime");
-    std::fs::write(&path, "#!/bin/sh\nsleep 2\n").expect("write the script");
-    let mut permissions = std::fs::metadata(&path)
-        .expect("the script's metadata")
-        .permissions();
-    permissions.set_mode(0o755);
-    std::fs::set_permissions(&path, permissions).expect("make the script executable");
+    trust_test_support::program::write_program(&path, "#!/bin/sh\nsleep 2\n");
     path
 }

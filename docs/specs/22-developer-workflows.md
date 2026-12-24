@@ -1221,6 +1221,12 @@ anywhere else. A call that must take the temporary directory itself says why
 with `// temp-root-ok: <why>`, such as a socket path that the 100-byte budget
 above keeps short.
 
+A script that a test starts is written by a child process (`trust-test-support`'s
+`program::write_program`), never by the test's own process. Linux starts no file
+that a process has open for writing ("Text file busy"), and a process that
+another test starts while the file is written holds it open too, until it runs its
+own program.
+
 A test never reserves a port by binding port 0, reading the port and closing
 the listener before something binds the port again: another socket, a client
 connection's source port among them, can take the port in between. A program
