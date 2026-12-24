@@ -148,6 +148,14 @@ the application URI `urn:trust:runtime:opcua:client` and the one certificate of
 its certificate store, which names that URI. A server therefore trusts the
 client once, for all of these.
 
+A server that does not know this certificate yet refuses the connection, often
+without a word. Devices & Connections then says **The server does not accept
+truST yet**. Accept the certificate in the server's settings: most servers list
+it under rejected or untrusted certificates by the name `truST OPC UA client`
+and its thumbprint, which **Choose variables** shows. Other servers, such as
+those of Siemens PLCs, take it as a file: **Save the certificate** writes it.
+Then choose **Read again**.
+
 The certificate store holds the client's key pair (`own/cert.der` and
 `private/private.pem`, made when the store is first used), the server
 certificates that it trusts (`trusted/`), and those that it rejected

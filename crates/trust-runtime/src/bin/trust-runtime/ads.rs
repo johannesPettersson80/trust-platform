@@ -18,7 +18,7 @@ use trust_runtime::ads::onboarding::GuardedWriteProbe;
 use trust_runtime::ads::onboarding::{
     add_route_with_channel_policy, apply_symbol_import, build_symbol_import_response,
     derive_runtime_identity_from_source, directed_broadcast_targets_from_candidates,
-    discover_targets, interface_directed_targets, resolve_os_source_ip,
+    discover_targets_at_once, interface_directed_targets, resolve_os_source_ip,
     run_doctor as run_onboarding_doctor, runtime_address_candidates_from_interfaces,
     ActiveDeviceStrategy, AdsOnboardingWire, AdsRsOnboardingWire, DiscoveryRequest,
     DoctorCancellation, DoctorOptions, IdentityRequest, RouteAddRequest, RouteCredentials,
@@ -427,8 +427,8 @@ fn run_discover(
             broadcast_targets,
             timeout_ms: None,
         };
-        let mut wire = AdsRsOnboardingWire::default();
-        let results = discover_targets(&mut wire, &request).map_err(anyhow::Error::new)?;
+        let results = discover_targets_at_once(AdsRsOnboardingWire::default, &request)
+            .map_err(anyhow::Error::new)?;
         emit_report(&results, json, |items| {
             render_discovery_results(items.as_slice())
         })

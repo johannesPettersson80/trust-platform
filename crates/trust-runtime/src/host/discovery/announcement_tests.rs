@@ -257,3 +257,42 @@ fn the_announcement_names_the_site_and_a_peer_names_the_runtime_by_it() {
     );
     assert_eq!(entry.cloud_id("default-site"), "runtime_b");
 }
+
+/// Specification 11, runtime discovery: a control endpoint that listens on every address is announced by its
+/// port, and a reader puts the runtime's own address before that port. Catches the two
+/// runtimes of one computer that a peer cannot tell apart, so that adding the second one, at port 9902,
+/// reached the first one at the usual port 9901.
+#[test]
+fn a_runtime_that_listens_on_every_address_is_reached_at_its_own_port() {
+    let read = |endpoint: &str, address: &str| {
+        let endpoint = ControlEndpoint::parse(endpoint).expect("a control endpoint");
+        let props = announcement_properties(&Announcement {
+            runtime_name: "Wrapping",
+            runtime_id: "id-w",
+            version: "1.2.3",
+            platform: "linux-x86_64",
+            control_endpoint: Some(&endpoint),
+            web_listen: None,
+            web_tls: false,
+            mesh_listen: None,
+            host_group: None,
+            site: None,
+        });
+        assert_eq!(props.get("control"), None, "{endpoint:?} names no address");
+        let host = "packing-line.local.";
+        let info = ServiceInfo::new(SERVICE_TYPE, "truST-Wrapping", host, address, 9902, props)
+            .expect("the announcement's service");
+        info_to_entry(&info).control.map(String::from)
+    };
+    let at = |endpoint, address| read(endpoint, address).unwrap_or_default();
+    assert_eq!(
+        at("tls://0.0.0.0:9902", "192.0.2.40"),
+        "tls://192.0.2.40:9902"
+    );
+    assert_eq!(
+        at("tls://[::]:9902", "2001:db8::40"),
+        "tls://[2001:db8::40]:9902"
+    );
+    // One that only its own computer reaches is still not told to anybody.
+    assert_eq!(read("tls://127.0.0.1:9902", "192.0.2.40"), None);
+}

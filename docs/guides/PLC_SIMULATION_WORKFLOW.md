@@ -7,19 +7,18 @@ command and reads `%I` feedback exactly as it would with an actuator and sensor.
 ## Create a Tank plant in VS Code
 
 1. Open **truST: Devices & Connections**.
-2. Open **Add**, then click or drag **Simulated plant** onto the runtime.
+2. Choose **Add device** on the runtime, then **Simulated plant**.
 3. Choose **Tank or accumulated level**.
 4. Select a compiled numeric `%Q` output as the command and a compiled numeric
    `%I` input as the feedback.
 5. Keep the proposed gain and initial state for a first run, then select
    **Save**.
 
-Save changes `simulation.toml`. If an older configuration is running, VS Code
-reports **Saved · restart required**; it does not claim that the new plant is
-already active. Select the saved plant to see its states and mapping in the
-inspector; **Configure plant** reopens the editor. Open **Control Studio** from
-the saved plant to inspect live simulation values. Plant Properties remains a configuration surface and does
-not duplicate live charts.
+Save changes `simulation.toml`. If an older configuration is running, the plant
+says **Not active yet**; it does not claim that the new settings are already
+active. Select the saved plant to see how it is and which signals it uses, and
+choose **Settings** to change it. **Open in Control Studio** shows its live values;
+the settings do not duplicate live charts.
 
 The Tank starting point is useful for level, inventory, and accumulated
 position because its state accumulates the command relative to its bias. It
@@ -28,7 +27,7 @@ added.
 
 ## Models and editable values
 
-The drawer preserves the exact entered numbers. Bias and state units follow
+The window preserves the exact entered numbers. Bias and state units follow
 the engineering units of the selected PLC signals.
 
 | Model | Editable values | Units and use |
@@ -82,7 +81,7 @@ physical topology before commissioning.
 
 ## Configure simulation as text
 
-The VS Code drawer is the normal authoring route. The equivalent file is
+The VS Code window is the normal authoring route. The equivalent file is
 `simulation.toml`; direct editing remains available for automation and review.
 
 Create `simulation.toml` in your project folder:

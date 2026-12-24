@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use trust_runtime_core::sockets::client::Ends;
 use trust_runtime_core::sockets::SocketAllowList;
+use trust_s7::address::Area;
 use trust_s7::Item;
 
 use super::blocks;
@@ -23,6 +24,13 @@ use super::shared::Shared;
 
 /// The longest wait for work, so that a change the worker is not told of is still seen.
 const IDLE: Duration = Duration::from_millis(200);
+
+/// How long a connection without read points is quiet before its worker asks the CPU whether it is
+/// still there (§5 item 2).
+const QUIET: Duration = Duration::from_secs(1);
+
+/// What the worker asks then: one byte of the flags, which every CPU has.
+const SIGN_OF_LIFE: Item = Item::bytes(Area::Flags, 0, 1);
 
 /// What the connections may reach: `[runtime.sockets]`, whose change applies from the next attempt
 /// on, an open connection staying open (§3 item 2).
@@ -160,6 +168,7 @@ fn serve(connection: &S7Connection, shared: &Shared, mut session: Session) -> In
     let plan = Plan::new(&connection.points, pdu);
     let reads = plan.read_requests(pdu);
     let mut due = Instant::now();
+    let mut asked = Instant::now();
     loop {
         if shared.stopping() {
             return Interrupt::Closing;
@@ -181,6 +190,12 @@ fn serve(connection: &S7Connection, shared: &Shared, mut session: Session) -> In
         if let Err(interrupt) = session.check_idle() {
             return interrupt;
         }
+        if reads.is_empty() && asked.elapsed() >= QUIET {
+            if let Err(interrupt) = ask(shared, &mut session) {
+                return interrupt;
+            }
+            asked = Instant::now();
+        }
         let state = shared.lock();
         let work = state.has_writes() || state.blocks.has_waiting();
         if !work && !shared.stopping() {
@@ -189,6 +204,17 @@ fn serve(connection: &S7Connection, shared: &Shared, mut session: Session) -> In
                 drop(shared.wait(state, wait.min(IDLE)));
             }
         }
+    }
+}
+
+/// Asks the CPU whether it is still there. Its answer shows it, also one that refuses the read.
+fn ask(shared: &Shared, session: &mut Session) -> Result<(), Interrupt> {
+    let outcome = session.read(&[SIGN_OF_LIFE]);
+    account(shared, session);
+    match outcome {
+        Ok(_) | Err(SessionError::Refused(_)) => Ok(()),
+        Err(SessionError::Ended(failure)) => Err(Interrupt::Failed(failure)),
+        Err(SessionError::Closing) => Err(Interrupt::Closing),
     }
 }
 

@@ -1,4 +1,4 @@
-//! The session's request numbers and its idle expiry (design §1.5).
+//! The session's request numbers and its idle expiry.
 
 use std::time::{Duration, Instant};
 

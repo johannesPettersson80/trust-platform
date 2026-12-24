@@ -205,6 +205,25 @@ static KEYS: [Key; 15] = [
     },
 ];
 
+/// The tables of `runtime.toml` whose settings a tool sends beside the record (specification 34 §11.2,
+/// `clients` and `sockets`).
+const BESIDE_THE_RECORD: [&str; 5] = ["ads", "enip", "opcua_client", "s7", "sockets"];
+
+/// Whether a program that a tool installs brings the setting at `path` of `runtime.toml` to a computer. Every
+/// other setting stays as the computer has it (specification 34 §11.2).
+#[must_use]
+pub fn brought_by_a_download(path: &[&str]) -> bool {
+    let of_the_record = |key: &Key| {
+        let of_the_key = key.section.split('.').chain([key.name]);
+        path.iter().copied().eq(of_the_key)
+    };
+    match path {
+        ["resource", "tasks", ..] => true,
+        ["runtime", table, ..] if BESIDE_THE_RECORD.contains(table) => true,
+        _ => KEYS.iter().any(of_the_record),
+    }
+}
+
 /// `nanos` as the whole milliseconds that `runtime.toml` holds in a key such as
 /// `cycle_interval_ms`, or why it cannot.
 fn whole_milliseconds(nanos: i128) -> Result<i64, String> {
@@ -545,6 +564,7 @@ fn read_back_in(
 ) -> Result<(), StoreError> {
     let payload = Payload {
         files: files.to_vec(),
+        ..Payload::default()
     };
     stage_configuration(scratch, project, &payload)?;
     let read = from_project(scratch).map_err(|error| {

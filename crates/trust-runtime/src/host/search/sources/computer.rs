@@ -183,7 +183,10 @@ pub(super) fn search(context: &SourceContext, sink: &SourceSink) {
     std::thread::scope(|threads| {
         let asked = std::thread::Builder::new()
             .name("search-computer".to_owned())
-            .spawn_scoped(threads, || ask_servers(&targets, &warnings, sink));
+            .spawn_scoped(threads, || {
+                ask_servers(&targets, &warnings, sink);
+                sink.only_listens();
+            });
         if let Err(error) = asked {
             sink.warn(format!("The SSH probes could not start: {error}."));
         }
@@ -344,12 +347,12 @@ impl Ask {
         match self {
             Self::Board(board) => {
                 let socket = SocketAddr::new(board.address, board.port);
-                let ssh = read_identification(socket, KNOWN_ADDRESS_PROBE, sink);
+                let ssh = read_identification(socket, KNOWN_ADDRESS_PROBE, sink.remaining());
                 sink.found(board.find(ssh, now_ms()));
             }
             Self::Host { authority, connect } => match socket_target(authority, SSH_PORT, "SSH") {
                 Ok(socket) => {
-                    if let Some(ssh) = read_identification(socket, *connect, sink) {
+                    if let Some(ssh) = read_identification(socket, *connect, sink.remaining()) {
                         sink.found(Computer::probed(authority, socket).find(Some(ssh), now_ms()));
                     }
                 }
@@ -425,12 +428,27 @@ fn ask_all(asks: &[Ask], sink: &SourceSink) {
     });
 }
 
+/// What the SSH server of the computer at `authority`, `host` or `host:port`, says of itself before
+/// anybody signs in, such as `SSH-2.0-OpenSSH_9.2p1 Debian-2`. The line is read and the connection
+/// closed; nothing is sent. `None` when no SSH server answers there.
+#[must_use]
+pub fn ssh_identification(authority: &str) -> Option<String> {
+    let socket = socket_target(authority, SSH_PORT, "SSH").ok()?;
+    read_identification(
+        socket,
+        KNOWN_ADDRESS_PROBE,
+        KNOWN_ADDRESS_PROBE + IDENTIFICATION_WAIT,
+    )
+}
+
 /// The SSH identification line of the server at `target`: it connects within `connect`, reads what
-/// the server sends first, waits for the line at most `IDENTIFICATION_WAIT`, and closes. It writes
-/// nothing. `None` when the server does not answer in time or sends no identification.
-fn read_identification(target: SocketAddr, connect: Duration, sink: &SourceSink) -> Option<String> {
-    let mut stream = probe::connect(target, connect.min(sink.remaining()))?;
-    let give_up = Instant::now() + IDENTIFICATION_WAIT.min(sink.remaining());
+/// the server sends first, waits for the line at most `IDENTIFICATION_WAIT`, and closes, all within
+/// `left`. It writes nothing. `None` when the server does not answer in time or sends no
+/// identification.
+fn read_identification(target: SocketAddr, connect: Duration, left: Duration) -> Option<String> {
+    let end = Instant::now() + left;
+    let mut stream = probe::connect(target, connect.min(left))?;
+    let give_up = end.min(Instant::now() + IDENTIFICATION_WAIT);
     let mut received: Vec<u8> = Vec::new();
     let mut chunk = [0_u8; 512];
     loop {

@@ -6,6 +6,7 @@
 mod ads_subsystem;
 mod bound_global;
 mod builder;
+mod client_link;
 pub(crate) mod communication_worker;
 mod compiled;
 #[cfg(test)]
@@ -43,6 +44,7 @@ pub(crate) use bound_global::test_support::{Interrupted, NamedGlobals};
 pub use bound_global::BoundGlobal;
 pub(crate) use bound_global::{write_noted, GlobalPort};
 pub use builder::RuntimeBuilder;
+pub(crate) use client_link::ClientLink;
 pub(crate) use communication_worker::CommunicationWorker;
 pub use compiled::flight::FlightSettings;
 pub(crate) use compiled::trace::lock as lock_traces;
@@ -55,7 +57,9 @@ pub use compiled::{
 };
 pub(crate) use hmi_methods::InvocationError;
 pub(crate) use last_seen::LastSeen;
-pub(crate) use link_subsystem::{LinkReading, LinkState};
+#[cfg(test)]
+pub(crate) use link_subsystem::LinkReading;
+pub(crate) use link_subsystem::LinkState;
 pub use metadata::RuntimeMetadata;
 pub use program_access::{Access, Located, PathError, ProgramRead, ProgramWrite, View, Walk};
 pub use socket_subsystem::{

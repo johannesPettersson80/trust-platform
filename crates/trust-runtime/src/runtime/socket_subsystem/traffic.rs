@@ -16,7 +16,7 @@ use smol_str::SmolStr;
 use trust_runtime_core::sockets::cause::Cause;
 use trust_runtime_core::sockets::client::{BlockKind, Ends, Event, LinkState};
 use trust_runtime_core::sockets::diagnose::Block;
-use trust_runtime_core::sockets::history::{Counts, Record};
+use trust_runtime_core::sockets::history::{Counts, LastUse, Record};
 use trust_runtime_core::sockets::traffic::{Bytes, Limits, Part, Piece, Traffic};
 
 use super::turn::Turn;
@@ -79,10 +79,15 @@ pub struct LinkView {
     pub path: SmolStr,
     /// Which block it is (§2).
     pub kind: BlockKind,
+    /// Whether it is one of the SysSocket layer's own blocks, which stands for a socket that the
+    /// program creates (§14 item 3).
+    pub of_layer: bool,
     /// Where the block connects, its `Host` and `Port`, or where a server listens or a UDP socket
     /// receives, its `LocalHost` (empty for every interface) and its port; none while the block is
     /// switched off.
     pub target: Option<(String, u16)>,
+    /// Where the block was switched on last, while it is switched off; none before its first use.
+    pub last_use: Option<LastUse>,
     /// A UDP socket's `RemoteHost` and `RemotePort` as the program's last scan left them, while it
     /// has a `RemoteHost`; none for a TCP block (§8 item 4).
     pub remote: Option<(String, u16)>,

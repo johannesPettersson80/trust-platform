@@ -1,0 +1,323 @@
+{
+  "id": "can@runtime:local",
+  "protocol": "can",
+  "title": "CAN",
+  "purpose": "Receive and send the messages of the devices on a CAN bus.",
+  "runtime": {
+    "id": "runtime:local",
+    "name": "Simulator"
+  },
+  "runtime_choices": [
+    {
+      "id": "runtime:local",
+      "name": "Simulator",
+      "action": {
+        "id": "runtime:local",
+        "label": "Simulator",
+        "enabled": true,
+        "emphasis": "secondary",
+        "op": {
+          "kind": "rust",
+          "action": "form.open",
+          "payload": {
+            "form": "can@runtime:local",
+            "protocol": "can",
+            "runtime": "runtime:local"
+          }
+        }
+      }
+    }
+  ],
+  "sections": [
+    {
+      "collapsed": false,
+      "fields": [
+        {
+          "id": "line",
+          "label": "Interface",
+          "required": true,
+          "required_mark": " *",
+          "kind": "text",
+          "value": "",
+          "options": [],
+          "help": "The CAN interface of the runtime's computer. Linux calls the first one can0, a chip TWAI0.",
+          "placeholder": "can0",
+          "forget_after_post": false
+        },
+        {
+          "id": "bitrate",
+          "label": "Bit rate",
+          "required": true,
+          "kind": "choice",
+          "value": 500000,
+          "options": [
+            {
+              "value": "10000",
+              "label": "10 kbit/s"
+            },
+            {
+              "value": "20000",
+              "label": "20 kbit/s"
+            },
+            {
+              "value": "50000",
+              "label": "50 kbit/s"
+            },
+            {
+              "value": "100000",
+              "label": "100 kbit/s"
+            },
+            {
+              "value": "125000",
+              "label": "125 kbit/s"
+            },
+            {
+              "value": "250000",
+              "label": "250 kbit/s"
+            },
+            {
+              "value": "500000",
+              "label": "500 kbit/s"
+            },
+            {
+              "value": "800000",
+              "label": "800 kbit/s"
+            },
+            {
+              "value": "1000000",
+              "label": "1 Mbit/s"
+            }
+          ],
+          "help": "Every device on the bus must use the same one.",
+          "forget_after_post": false
+        },
+        {
+          "id": "receive",
+          "label": "Messages to receive",
+          "required": false,
+          "kind": "list",
+          "value": [],
+          "options": [],
+          "help": "Each one copies the data of a message into inputs of your program.",
+          "list": {
+            "item_title": "Message",
+            "first_number": 1,
+            "add_label": "Add",
+            "empty_text": "No message yet.",
+            "can_add": true,
+            "item_kind": "object",
+            "item_template": {
+              "address": "",
+              "extended": "",
+              "id": "",
+              "length": "8",
+              "timeout_ms": ""
+            },
+            "properties": [
+              {
+                "key": "id",
+                "label": "Message ID",
+                "help": "The number of the message on the bus, such as 0x181.",
+                "kind": "number",
+                "required": true,
+                "options": [],
+                "placeholder": "0x181",
+                "alternatives": []
+              },
+              {
+                "key": "address",
+                "label": "First input",
+                "help": "The first of the bytes that get the data, such as %IB16.",
+                "kind": "text",
+                "required": true,
+                "options": [],
+                "placeholder": "%IB16",
+                "alternatives": []
+              },
+              {
+                "key": "length",
+                "label": "Bytes",
+                "help": "How many bytes of data it has, from 0 to 8.",
+                "kind": "number",
+                "required": false,
+                "options": [],
+                "alternatives": []
+              },
+              {
+                "key": "timeout_ms",
+                "label": "Expected within (ms)",
+                "help": "The bus counts as failed when it does not come for this long. Empty never.",
+                "kind": "number",
+                "required": false,
+                "options": [],
+                "placeholder": "100",
+                "alternatives": []
+              },
+              {
+                "key": "extended",
+                "label": "Long ID",
+                "help": "The ID has 29 bits, as J1939 uses it, and not 11.",
+                "kind": "boolean",
+                "required": false,
+                "options": [],
+                "alternatives": []
+              }
+            ]
+          },
+          "forget_after_post": false
+        },
+        {
+          "id": "transmit",
+          "label": "Messages to send",
+          "required": false,
+          "kind": "list",
+          "value": [],
+          "options": [],
+          "help": "Each one sends outputs of your program again and again.",
+          "list": {
+            "item_title": "Message",
+            "first_number": 1,
+            "add_label": "Add",
+            "empty_text": "No message yet.",
+            "can_add": true,
+            "item_kind": "object",
+            "item_template": {
+              "address": "",
+              "extended": "",
+              "id": "",
+              "length": "8",
+              "period_ms": "100"
+            },
+            "properties": [
+              {
+                "key": "id",
+                "label": "Message ID",
+                "help": "The number of the message on the bus, such as 0x181.",
+                "kind": "number",
+                "required": true,
+                "options": [],
+                "placeholder": "0x181",
+                "alternatives": []
+              },
+              {
+                "key": "address",
+                "label": "First output",
+                "help": "The first of the bytes that are sent, such as %QB16.",
+                "kind": "text",
+                "required": true,
+                "options": [],
+                "placeholder": "%QB16",
+                "alternatives": []
+              },
+              {
+                "key": "length",
+                "label": "Bytes",
+                "help": "How many bytes of data it has, from 0 to 8.",
+                "kind": "number",
+                "required": false,
+                "options": [],
+                "alternatives": []
+              },
+              {
+                "key": "period_ms",
+                "label": "Sent every (ms)",
+                "help": "How often the message goes out.",
+                "kind": "number",
+                "required": false,
+                "options": [],
+                "alternatives": []
+              },
+              {
+                "key": "extended",
+                "label": "Long ID",
+                "help": "The ID has 29 bits, as J1939 uses it, and not 11.",
+                "kind": "boolean",
+                "required": false,
+                "options": [],
+                "alternatives": []
+              }
+            ]
+          },
+          "forget_after_post": false
+        }
+      ]
+    },
+    {
+      "heading": "More settings",
+      "collapsed": true,
+      "fields": [
+        {
+          "id": "on_error",
+          "label": "When it fails",
+          "required": true,
+          "kind": "choice",
+          "value": "fault",
+          "options": [
+            {
+              "value": "fault",
+              "label": "Stop the program"
+            },
+            {
+              "value": "warn",
+              "label": "Warn and go on"
+            }
+          ],
+          "help": "What the program does when the bus fails or an expected message does not come.",
+          "forget_after_post": false
+        },
+        {
+          "id": "tx",
+          "label": "Transmit pin",
+          "required": false,
+          "kind": "text",
+          "value": "",
+          "options": [],
+          "help": "For a chip only: the pin that goes to the transceiver's input.",
+          "placeholder": "GPIO10",
+          "forget_after_post": false
+        },
+        {
+          "id": "rx",
+          "label": "Receive pin",
+          "required": false,
+          "kind": "text",
+          "value": "",
+          "options": [],
+          "help": "For a chip only: the pin that comes from the transceiver's output.",
+          "placeholder": "GPIO11",
+          "forget_after_post": false
+        }
+      ]
+    }
+  ],
+  "buttons": [
+    {
+      "id": "save",
+      "label": "Add",
+      "enabled": true,
+      "emphasis": "primary",
+      "op": {
+        "kind": "rust",
+        "action": "connection.save",
+        "payload": {
+          "form": "can@runtime:local",
+          "protocol": "can",
+          "runtime": "runtime:local"
+        }
+      }
+    },
+    {
+      "id": "cancel",
+      "label": "Cancel",
+      "enabled": true,
+      "emphasis": "secondary",
+      "op": {
+        "kind": "ui",
+        "ui": {
+          "kind": "close_inspector"
+        }
+      }
+    }
+  ],
+  "note": "The Simulator uses a saved change the next time it starts."
+}

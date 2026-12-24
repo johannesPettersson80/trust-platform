@@ -5,9 +5,8 @@
 //! - `PICKER_GROUPS`: the picker's groups in their canonical order, each with the protocols it
 //!   holds, in their order.
 //! - `picker_entry`: a protocol's entry in the picker, with the picker's title, badge and
-//!   purpose. The protocol's own title and purpose stay the words of its form. `discovery` has
-//!   none: the runtime discovery settings are edited from a runtime's `Runtime discovery`
-//!   connection, not added as a protocol card.
+//!   purpose. The protocol's own title and purpose stay the words of its form. What is a setting
+//!   of a runtime, such as `discovery`, has none.
 //! - `describe`: gives a protocol its entry, its `enum` fields the labels of their options, and
 //!   its `json_array` fields the words and the seed of their list editors.
 //! - `item_description`: the items of the lists whose items the runtime's configuration parser
@@ -21,6 +20,10 @@ use serde_json::Value;
 
 use super::{CommFieldSchema, CommProtocolSchema};
 
+mod items;
+
+use items::{item_description, ItemDescription, ItemField, OneOf};
+
 /// A group of the add picker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub(super) struct PickerGroup {
@@ -28,43 +31,41 @@ pub(super) struct PickerGroup {
     id: &'static str,
     /// Its name.
     label: &'static str,
-    /// Whether the picker shows it only on request.
-    advanced: bool,
     /// The protocols it holds, in their order.
     protocols: &'static [&'static str],
 }
 
-/// The add picker's groups, in their canonical order (specification 25 §5.9).
-pub(super) const PICKER_GROUPS: [PickerGroup; 5] = [
+/// The add picker's groups, in their canonical order (specification 11, "Communication schema").
+/// Each is named after what the user has or wants, not after truST's side of the connection.
+pub(super) const PICKER_GROUPS: [PickerGroup; 4] = [
     PickerGroup {
-        id: "devices_io",
-        label: "Devices and I/O",
-        advanced: false,
-        protocols: &["modbus_tcp", "ethercat", "gpio", "simulated", "loopback"],
+        id: "devices",
+        label: "Devices",
+        protocols: &[
+            "modbus_tcp",
+            "ethercat",
+            "can",
+            "s7",
+            "ads",
+            "enip",
+            "opcua_client",
+            "mqtt",
+        ],
     },
     PickerGroup {
-        id: "read_tags",
-        label: "Read tags from another PLC or server",
-        advanced: false,
-        protocols: &["opcua_client", "ads"],
+        id: "built_in",
+        label: "Built-in I/O",
+        protocols: &["gpio", "analog", "pwm", "counter"],
     },
     PickerGroup {
-        id: "share_values",
-        label: "Share truST values",
-        advanced: false,
-        protocols: &["opcua", "ads_server"],
+        id: "without_hardware",
+        label: "Without hardware",
+        protocols: &["simulated", "loopback"],
     },
     PickerGroup {
-        id: "messages",
-        label: "Send and receive messages",
-        advanced: false,
-        protocols: &["mqtt"],
-    },
-    PickerGroup {
-        id: "advanced",
-        label: "Advanced integrations",
-        advanced: true,
-        protocols: &["mesh", "openot", "realtime_t0", "runtime_cloud"],
+        id: "readers",
+        label: "Let others read this runtime",
+        protocols: &["opcua", "ads_server", "mesh"],
     },
 ];
 
@@ -75,67 +76,74 @@ pub(super) struct PickerEntry {
     title: &'static str,
     /// Its badge.
     badge: &'static str,
-    /// What the protocol is for, in the picker's words.
+    /// What it is, in one line.
     purpose: &'static str,
 }
 
-/// The picker entry of `protocol`. `discovery` has none, and neither has a protocol that no
-/// group holds.
+/// The picker entry of `protocol`. `discovery`, `openot`, `realtime_t0` and `runtime_cloud` have
+/// none: they are settings of a runtime, not something that is connected to it.
 pub(super) fn picker_entry(protocol: &str) -> Option<PickerEntry> {
     let (title, badge, purpose) = match protocol {
-        "modbus_tcp" => ("Modbus", "MB", "Connect PLCs, drives, meters, and remote I/O."),
+        "modbus_tcp" => (
+            "Modbus TCP",
+            "MB",
+            "Drives, meters, remote I/O and other PLCs.",
+        ),
         "ethercat" => (
             "EtherCAT",
             "EC",
-            "Connect EtherCAT drives, terminals, or remote I/O.",
+            "Drives, terminals and remote I/O on an EtherCAT cable.",
         ),
-        "gpio" => ("GPIO", "IO", "Use Raspberry Pi or Linux controller pins."),
-        "simulated" => ("Simulated I/O", "SIM", "Practice and test without hardware."),
-        "loopback" => (
-            "Loopback I/O",
-            "LOOP",
-            "Echo outputs back into inputs for quick checks.",
+        "can" => ("CAN", "CAN", "Drives, sensors and vehicles on a CAN bus."),
+        "s7" => ("Siemens S7", "S7", "An S7-300, 400, 1200 or 1500."),
+        "ads" => ("Beckhoff TwinCAT", "ADS", "The variables of a TwinCAT PLC."),
+        "enip" => (
+            "Rockwell Logix",
+            "EIP",
+            "A CompactLogix or ControlLogix, over EtherNet/IP.",
         ),
         "opcua_client" => (
-            "OPC UA client",
-            "UA IN",
-            "Read selected tags from another OPC UA server.",
-        ),
-        "ads" => ("ADS client", "ADS IN", "Read tags from a TwinCAT or ADS PLC."),
-        "opcua" => (
             "OPC UA server",
-            "UA OUT",
-            "Share truST values with SCADA, HMI, or historians.",
-        ),
-        "ads_server" => (
-            "ADS server",
-            "ADS OUT",
-            "Share truST values with TwinCAT or ADS clients.",
+            "UA",
+            "Any machine that offers its values over OPC UA.",
         ),
         "mqtt" => (
             "MQTT broker",
             "MQTT",
-            "Send and receive process values through MQTT topics.",
+            "Values that are sent and received as messages.",
+        ),
+        "gpio" => ("Pins", "IO", "Switches and lamps on the board's own pins."),
+        "analog" => ("Analog", "AN", "Voltages at the board's own lines."),
+        "pwm" => (
+            "PWM",
+            "PWM",
+            "Dim, heat or drive a motor by switching fast.",
+        ),
+        "counter" => ("Counter", "CNT", "Counts pulses, or follows an encoder."),
+        "simulated" => (
+            "Simulated I/O",
+            "SIM",
+            "Inputs that change by themselves, to try a program.",
+        ),
+        "loopback" => (
+            "Loopback I/O",
+            "LOOP",
+            "Copies the outputs back to the inputs, for a quick check.",
+        ),
+        "opcua" => (
+            "SCADA or HMI",
+            "UA",
+            "It reads this runtime's variables over OPC UA.",
+        ),
+        "ads_server" => (
+            "TwinCAT PLC",
+            "ADS",
+            "It reads this runtime's variables over ADS.",
         ),
         "mesh" => (
-            "Mesh / Zenoh",
+            "Other truST runtimes",
             "MESH",
-            "Configure a peer network; no live link is active until a runtime reports one.",
-        ),
-        "openot" => (
-            "OpenOT",
-            "OT",
-            "Configure OpenOT evidence output; no evidence is published until a runtime reports one.",
-        ),
-        "realtime_t0" => (
-            "Realtime T0",
-            "RT",
-            "Configure deterministic same-host exchange; no live exchange runs until a runtime reports one.",
-        ),
-        "runtime_cloud" => (
-            "Runtime cloud",
-            "CLOUD",
-            "Configure federation policy; no live link is active until a runtime reports one.",
+            "They share variables with this one.",
         ),
         _ => return None,
     };
@@ -146,11 +154,15 @@ pub(super) fn picker_entry(protocol: &str) -> Option<PickerEntry> {
     })
 }
 
-/// The words and the seed of a `json_array` field's list editor.
+/// The words and the seed of the list editor of a `json_array` field, and of a `json_object` field,
+/// whose entries a form shows as a list.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(super) struct ListTexts {
     /// What one item is called.
     item_noun: String,
+    /// Whether an item is known by its place, counted from 0, as a terminal on its cable is.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    places: bool,
     /// What shows while the list is empty.
     empty_text: String,
     /// The item that adding appends, whatever the list holds; null when items come only from
@@ -167,152 +179,22 @@ pub(super) struct ListTexts {
     item_one_of: &'static [OneOf],
 }
 
-/// A property of the items of a list of objects.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub(super) struct ItemField {
-    /// Its key in an item.
-    id: &'static str,
-    /// Its label.
-    label: &'static str,
-    /// `string` or `enum`.
-    #[serde(rename = "type")]
-    field_type: &'static str,
-    /// Whether an item needs it.
-    required: bool,
-    /// The choices of an `enum`.
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    options: &'static [&'static str],
-}
-
-/// Properties of which an item sets exactly one; a new item holds the first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub(super) struct OneOf {
-    /// The properties.
-    fields: &'static [&'static str],
-    /// The protocol's boolean field that, while on, lets an item set none of them.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    unless: Option<&'static str>,
-}
-
-/// How the items of a list are described: the type of a list of numbers, or the properties of a
-/// list of objects with their groups.
-#[derive(Debug, Clone, Copy, Default)]
-struct ItemDescription {
-    item_type: Option<&'static str>,
-    fields: &'static [ItemField],
-    one_of: &'static [OneOf],
-}
-
-impl ItemDescription {
-    /// Whether a new item holds the property `id`: every property but the later ones of a group.
-    fn starts_with(&self, id: &str) -> bool {
-        !self
-            .one_of
-            .iter()
-            .any(|group| group.fields.iter().skip(1).any(|field| *field == id))
-    }
-}
-
-const fn text_field(id: &'static str, label: &'static str, required: bool) -> ItemField {
-    ItemField {
-        id,
-        label,
-        field_type: "string",
-        required,
-        options: &[],
-    }
-}
-
-/// `[[runtime.ads_server.clients]]`: `AdsServerClientSection` (`config/parser.rs`) requires
-/// `ams_net_id`; `parse_ads_server_client_source`
-/// (`config/parser/validation/runtime/ads_server.rs`) requires one of `source_ip` and
-/// `source_cidr`, refuses both, and accepts neither only with `allow_unpinned_clients`.
-const ADS_CLIENT_FIELDS: [ItemField; 3] = [
-    text_field("ams_net_id", "AMS Net ID", true),
-    text_field("source_ip", "Source IP", false),
-    text_field("source_cidr", "Source CIDR", false),
-];
-const ADS_CLIENT_ONE_OF: [OneOf; 1] = [OneOf {
-    fields: &["source_ip", "source_cidr"],
-    unless: Some("allow_unpinned_clients"),
-}];
-
-/// `runtime.cloud.wan.allow_write`: `RuntimeCloudWanAllowRuleSection` (`config/parser.rs`)
-/// requires `action` and `target`, and `parse_runtime_cloud_section`
-/// (`config/parser/validation/runtime/transport.rs`) refuses an empty one.
-const WAN_RULE_FIELDS: [ItemField; 2] = [
-    text_field("action", "Action", true),
-    text_field("target", "Target", true),
-];
-
-/// The transports that `RuntimeCloudPreferredTransport::parse` (`config/contracts.rs`) accepts.
-pub(super) const LINK_TRANSPORTS: [&str; 8] = [
-    "realtime",
-    "zenoh",
-    "mesh",
-    "mqtt",
-    "modbus-tcp",
-    "opcua",
-    "discovery",
-    "web",
-];
-
-/// `runtime.cloud.links.transports`: `RuntimeCloudLinkPreferenceRuleSection`
-/// (`config/parser.rs`) requires all three, `parse_runtime_cloud_section` refuses an empty
-/// source or target, and the transport is one of `LINK_TRANSPORTS`.
-const LINK_TRANSPORT_FIELDS: [ItemField; 3] = [
-    text_field("source", "Source", true),
-    text_field("target", "Target", true),
-    ItemField {
-        id: "transport",
-        label: "Transport",
-        field_type: "enum",
-        required: true,
-        options: &LINK_TRANSPORTS,
-    },
-];
-
-/// The items of the list `field` of `protocol`, as the runtime's configuration parser reads
-/// them. `runtime.realtime.cpu_affinity` is `Option<Vec<usize>>` in `RealtimeSection`
-/// (`config/parser.rs`).
-fn item_description(protocol: &str, field: &str) -> ItemDescription {
-    match (protocol, field) {
-        ("realtime_t0", "cpu_affinity") => ItemDescription {
-            item_type: Some("unsigned"),
-            ..ItemDescription::default()
-        },
-        ("ads_server", "clients") => ItemDescription {
-            item_type: None,
-            fields: &ADS_CLIENT_FIELDS,
-            one_of: &ADS_CLIENT_ONE_OF,
-        },
-        ("runtime_cloud", "wan_allow_write") => ItemDescription {
-            fields: &WAN_RULE_FIELDS,
-            ..ItemDescription::default()
-        },
-        ("runtime_cloud", "link_transports") => ItemDescription {
-            fields: &LINK_TRANSPORT_FIELDS,
-            ..ItemDescription::default()
-        },
-        _ => ItemDescription::default(),
-    }
-}
-
 /// The empty text of the connection lists, whose items come from Discover or Browse.
-const CONNECTIONS_EMPTY: &str =
-    "No connections yet. Use Discover or Browse to add one instead of typing JSON.";
+const CONNECTIONS_EMPTY: &str = "No connection yet. Search finds the servers and their tags.";
 
 /// The empty text of the exposed globals.
 const EXPOSE_EMPTY: &str =
-    "No globals selected yet. Use Choose globals to pick project variables, or add a pattern manually.";
+    "Nobody can read a variable yet. Name those of your program, or a pattern such as global.*.";
 
 /// The empty text of an OPC UA server's patterns: with none, the server publishes every variable,
 /// at most `max_nodes` (specification 11, "OPC UA server surface, security, and cold start").
-const OPCUA_EXPOSE_EMPTY: &str =
-    "No patterns: the server publishes every variable, at most Max nodes. Use Choose globals to pick some, or add a pattern manually.";
+const OPCUA_EXPOSE_EMPTY: &str = "Every variable can be read. Name some to offer only those.";
+
+/// The empty text of the values that a PLC gives the program.
+const POINTS_EMPTY: &str = "No variable yet. Add one for each value that your program needs.";
 
 /// Gives `protocol` its picker entry, its `enum` fields the labels of their options, and its
-/// `json_array` fields their list texts.
+/// lists and tables their list texts.
 pub(super) fn describe(protocol: &mut CommProtocolSchema) {
     protocol.picker = picker_entry(protocol.id);
     let protocol_id = protocol.id;
@@ -326,7 +208,7 @@ pub(super) fn describe(protocol: &mut CommProtocolSchema) {
                     .collect::<BTreeMap<_, _>>(),
             );
         }
-        if field.field_type == "json_array" {
+        if matches!(field.field_type, "json_array" | "json_object") {
             let list = list_texts(protocol_id, field, item_description(protocol_id, id));
             field.list = Some(list);
         }
@@ -337,9 +219,24 @@ pub(super) fn describe(protocol: &mut CommProtocolSchema) {
 /// value.
 fn option_label(field: &str, option: &'static str) -> &'static str {
     match (field, option) {
-        ("on_error", "fault") => "Stop with fault",
-        ("on_error", "warn") => "Warn and continue",
-        ("on_error", "ignore") => "Ignore",
+        ("on_error", "fault") => "Stop the program",
+        ("on_error", "warn") => "Warn and go on",
+        // It does the same as `warn`, so both have one name and a form offers the first.
+        ("on_error", "ignore") => "Warn and go on",
+        ("mode", "static") => "Stay as you set them",
+        ("mode", "counter") => "Count up",
+        ("mode", "random") => "Change at random",
+        ("mode", "mirror") => "In every cycle",
+        ("mode", "hold_last") => "From time to time",
+        ("security_policy", "basic256sha256") => "Basic256Sha256",
+        ("security_policy", "aes128sha256rsaoaep") => "Aes128-Sha256-RsaOaep",
+        ("security_policy", "none") => "None",
+        ("security_mode", "none") => "Not protected",
+        ("security_mode", "sign_and_encrypt") => "Signed and encrypted",
+        ("security_mode", "sign") => "Signed",
+        ("role", "peer") => "Peer",
+        ("role", "client") => "Client",
+        ("role", "router") => "Router",
         ("scheduler", "fifo") => "FIFO",
         ("scheduler", "rr") => "Round robin",
         ("scheduler", "other") => "Default",
@@ -350,6 +247,20 @@ fn option_label(field: &str, option: &'static str) -> &'static str {
         ("profile", "dev") => "Development",
         ("profile", "plant") => "Plant",
         ("profile", "wan") => "WAN",
+        ("connection_type", "pg") => "Programming device (PG)",
+        ("connection_type", "op") => "Operator panel (OP)",
+        ("connection_type", "basic") => "Other device (basic)",
+        ("backend", "libgpiod") => "The usual one",
+        ("backend", "sysfs") => "The one of an old Linux",
+        ("bitrate", "10000") => "10 kbit/s",
+        ("bitrate", "20000") => "20 kbit/s",
+        ("bitrate", "50000") => "50 kbit/s",
+        ("bitrate", "100000") => "100 kbit/s",
+        ("bitrate", "125000") => "125 kbit/s",
+        ("bitrate", "250000") => "250 kbit/s",
+        ("bitrate", "500000") => "500 kbit/s",
+        ("bitrate", "800000") => "800 kbit/s",
+        ("bitrate", "1000000") => "1 Mbit/s",
         _ => option,
     }
 }
@@ -360,8 +271,8 @@ fn lists_connections(field: &CommFieldSchema) -> bool {
 }
 
 /// The list texts of `field` of `protocol_id`, whose items `description` describes. A described
-/// list starts a new item from its description: an empty string for a number, or every property as
-/// an empty string, of each group only the first. Any other list copies the first item of its
+/// list starts a new item from its description: an empty string for a number, or every property with
+/// what a new item holds, of each group only the first. Any other list copies the first item of its
 /// default.
 fn list_texts(
     protocol_id: &str,
@@ -380,7 +291,12 @@ fn list_texts(
                 .fields
                 .iter()
                 .filter(|property| description.starts_with(property.id))
-                .map(|property| (property.id.to_owned(), Value::String(String::new())))
+                .map(|property| {
+                    (
+                        property.id.to_owned(),
+                        Value::String(property.start.to_owned()),
+                    )
+                })
                 .collect(),
         )
     } else if description.item_type.is_some() {
@@ -398,11 +314,16 @@ fn list_texts(
         OPCUA_EXPOSE_EMPTY.to_owned()
     } else if field.id == "expose" {
         EXPOSE_EMPTY.to_owned()
+    } else if field.id == "points" {
+        POINTS_EMPTY.to_owned()
+    } else if matches!(field.id, "input_points" | "output_points") {
+        "Nothing".to_owned()
     } else {
-        format!("No {} yet. Add an item below.", sentence_label(field.label))
+        format!("No {} yet.", item_noun(field))
     };
     ListTexts {
         item_noun: item_noun(field),
+        places: field.id == "modules",
         empty_text,
         item_template,
         item_type: description.item_type,
@@ -414,14 +335,19 @@ fn list_texts(
 /// What one item of the list `field` is called.
 fn item_noun(field: &CommFieldSchema) -> String {
     let noun = match field.id {
-        "connect" => "peer address",
+        "connect" => "address",
+        "tls_alpn" => "name",
+        "points" | "expose" | "publish" | "writable" | "subscribe" => "variable",
+        "plugin_versions" => "plugin",
+        "input_points" | "output_points" => "value",
+        "receive" | "transmit" => "message",
+        "clients" => "allowed client",
         "producer_instances" => "ST producer block",
         "wan_allow_write" => "WAN write rule",
         "link_transports" => "link transport",
         "cpu_affinity" => "CPU index",
-        "expose" => "global",
-        "modules" => "module",
-        "mock_inputs" => "mock frame",
+        "modules" => "terminal",
+        "mock_inputs" => "practice input",
         "selected_channels" => "channel",
         _ => return label_noun(field.label),
     };
@@ -454,22 +380,6 @@ fn label_noun(label: &str) -> String {
     } else {
         noun
     }
-}
-
-/// A label inside a sentence: its first letter in lower case unless its first word is an
-/// acronym.
-fn sentence_label(label: &str) -> String {
-    let label = label.trim();
-    if label.is_empty() {
-        return "items".to_owned();
-    }
-    if label.split_whitespace().next().is_some_and(is_acronym) {
-        return label.to_owned();
-    }
-    let mut characters = label.chars();
-    characters.next().map_or_else(String::new, |first| {
-        first.to_lowercase().chain(characters).collect()
-    })
 }
 
 /// A word in capitals and digits with at least one letter, such as `TLS` or `CPU`.

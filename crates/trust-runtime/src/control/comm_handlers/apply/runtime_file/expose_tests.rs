@@ -227,8 +227,8 @@ fn an_anonymous_servers_stored_login_stays_when_globals_are_exposed() {
 fn an_authenticated_server_exposes_globals_with_its_stored_login() {
     // Specification 11: the runtime checks the section as it stands with the names added. Only
     // the stored login may use this server. A wrong implementation checks the request's
-    // parameters, which carry no login, and refuses every Expose with `Enable anonymous access
-    // for testing or set username/password.` (G567).
+    // parameters, which carry no login, and refuses every Expose with `Set a user name and a
+    // password, or allow clients without a login.` (G567).
     let project = Project::new("authenticated", AUTHENTICATED_SERVER);
     let before = project.parsed();
 
@@ -333,7 +333,7 @@ fn the_products_template_server_gains_the_names_and_stays_disabled() {
     // are checked, since an `expose` changes no setting. The product's template stores a disabled
     // OPC UA server without anonymous access or a login, which the runtime loads. A wrong
     // implementation checks the section as the server's form is checked and refuses it with
-    // `Enable anonymous access for testing or set username/password.`
+    // `Set a user name and a password, or allow clients without a login.`
     let project = Project::with_runtime_toml(
         "template",
         &render_runtime_toml(&SmolStr::new("expose-runtime"), 10),

@@ -1,5 +1,5 @@
 //! The scenarios that the golden views add for the connections, devices, links, mesh bus, search,
-//! filter and issues (design §4.3, B5), each with the catalog of `trust-runtime comm schema` and
+//! filter and issues, each with the catalog of `trust-runtime comm schema` and
 //! projected at `NOW_MS`.
 
 use serde_json::json;

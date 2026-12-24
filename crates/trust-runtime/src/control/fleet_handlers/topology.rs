@@ -238,7 +238,10 @@ pub(super) fn discovered_runtime(
         load: None,
         health,
         detail: "Runtime peer observed through local discovery.".to_string(),
+        problems: Vec::new(),
+        restart_to_apply: false,
         endpoints,
+        saved: Vec::new(),
         source: Some("discovery".to_string()),
         last_seen_ms: Some(discovery_last_seen_ms(entry)),
     }

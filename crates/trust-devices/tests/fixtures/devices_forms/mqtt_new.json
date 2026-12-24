@@ -1,10 +1,8 @@
 {
   "id": "mqtt@runtime:local",
   "protocol": "mqtt",
-  "title": "Add MQTT",
-  "breadcrumb": "Devices & Connections / Add device or connection",
-  "owner_line": "on Simulator",
-  "purpose": "Publish and subscribe process I/O through a broker.",
+  "title": "MQTT broker",
+  "purpose": "Exchange values with other systems through an MQTT broker.",
   "runtime": {
     "id": "runtime:local",
     "name": "Simulator"
@@ -32,58 +30,48 @@
   ],
   "sections": [
     {
+      "collapsed": false,
       "fields": [
         {
           "id": "broker",
-          "label": "Broker",
+          "label": "Address",
           "required": true,
           "required_mark": " *",
           "kind": "text",
-          "value": "127.0.0.1:1883",
-          "options": [],
-          "help": "MQTT broker host and port.",
-          "forget_after_post": false
-        },
-        {
-          "id": "client_id",
-          "label": "Client ID",
-          "required": false,
-          "kind": "text",
           "value": "",
           "options": [],
-          "help": "Optional MQTT client id. Empty lets the runtime choose one.",
+          "help": "The broker's IP address or name. Its port is 1883 unless you add another.",
+          "placeholder": "192.168.0.10",
           "forget_after_post": false
         },
         {
           "id": "topic_in",
-          "label": "Input topic",
+          "label": "Topic to read",
           "required": true,
-          "required_mark": " *",
           "kind": "text",
           "value": "trust/io/in",
           "options": [],
-          "help": "Topic used for incoming process values.",
+          "help": "Its messages become the inputs of the program.",
           "forget_after_post": false
         },
         {
           "id": "topic_out",
-          "label": "Output topic",
+          "label": "Topic to write",
           "required": true,
-          "required_mark": " *",
           "kind": "text",
           "value": "trust/io/out",
           "options": [],
-          "help": "Topic used for outgoing process values.",
+          "help": "The outputs of the program are sent here.",
           "forget_after_post": false
         },
         {
           "id": "username",
-          "label": "Username",
+          "label": "User name",
           "required": false,
           "kind": "text",
           "value": "",
           "options": [],
-          "help": "Broker username. Use together with password.",
+          "help": "Only for a broker that asks for a login.",
           "forget_after_post": false
         },
         {
@@ -93,123 +81,143 @@
           "kind": "secret",
           "value": null,
           "options": [],
-          "help": "Broker password. Existing saved passwords are not shown here.",
+          "help": "Belongs to the user name. A saved one is not shown.",
           "forget_after_post": false
         },
         {
           "id": "tls",
-          "label": "TLS",
+          "label": "Encrypt",
           "required": false,
           "kind": "boolean",
           "value": false,
           "options": [],
-          "help": "Use TLS for the MQTT connection.",
+          "help": "The broker must offer it, most often at port 8883, and truST needs its CA certificate.",
+          "forget_after_post": false
+        },
+        {
+          "id": "tls_ca_path",
+          "label": "CA certificate",
+          "required": false,
+          "kind": "text",
+          "value": "",
+          "options": [],
+          "help": "The PEM file on the runtime's computer that proves who the broker is. Encrypt needs it.",
+          "visible_when": {
+            "field": "tls",
+            "equals": "true"
+          },
           "forget_after_post": false
         },
         {
           "id": "allow_insecure_remote",
-          "label": "Allow insecure remote broker",
+          "label": "Allow it without encryption",
           "required": false,
           "kind": "boolean",
           "value": false,
           "options": [],
-          "help": "Required when using a non-TLS broker that is not local.",
-          "forget_after_post": false
-        },
-        {
-          "id": "reconnect_ms",
-          "label": "Reconnect delay",
-          "required": true,
-          "required_mark": " *",
-          "kind": "number",
-          "value": 500,
-          "options": [],
-          "help": "Delay between reconnect attempts in milliseconds; 0 is read as 1.",
-          "forget_after_post": false
-        },
-        {
-          "id": "keep_alive_s",
-          "label": "Keepalive",
-          "required": true,
-          "required_mark": " *",
-          "kind": "number",
-          "value": 5,
-          "options": [],
-          "help": "MQTT keepalive in seconds; 0 is read as 1.",
-          "forget_after_post": false
-        },
-        {
-          "id": "on_error",
-          "label": "On error",
-          "required": true,
-          "required_mark": " *",
-          "kind": "choice",
-          "value": "fault",
-          "options": [
-            {
-              "value": "fault",
-              "label": "Stop with fault"
-            },
-            {
-              "value": "warn",
-              "label": "Warn and continue"
-            },
-            {
-              "value": "ignore",
-              "label": "Ignore"
-            }
-          ],
-          "help": "Runtime behavior when the MQTT broker is unreachable, a message does not convert, or an input is older than Stale after.",
+          "help": "Others on the network can then read the values and the password.",
           "forget_after_post": false
         }
       ]
     },
     {
-      "heading": "Advanced",
+      "heading": "More settings",
+      "collapsed": true,
       "fields": [
         {
-          "id": "tls_ca_path",
-          "label": "TLS CA path",
+          "id": "client_id",
+          "label": "Client ID",
           "required": false,
           "kind": "text",
           "value": "",
           "options": [],
-          "help": "CA certificate path when TLS is enabled.",
+          "help": "The name that the broker knows this runtime by. Left empty, the runtime makes one.",
+          "forget_after_post": false
+        },
+        {
+          "id": "reconnect_ms",
+          "label": "Reconnects after (ms)",
+          "required": true,
+          "kind": "number",
+          "value": 500,
+          "options": [],
+          "help": "How long the runtime waits before it tries again.",
+          "forget_after_post": false
+        },
+        {
+          "id": "keep_alive_s",
+          "label": "Checks the connection every (s)",
+          "required": true,
+          "kind": "number",
+          "value": 5,
+          "options": [],
+          "help": "How often the runtime and the broker make sure that the other is still there.",
+          "forget_after_post": false
+        },
+        {
+          "id": "on_error",
+          "label": "When it fails",
+          "required": true,
+          "kind": "choice",
+          "value": "fault",
+          "options": [
+            {
+              "value": "fault",
+              "label": "Stop the program"
+            },
+            {
+              "value": "warn",
+              "label": "Warn and go on"
+            }
+          ],
+          "help": "What the program does when the broker does not answer, a message does not fit, or a value is too old.",
           "forget_after_post": false
         },
         {
           "id": "tls_client_cert_path",
-          "label": "Client cert path",
+          "label": "Client certificate",
           "required": false,
           "kind": "text",
           "value": "",
           "options": [],
-          "help": "Client certificate path for mTLS.",
+          "help": "Only for a broker that wants a certificate from this runtime. A PEM file on the runtime's computer.",
+          "visible_when": {
+            "field": "tls",
+            "equals": "true"
+          },
           "forget_after_post": false
         },
         {
           "id": "tls_client_key_path",
-          "label": "Client key path",
+          "label": "Client key",
           "required": false,
           "kind": "text",
           "value": "",
           "options": [],
-          "help": "Client key path for mTLS.",
+          "help": "The private key of the client certificate. A PEM file on the runtime's computer.",
+          "visible_when": {
+            "field": "tls",
+            "equals": "true"
+          },
           "forget_after_post": false
         },
         {
           "id": "tls_alpn",
-          "label": "TLS ALPN",
+          "label": "Protocol names (ALPN)",
           "required": false,
           "kind": "list",
           "value": [],
           "options": [],
-          "help": "Optional ALPN protocol list.",
+          "help": "For a broker that shares its port with other services.",
+          "visible_when": {
+            "field": "tls",
+            "equals": "true"
+          },
           "list": {
-            "item_noun": "TLS ALPN",
-            "item_title": "TLS ALPN",
-            "add_label": "Add TLS ALPN",
-            "empty_text": "No TLS ALPN yet. Add an item below.",
+            "item_title": "Name",
+            "first_number": 1,
+            "add_label": "Add",
+            "empty_text": "No name yet.",
             "can_add": true,
             "item_kind": "text",
             "item_template": "",
@@ -219,13 +227,12 @@
         },
         {
           "id": "stale_after_ms",
-          "label": "Stale after (ms)",
+          "label": "Too old after (ms)",
           "required": true,
-          "required_mark": " *",
           "kind": "number",
           "value": 0,
           "options": [],
-          "help": "0 keeps an input's last value while the broker is connected; a larger value makes an input whose last message is older stale, and it follows On error.",
+          "help": "An input whose last message is older counts as a failure. 0 keeps the last value.",
           "forget_after_post": false
         }
       ]
@@ -234,7 +241,7 @@
   "buttons": [
     {
       "id": "save",
-      "label": "Save",
+      "label": "Add",
       "enabled": true,
       "emphasis": "primary",
       "op": {
@@ -273,25 +280,7 @@
           "runtime": "runtime:local"
         }
       }
-    },
-    {
-      "id": "apply_live",
-      "label": "Apply to running runtime",
-      "enabled": true,
-      "emphasis": "secondary",
-      "op": {
-        "kind": "rust",
-        "action": "connection.apply_live",
-        "payload": {
-          "form": "mqtt@runtime:local",
-          "protocol": "mqtt",
-          "runtime": "runtime:local"
-        }
-      }
     }
   ],
-  "ghost": {
-    "name": "New device",
-    "detail": "Draft: configure and Apply"
-  }
+  "note": "The Simulator uses a saved change the next time it starts."
 }

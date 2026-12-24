@@ -473,6 +473,21 @@ fn a_build_without_a_terminal_installs_no_toolchain_unasked() {
     assert!(!fixture.trust_data().join("toolchains").exists());
 }
 
+/// Specification 44 §4.6, `--carried`: tools without a bundle beside them, as these, install and
+/// download nothing, and that is no failure: the extension runs it for every project that opens.
+#[test]
+fn tools_without_a_bundle_have_nothing_to_install_for_an_opened_project() {
+    let fixture = Fixture::new();
+    let arguments = [
+        os("toolchain"),
+        os("install"),
+        os("--carried"),
+        os("--json"),
+    ];
+    assert_eq!(succeeded(&fixture.run(&arguments, None)), "");
+    assert!(!fixture.trust_data().join("toolchains").exists());
+}
+
 /// Specification 44 §4.6, "When none is installed": `toolchain status` without a toolchain prints
 /// the sentence that names it once and what installs it. Catches the status that said `the Rust
 /// toolchain: the truST toolchain <version> is not installed: ...` (checklist G342).

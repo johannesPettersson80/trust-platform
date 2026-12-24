@@ -13,6 +13,10 @@ pub enum ToolchainAction {
         /// A bundle file to install instead of the download.
         #[arg(long)]
         from: Option<PathBuf>,
+        /// Install only the bundle beside the tools. Without one nothing is installed, and nothing
+        /// is downloaded.
+        #[arg(long, conflicts_with = "from", action = ArgAction::SetTrue)]
+        carried: bool,
         /// Write the progress as one JSON object per line.
         #[arg(long, action = ArgAction::SetTrue)]
         json: bool,

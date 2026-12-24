@@ -464,6 +464,26 @@ fn probe_of_a_server_that_is_not_ssh_finds_nothing() {
     assert_eq!(status.sources[0].warnings, Vec::<String>::new());
 }
 
+/// Specification 25 §5.2, "Another device": what answers SSH at an address that the user typed is a
+/// computer on which truST can be installed, and anything else is not. Catches the form for signing in
+/// that opens for a web server, or for an address at which nobody listens.
+#[test]
+fn an_address_is_a_computer_when_it_answers_ssh() {
+    let asked = |line: &'static [u8]| {
+        let (address, server) = serve_once(move |mut stream| {
+            stream.write_all(line).expect("write the answer");
+        });
+        let answer = ssh_identification(&address.to_string());
+        server.join().expect("the server thread");
+        (answer, address)
+    };
+    let (answer, gone) = asked(b"SSH-2.0-OpenSSH_10.0p2 Debian-5\r\n");
+    assert_eq!(answer.as_deref(), Some("SSH-2.0-OpenSSH_10.0p2 Debian-5"));
+    assert_eq!(asked(b"HTTP/1.1 400 Bad Request\r\n\r\n").0, None);
+    // Its server has ended with the one connection that it served.
+    assert_eq!(ssh_identification(&gone.to_string()), None);
+}
+
 #[test]
 fn probe_gives_up_after_two_seconds() {
     // Specification 11, "Computers": the probe waits for the identification at most 2 seconds and

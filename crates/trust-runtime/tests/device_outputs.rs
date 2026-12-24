@@ -296,8 +296,14 @@ fn a_start_refuses_a_safe_value_that_its_output_does_not_take() {
         },
     };
     let runtime = plc.runtime_mut();
-    assert!(runtime.add_io_config(&safe(Value::Word(1))).is_err());
-    assert_eq!(runtime.add_io_config(&safe(Value::Byte(1))), Ok(()));
+    let project = std::path::Path::new(".");
+    assert!(runtime
+        .add_io_config(&safe(Value::Word(1)), project)
+        .is_err());
+    assert_eq!(
+        runtime.add_io_config(&safe(Value::Byte(1)), project),
+        Ok(())
+    );
 }
 
 /// Specification 44 §12.2 with §13.3: an address past the changed program's images is none of its addresses, so

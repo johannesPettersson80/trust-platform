@@ -41,8 +41,8 @@ impl SshTarget {
         let (user, rest) = text.split_once('@').ok_or_else(shape)?;
         if !is_user_name(user) {
             return Err(format!(
-                "`{user}` is no user name: a user name is 1 to 32 letters, digits, dots, \
-                 underscores and hyphens, not beginning with a hyphen"
+                "A user name has 1 to 32 letters, digits, dots, underscores and hyphens, and does \
+                 not start with a hyphen. `{user}` does not fit."
             ));
         }
         let (computer, port) = if let Some(bracketed) = rest.strip_prefix('[') {
@@ -61,8 +61,8 @@ impl SshTarget {
         };
         if !is_computer(&computer) {
             return Err(format!(
-                "`{computer}` is no computer: name it by its host name, its IPv4 address or its \
-                 IPv6 address in brackets"
+                "`{computer}` is no host name and no IP address. An IPv6 address stands in \
+                 brackets."
             ));
         }
         Ok(Self {
@@ -94,7 +94,7 @@ fn parse_port(text: &str) -> Result<u16, String> {
     text.parse::<u16>()
         .ok()
         .filter(|port| *port != 0)
-        .ok_or_else(|| format!("`{text}` is no SSH port: a port is 1 to 65535"))
+        .ok_or_else(|| format!("A port is a number from 1 to 65535, not `{text}`."))
 }
 
 /// A user name that SSH carries and that the messages may show: 1 to 32 ASCII letters, digits,
@@ -140,8 +140,8 @@ pub fn check_runtime_name(name: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "a runtime's name is 1 to 32 ASCII letters, digits and underscores beginning with a \
-             letter, not `{name}`"
+            "A runtime's name has 1 to 32 letters, digits and underscores, and starts with a \
+             letter. `{name}` does not fit."
         ))
     }
 }

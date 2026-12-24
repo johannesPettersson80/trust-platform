@@ -1,0 +1,169 @@
+{
+  "again": {
+    "emphasis": "secondary",
+    "enabled": true,
+    "id": "read_again",
+    "label": "Read again",
+    "op": {
+      "kind": "ui",
+      "ui": {
+        "kind": "open",
+        "pane": {
+          "kind": "browse",
+          "request": {
+            "kind": "symbols",
+            "open": [],
+            "seq": 3,
+            "session": "dc-golden",
+            "source": {
+              "connection": "endpoint:line:opcua_client",
+              "connection_name": "Boiler house"
+            },
+            "trust_server_certificate": false
+          }
+        }
+      }
+    }
+  },
+  "close_label": "Close",
+  "hint": "Tick what the program should use. truST declares each one as a variable of the program.",
+  "id": "browse",
+  "kind": "nodes",
+  "loading": false,
+  "parts": [
+    {
+      "hint": "This is a large server. What is in the closed groups is read when you open them.",
+      "id": "0",
+      "nodes": [
+        {
+          "children": [
+            {
+              "access": "Read only",
+              "children": [],
+              "key": "ns=2;s=Boiler/Temperature",
+              "name": "Temperature",
+              "path": "Boiler/Temperature",
+              "select_label": "Use Boiler/Temperature",
+              "selectable": true,
+              "type_label": "REAL",
+              "used": true,
+              "variable": "Boiler_Temperature"
+            },
+            {
+              "children": [],
+              "key": "ns=2;s=Boiler/Running",
+              "name": "Running",
+              "path": "Boiler/Running",
+              "select_label": "Use Boiler/Running",
+              "selectable": true,
+              "type_label": "BOOL",
+              "used": false
+            },
+            {
+              "children": [],
+              "key": "ns=2;s=Boiler/Mode",
+              "name": "Mode",
+              "path": "Boiler/Mode",
+              "select_label": "Use Boiler/Mode",
+              "selectable": true,
+              "type_label": "USINT",
+              "used": false
+            },
+            {
+              "access": "Read only",
+              "children": [],
+              "key": "ns=2;s=Boiler/History",
+              "name": "History",
+              "path": "Boiler/History",
+              "reason": "truST cannot read this type.",
+              "select_label": "Use Boiler/History",
+              "selectable": false,
+              "used": false
+            }
+          ],
+          "key": "group:Boiler",
+          "name": "Boiler",
+          "path": "Boiler",
+          "selectable": false,
+          "unfolded": true,
+          "used": false
+        },
+        {
+          "children": [],
+          "key": "group:Archive",
+          "name": "Archive",
+          "open": "ns=2;s=Archive",
+          "path": "Archive",
+          "selectable": false,
+          "used": false
+        },
+        {
+          "children": [
+            {
+              "children": [],
+              "key": "ns=2;s=Boiler/Old",
+              "name": "ns=2;s=Boiler/Old",
+              "path": "ns=2;s=Boiler/Old",
+              "select_label": "Use ns=2;s=Boiler/Old",
+              "selectable": true,
+              "used": true,
+              "variable": "old_value"
+            }
+          ],
+          "key": "group:gone",
+          "name": "Used by the program, in groups that are not open",
+          "path": "",
+          "selectable": false,
+          "unfolded": true,
+          "used": false
+        }
+      ]
+    }
+  ],
+  "save": {
+    "action": {
+      "emphasis": "primary",
+      "enabled": true,
+      "id": "save",
+      "label": "Save",
+      "op": {
+        "action": "browse.save",
+        "kind": "rust",
+        "payload": {
+          "pane": "browse",
+          "request": {
+            "kind": "symbols",
+            "open": [],
+            "seq": 3,
+            "session": "dc-golden",
+            "source": {
+              "connection": "endpoint:line:opcua_client",
+              "connection_name": "Boiler house"
+            },
+            "trust_server_certificate": false
+          },
+          "runtime": "runtime:line"
+        }
+      }
+    },
+    "add": [
+      "Adds 1 variable.",
+      "Adds {count} variables."
+    ],
+    "both": [
+      "Adds 1 variable, removes {remove}.",
+      "Adds {add} variables, removes {remove}."
+    ],
+    "remove": [
+      "Removes 1 variable.",
+      "Removes {count} variables."
+    ],
+    "unchanged": "Tick something to use it, or untick it to stop using it."
+  },
+  "subtitle": "Boiler house",
+  "title": "Choose variables",
+  "write": {
+    "help": "Without it, the program only reads the variables that you tick from now on.",
+    "label": "The program may also write them"
+  }
+}

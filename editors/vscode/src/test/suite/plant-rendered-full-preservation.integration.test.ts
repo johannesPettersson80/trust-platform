@@ -1,14 +1,13 @@
 import * as assert from "assert";
 import * as vscode from "vscode";
 
-import { createPlantSessionRegistry } from "../../networkCanvas/plant/service";
 import {
   captureRenderedWorkbench,
   openRenderedPlantSession,
   pollSave,
   pollValue,
   pressConfigurePlant,
-  requiredEnvironment,
+  readPlants,
   sleep,
   type RenderedPlantSession,
 } from "./plant-rendered-harness";
@@ -22,7 +21,7 @@ if (process.env.TRUST_PLANT_RENDERED_TEST === "1") {
       try {
         const workspace = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
         assert.ok(workspace, "rendered full-candidate fixture workspace must be open");
-        const before = await readSavedConfiguration(workspace);
+        const before = readSavedConfiguration(workspace);
         await openPlant(session, "Full candidate tank");
         await assertProjectedCandidate(session, "Full candidate tank");
 
@@ -34,7 +33,7 @@ if (process.env.TRUST_PLANT_RENDERED_TEST === "1") {
         await pollSave(session.inner, false, "full candidate label edit");
         await saveDraft(session);
 
-        const after = await readSavedConfiguration(workspace);
+        const after = readSavedConfiguration(workspace);
         const expected = structuredClone(before);
         const expectedTank = expected.plants.find((plant) => plant.id === "tank");
         assert.ok(expectedTank, "fixture plant.read must include tank candidate");
@@ -58,50 +57,42 @@ if (process.env.TRUST_PLANT_RENDERED_TEST === "1") {
       }
     });
 
-    // Specification 47 §5, §5.1, §5.2 and §6.1: a saved plant opens in the shared inspector like every
-    // runtime child, with its exact ID, its states, its ordered mapping, its parameters and its saved
-    // apart from its running configuration, as Rust's `plant.topology` gives them; Configure plant then
-    // opens the setup editor. The fixture's project is stopped, so its plant is Configured (§20.6) and
-    // no running configuration is reported. Catches a click that opens the editor at once, so that the
-    // inspector never shows, and an inspector that drops or alters what Rust answered.
-    test("G35 a saved plant opens in the shared inspector, and Configure plant opens its editor", async function () {
+    // Specification 47 §5 and §6.1: a saved plant opens in the panel that every item of the canvas has, with its model,
+    // its mapping, its exact ID and the state of its saved settings, as Rust answers them; Settings then opens the setup
+    // window. The fixture's project is stopped, so its plant is Configured (§20.6) and no running settings are reported.
+    // Catches a click that opens the window at once, and a panel that drops or alters what Rust answered.
+    test("G35 a saved plant opens in the panel beside the canvas, and Settings opens its window", async function () {
       const session = await openRenderedPlantSession();
       try {
         const workspace = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
         assert.ok(workspace, "rendered full-candidate fixture workspace must be open");
-        const revision = await readSavedRevision(workspace);
+        const revision = String(readPlants(workspace).configuration_revision);
+        assert.match(revision, /^sha256:[0-9a-f]{64}$/);
         await pollValue(
           "saved plant Full candidate tank",
-          async () => session.inner("var node=[...d.querySelectorAll('.react-flow__node')].find((candidate)=>(candidate.textContent||'').includes('Full candidate tank'));if(!node)return 'WAIT';node.dispatchEvent(new node.ownerDocument.defaultView.MouseEvent('click',{bubbles:true}));return 'OPEN';"),
+          async () => session.inner("var node=[...d.querySelectorAll('.card .cover')].find((candidate)=>(candidate.closest('.card').textContent||'').includes('Full candidate tank'));if(!node)return 'WAIT';node.click();return 'OPEN';"),
           (value) => value === "OPEN",
           20_000,
         );
         const shown = await pollValue(
-          "the plant inspector",
-          () => session.inner("var aside=d.querySelector('aside[aria-label=\"Plant summary\"]');if(!aside)return 'WAIT';return JSON.stringify(Object.fromEntries([...aside.querySelectorAll('[data-plant-inspector-row]')].map((row)=>[row.getAttribute('data-plant-inspector-row'),{text:row.lastElementChild.textContent,title:row.lastElementChild.getAttribute('title')}])));"),
+          "the plant's panel",
+          () => session.inner("var side=d.querySelector('.side');if(!side||!(side.textContent||'').includes('Full candidate tank'))return 'WAIT';return JSON.stringify({state:side.querySelector('.side-state')?.textContent,rows:Object.fromEntries([...side.querySelectorAll('.fact')].map((row)=>[row.querySelector('dt').textContent,row.querySelector('dd').textContent]))});"),
           (value) => value !== "WAIT",
           20_000,
         );
-        const shownRows = JSON.parse(shown) as Record<string, { text: string; title: string | null }>;
-        const rows = Object.fromEntries(Object.entries(shownRows).map(([label, row]) => [label, row.text]));
+        const { state, rows } = JSON.parse(shown) as { state: string; rows: Record<string, string> };
         assert.strictEqual(
           await session.inner("return String(Boolean(d.querySelector('select[name=plant-model]')));"),
           "false",
-          "selecting the plant opens no editor",
+          "selecting the plant opens no window",
         );
-        assert.strictEqual(rows["Plant ID"], "tank");
-        assert.strictEqual(rows["State"], "Configured");
-        assert.strictEqual(rows["Command"], "%QL0");
-        assert.strictEqual(rows["Feedback"], "%IL0");
-        // The panel shows the revision's short form and keeps the whole value on hover.
-        assert.strictEqual(shownRows["Saved configuration"].title, revision);
-        assert.strictEqual(rows["Saved configuration"], `${revision.slice(0, "sha256:".length + 12)}…`);
-        assert.strictEqual(rows["Running configuration"], "None reported");
-        assert.ok(rows["Model"], "the inspector names the model");
-        assert.deepStrictEqual(
-          rows["Parameters"].split("\n").sort(),
-          ["dead_time_s = 0.5", "gain = 1.2", "initial_delayed_input = 2", "time_constant_s = 5"],
-        );
+        assert.match(state, /^Configured/);
+        assert.strictEqual(rows["ID"], "tank");
+        assert.strictEqual(rows["Takes its command from"], "%QL0");
+        assert.strictEqual(rows["Writes its measurement to"], "%IL0");
+        assert.strictEqual(rows["Saved settings"], revision.slice("sha256:".length, "sha256:".length + 12));
+        assert.strictEqual(rows["Running settings"], "None reported");
+        assert.ok(rows["Model"], "the panel names the model");
         if (process.env.TRUST_PLANT_RENDERED_SCREENSHOT) {
           await vscode.commands.executeCommand("notifications.clearAll");
           await sleep(400);
@@ -122,21 +113,6 @@ if (process.env.TRUST_PLANT_RENDERED_TEST === "1") {
   });
 }
 
-/** The saved configuration's revision as Rust's `plant.read` answers it. */
-async function readSavedRevision(workspace: string): Promise<string> {
-  const registry = createPlantSessionRegistry(requiredEnvironment("ST_RUNTIME_TEST_BIN"));
-  try {
-    const response = await registry.forProject(workspace).request("plant.read", {
-      contract: "trust.plant",
-      schema_version: 1,
-    });
-    assert.ok(typeof response.configuration_revision === "string", "plant.read answers a configuration revision");
-    return response.configuration_revision as string;
-  } finally {
-    registry.dispose();
-  }
-}
-
 type SavedConfiguration = {
   simulation: Record<string, unknown>;
   couplings: Record<string, unknown>[];
@@ -144,24 +120,16 @@ type SavedConfiguration = {
   plant_events: Record<string, unknown>[];
 };
 
-async function readSavedConfiguration(workspace: string): Promise<SavedConfiguration> {
-  const registry = createPlantSessionRegistry(requiredEnvironment("ST_RUNTIME_TEST_BIN"));
-  try {
-    const response = await registry.forProject(workspace).request("plant.read", {
-      contract: "trust.plant",
-      schema_version: 1,
-    });
-    assert.ok(response.saved_configuration, "plant.read must return the saved configuration");
-    return structuredClone(response.saved_configuration) as SavedConfiguration;
-  } finally {
-    registry.dispose();
-  }
+function readSavedConfiguration(workspace: string): SavedConfiguration {
+  const saved = readPlants(workspace).saved_configuration;
+  assert.ok(saved, "plant.read must return the saved configuration");
+  return saved as SavedConfiguration;
 }
 
 async function openPlant(session: RenderedPlantSession, label: string): Promise<void> {
   await pollValue(
     `saved plant ${label}`,
-    async () => session.inner(`var node=[...d.querySelectorAll('.react-flow__node')].find((candidate)=>(candidate.textContent||'').includes(${JSON.stringify(label)}));if(!node)return 'WAIT';node.dispatchEvent(new node.ownerDocument.defaultView.MouseEvent('click',{bubbles:true}));return 'OPEN';`),
+    async () => session.inner(`var node=[...d.querySelectorAll('.card .cover')].find((candidate)=>(candidate.closest('.card').textContent||'').includes(${JSON.stringify(label)}));if(!node)return 'WAIT';node.dispatchEvent(new node.ownerDocument.defaultView.MouseEvent('click',{bubbles:true}));return 'OPEN';`),
     (value) => value === "OPEN",
     20_000,
   );
@@ -190,10 +158,12 @@ async function assertProjectedCandidate(session: RenderedPlantSession, name: str
     10_000,
   );
   const summaries = JSON.parse(await inner("var text=(id)=>(d.querySelector('[data-plant-optional-summary=\"'+id+'\"]')?.textContent||'').trim();return JSON.stringify({actuator:text('actuator'),signals:text('signals'),realism:text('realism'),scenarios:text('scenarios')});"));
-  assert.match(summaries.actuator, /Range 0–10.*7 configured settings/);
-  assert.match(summaries.signals, /4 scaling or offset values changed.*1 nonzero initial command.*20 ms plant step/);
-  assert.match(summaries.realism, /1 configured effect.*1 enabled effect.*Process 1/);
-  assert.match(summaries.scenarios, /1 configured event.*1 included event.*first at 0\.1 s/);
+  assert.deepStrictEqual(summaries, {
+    actuator: "Range 0–10, 7 settings",
+    signals: "4 scale or offset values, 1 command before the start, a step every 20 ms",
+    realism: "1 effect, on",
+    scenarios: "1 event, on, the first after 0.1 s",
+  });
 
   await inner("d.querySelector('[data-plant-optional-open=actuator]')?.click();return 'OPEN';");
   const actuator = JSON.parse(await inner("var value=(key)=>d.querySelector('[data-plant-actuator-field=\"'+key+'\"]')?.value??'';return JSON.stringify(Object.fromEntries(['minimum','maximum','rate_up_per_s','rate_down_per_s','deadband','lag_s','initial_applied'].map((key)=>[key,value(key)])));"));
@@ -210,11 +180,11 @@ async function assertProjectedCandidate(session: RenderedPlantSession, name: str
 }
 
 async function saveDraft(session: RenderedPlantSession): Promise<void> {
-  assert.strictEqual(await session.inner("var panel=d.querySelector('aside[aria-label=\"Plant properties\"]');var button=panel&&[...panel.querySelectorAll('button')].find((candidate)=>(candidate.textContent||'').trim()==='Save');if(!button||button.disabled)return 'NOT_READY';button.click();return 'SAVED';"), "SAVED");
+  assert.strictEqual(await session.inner("var panel=d.querySelector('.plant-window');var button=panel&&[...panel.querySelectorAll('button')].find((candidate)=>(candidate.textContent||'').trim()==='Save');if(!button||button.disabled)return 'NOT_READY';button.click();return 'SAVED';"), "SAVED");
   try {
-    await pollValue("saved full candidate closes", () => session.inner("return String(Boolean(d.querySelector('aside[aria-label=\"Plant properties\"]')));"), (value) => value === "false", 20_000);
+    await pollValue("saved full candidate closes", () => session.inner("return String(Boolean(d.querySelector('.plant-window')));"), (value) => value === "false", 20_000);
   } catch (error) {
-    const diagnostic = await session.inner("var panel=d.querySelector('aside[aria-label=\"Plant properties\"]');return JSON.stringify({summary:(panel?.querySelector('[data-plant-validation-summary]')?.textContent||'').trim(),conflict:(panel?.querySelector('[data-plant-revision-conflict]')?.textContent||'').trim(),footer:(panel?.querySelector('footer')?.textContent||'').trim()});");
+    const diagnostic = await session.inner("var panel=d.querySelector('.plant-window');return JSON.stringify({summary:(panel?.querySelector('[data-plant-validation-summary]')?.textContent||'').trim(),notice:(panel?.querySelector('.notice')?.textContent||'').trim(),footer:(panel?.querySelector('footer')?.textContent||'').trim()});");
     if (process.env.TRUST_PLANT_RENDERED_SCREENSHOT) captureRenderedWorkbench(process.env.TRUST_PLANT_RENDERED_SCREENSHOT);
     throw new Error(`${error instanceof Error ? error.message : String(error)}; UI diagnostic: ${diagnostic}`);
   }

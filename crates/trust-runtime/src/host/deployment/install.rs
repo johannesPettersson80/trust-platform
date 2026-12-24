@@ -15,14 +15,17 @@ use std::time::Duration;
 use anyhow::{anyhow, bail, ensure};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use trust_runtime_client::{ControlClient, ControlError};
+
+use super::clients::ProjectClients;
 
 #[path = "needs.rs"]
 mod needs;
 #[cfg(test)]
 pub(crate) use needs::tests::small_image;
+pub use needs::EarlierRelease;
 
 /// The longest part of an upload (specification 34, PORT-05): every part but the last has the
 /// size that `transfer.begin` names, and a full part's base64 fits a chip's frame.
@@ -48,6 +51,9 @@ pub struct Installed {
     pub bytes: u64,
     /// The HMI bindings that the install accepted as broken.
     pub broken: Vec<String>,
+    /// The clients of the project that the runtime took, by their names. `None` where the reply does
+    /// not say it: a runtime that does not know them, or a request that brought none.
+    pub clients: Option<Vec<String>>,
 }
 
 /// What became of the program of an Online Change, as the reply to `bytecode.reload` says
@@ -76,12 +82,12 @@ pub struct Upload {
     part_bytes: usize,
 }
 
-/// Uploads the program container `container` and installs it (`program.install`), waiting
-/// `install_wait` for the install's reply and `reply_wait` for every other reply. With
-/// `accept_broken_bindings` it installs a program that breaks bindings of the runtime's HMI. A
-/// program that needs what the runtime does not implement is refused before the upload
-/// (specification 34 §5.1.1). When a step after `transfer.begin` fails, the upload is freed on the
-/// runtime and the first failure is the result.
+/// Uploads the program container `container` and installs it (`program.install`) with `project`, the
+/// clients and the allowed addresses of its project, waiting `install_wait` for the install's reply
+/// and `reply_wait` for every other reply. With `accept_broken_bindings` it installs a program that
+/// breaks bindings of the runtime's HMI. A program that needs what the runtime does not implement is
+/// refused before the upload (specification 34 §5.1.1). When a step after `transfer.begin` fails, the
+/// upload is freed on the runtime and the first failure is the result.
 ///
 /// # Errors
 ///
@@ -90,6 +96,7 @@ pub struct Upload {
 pub fn program(
     client: &mut ControlClient,
     container: &[u8],
+    project: &ProjectClients,
     accept_broken_bindings: bool,
     reply_wait: Duration,
     install_wait: Duration,
@@ -99,6 +106,7 @@ pub fn program(
         commit(
             client,
             transfer,
+            project,
             accept_broken_bindings,
             reply_wait,
             install_wait,
@@ -286,17 +294,19 @@ fn send_part(
 fn commit(
     client: &mut ControlClient,
     transfer: &str,
+    project: &ProjectClients,
     accept_broken_bindings: bool,
     reply_wait: Duration,
     install_wait: Duration,
 ) -> anyhow::Result<Installed> {
     client.set_timeout(install_wait)?;
-    let mut params = json!({ "transfer": transfer });
+    let mut params = Map::from_iter([("transfer".to_owned(), json!(transfer))]);
     if accept_broken_bindings {
-        params["accept_broken_bindings"] = json!(true);
+        params.insert("accept_broken_bindings".to_owned(), json!(true));
     }
+    project.write_to(&mut params);
     let reply = client
-        .request("program.install", Some(params))
+        .request("program.install", Some(Value::Object(params)))
         .map_err(|error| step_failed("program.install", &error))?;
     client.set_timeout(reply_wait)?;
     ensure!(
@@ -318,7 +328,24 @@ fn commit(
         program_sha256: program_sha256.to_string(),
         bytes: number("bytes")?,
         broken: broken_bindings(&reply)?,
+        clients: taken_clients(&reply)?,
     })
+}
+
+/// The clients that the reply to `program.install` lists as taken (specification 34 §11.2).
+fn taken_clients(reply: &Value) -> anyhow::Result<Option<Vec<String>>> {
+    let Some(clients) = reply.get("clients") else {
+        return Ok(None);
+    };
+    let names = clients.as_array().and_then(|clients| {
+        let names = clients
+            .iter()
+            .map(|client| client.as_str().map(str::to_owned));
+        names.collect::<Option<Vec<_>>>()
+    });
+    names
+        .map(Some)
+        .ok_or_else(|| anyhow!("program.install: the reply's clients are not names: {reply}"))
 }
 
 /// The HMI bindings that the reply to `program.install` lists as broken, each as
@@ -353,16 +380,34 @@ pub fn free_upload(client: &mut ControlClient, transfer: &str) {
     let _ = client.request("transfer.abort", Some(json!({ "transfer": transfer })));
 }
 
+/// A step of a transfer that failed: its text is the runtime's own, with the code when it gives one.
+#[derive(Debug)]
+pub struct StepFailed {
+    step: String,
+    /// What the client says of it.
+    pub error: ControlError,
+}
+
+impl std::fmt::Display for StepFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} failed: {}", self.step, self.error)?;
+        match &self.error {
+            ControlError::Refused {
+                code: Some(code), ..
+            } => write!(f, " ({code})"),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl std::error::Error for StepFailed {}
+
 /// The failure of `step` with the runtime's own text, and its code when it gives one.
 #[must_use]
 pub fn step_failed(step: &str, error: &ControlError) -> anyhow::Error {
-    match error {
-        ControlError::Refused {
-            error,
-            code: Some(code),
-        } => anyhow!("{step} failed: {error} ({code})"),
-        other => anyhow!("{step} failed: {other}"),
-    }
+    let error = error.clone();
+    let step = step.to_owned();
+    StepFailed { step, error }.into()
 }
 
 /// The SHA-256 of `bytes` as 64 lowercase hexadecimal digits.

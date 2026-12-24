@@ -1,0 +1,175 @@
+{
+  "again": {
+    "emphasis": "secondary",
+    "enabled": true,
+    "id": "read_again",
+    "label": "Read again",
+    "op": {
+      "kind": "ui",
+      "ui": {
+        "kind": "open",
+        "pane": {
+          "kind": "browse",
+          "request": {
+            "kind": "symbols",
+            "open": [],
+            "seq": 3,
+            "session": "dc-golden",
+            "source": {
+              "connection": "endpoint:line:ethercat",
+              "connection_name": "EtherCAT bus"
+            },
+            "trust_server_certificate": false
+          }
+        }
+      }
+    }
+  },
+  "close_label": "Close",
+  "hint": "Tick the channels that the program uses. truST declares each one as a variable of the program.",
+  "id": "browse",
+  "kind": "channels",
+  "loading": false,
+  "parts": [
+    {
+      "id": "0",
+      "nodes": [
+        {
+          "children": [
+            {
+              "children": [],
+              "key": "ethercat.slot1.channel0",
+              "name": "Channel 1",
+              "path": "ethercat.slot1.channel0",
+              "select_label": "Use Channel 1 of EL2008 at place 1",
+              "selectable": true,
+              "type_label": "BOOL",
+              "used": true,
+              "variable": "EL2008_1_Channel_1"
+            },
+            {
+              "children": [],
+              "key": "ethercat.slot1.channel1",
+              "name": "Channel 2",
+              "path": "ethercat.slot1.channel1",
+              "select_label": "Use Channel 2 of EL2008 at place 1",
+              "selectable": true,
+              "type_label": "BOOL",
+              "used": false,
+              "variable": "Lamp"
+            },
+            {
+              "children": [],
+              "key": "ethercat.slot1.channel2",
+              "name": "Channel 3",
+              "path": "ethercat.slot1.channel2",
+              "select_label": "Use Channel 3 of EL2008 at place 1",
+              "selectable": true,
+              "type_label": "BOOL",
+              "used": false
+            },
+            {
+              "children": [],
+              "key": "ethercat.slot1.channel3",
+              "name": "Channel 4",
+              "path": "ethercat.slot1.channel3",
+              "select_label": "Use Channel 4 of EL2008 at place 1",
+              "selectable": true,
+              "type_label": "BOOL",
+              "used": false
+            },
+            {
+              "children": [],
+              "key": "ethercat.slot1.channel4",
+              "name": "Channel 5",
+              "path": "ethercat.slot1.channel4",
+              "select_label": "Use Channel 5 of EL2008 at place 1",
+              "selectable": true,
+              "type_label": "BOOL",
+              "used": false
+            },
+            {
+              "children": [],
+              "key": "ethercat.slot1.channel5",
+              "name": "Channel 6",
+              "path": "ethercat.slot1.channel5",
+              "select_label": "Use Channel 6 of EL2008 at place 1",
+              "selectable": true,
+              "type_label": "BOOL",
+              "used": false
+            },
+            {
+              "children": [],
+              "key": "ethercat.slot1.channel6",
+              "name": "Channel 7",
+              "path": "ethercat.slot1.channel6",
+              "select_label": "Use Channel 7 of EL2008 at place 1",
+              "selectable": true,
+              "type_label": "BOOL",
+              "used": false
+            },
+            {
+              "children": [],
+              "key": "ethercat.slot1.channel7",
+              "name": "Channel 8",
+              "path": "ethercat.slot1.channel7",
+              "select_label": "Use Channel 8 of EL2008 at place 1",
+              "selectable": true,
+              "type_label": "BOOL",
+              "used": false
+            }
+          ],
+          "key": "group:ethercat.slot1",
+          "name": "EL2008 · place 1",
+          "path": "ethercat.slot1",
+          "selectable": false,
+          "unfolded": true,
+          "used": false
+        }
+      ]
+    }
+  ],
+  "save": {
+    "action": {
+      "emphasis": "primary",
+      "enabled": true,
+      "id": "save",
+      "label": "Save",
+      "op": {
+        "action": "browse.save",
+        "kind": "rust",
+        "payload": {
+          "pane": "browse",
+          "request": {
+            "kind": "symbols",
+            "open": [],
+            "seq": 3,
+            "session": "dc-golden",
+            "source": {
+              "connection": "endpoint:line:ethercat",
+              "connection_name": "EtherCAT bus"
+            },
+            "trust_server_certificate": false
+          },
+          "runtime": "runtime:line"
+        }
+      }
+    },
+    "add": [
+      "Adds 1 channel.",
+      "Adds {count} channels."
+    ],
+    "both": [
+      "Adds 1 channel, removes {remove}.",
+      "Adds {add} channels, removes {remove}."
+    ],
+    "note": "The bus still reads every input and switches every output. An output that the program does not use stays off.",
+    "remove": [
+      "Removes 1 channel.",
+      "Removes {count} channels."
+    ],
+    "unchanged": "Tick something to use it, or untick it to stop using it."
+  },
+  "subtitle": "EtherCAT bus",
+  "title": "Choose channels"
+}

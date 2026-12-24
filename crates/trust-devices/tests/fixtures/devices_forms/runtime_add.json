@@ -1,0 +1,127 @@
+{
+  "id": "runtime.add",
+  "protocol": "runtime.add",
+  "title": "truST runtime",
+  "purpose": "It runs your program.",
+  "runtime_choices": [],
+  "sections": [
+    {
+      "collapsed": false,
+      "fields": [
+        {
+          "id": "where",
+          "label": "Where does it run?",
+          "required": true,
+          "kind": "choice",
+          "value": "here",
+          "options": [
+            {
+              "value": "here",
+              "label": "This computer"
+            },
+            {
+              "value": "elsewhere",
+              "label": "Another device"
+            }
+          ],
+          "help": "",
+          "forget_after_post": false
+        },
+        {
+          "id": "name",
+          "label": "Name",
+          "required": true,
+          "required_mark": " *",
+          "kind": "text",
+          "value": "",
+          "options": [],
+          "help": "Letters, digits, - and _. The runtime gets a folder with this name in your project.",
+          "visible_when": {
+            "field": "where",
+            "equals": "here"
+          },
+          "placeholder": "Filling_line",
+          "forget_after_post": false
+        },
+        {
+          "id": "endpoint",
+          "label": "Address",
+          "required": true,
+          "required_mark": " *",
+          "kind": "text",
+          "value": "",
+          "options": [],
+          "help": "The device's name or IP address. truST finds out what is there, and installs itself when it has to. A chip on a USB cable needs no address: it shows up by itself.",
+          "visible_when": {
+            "field": "where",
+            "equals": "elsewhere"
+          },
+          "placeholder": "192.168.0.20",
+          "forget_after_post": false
+        }
+      ]
+    },
+    {
+      "heading": "More settings",
+      "collapsed": true,
+      "fields": [
+        {
+          "id": "label",
+          "label": "Name",
+          "required": false,
+          "kind": "text",
+          "value": "",
+          "options": [],
+          "help": "What the canvas calls it. Leave it empty to use the runtime's own name.",
+          "visible_when": {
+            "field": "where",
+            "equals": "elsewhere"
+          },
+          "placeholder": "Filling_line",
+          "forget_after_post": false
+        },
+        {
+          "id": "token",
+          "label": "Access token",
+          "required": false,
+          "kind": "secret",
+          "value": "",
+          "options": [],
+          "help": "Only for a runtime that asks for one. On that device it stands in runtime.toml, as auth_token.",
+          "visible_when": {
+            "field": "where",
+            "equals": "elsewhere"
+          },
+          "forget_after_post": false
+        }
+      ]
+    }
+  ],
+  "buttons": [
+    {
+      "id": "add_runtime",
+      "label": "Add",
+      "enabled": true,
+      "emphasis": "primary",
+      "op": {
+        "kind": "rust",
+        "action": "runtime.add",
+        "payload": {
+          "form": "runtime.add"
+        }
+      }
+    },
+    {
+      "id": "cancel",
+      "label": "Cancel",
+      "enabled": true,
+      "emphasis": "secondary",
+      "op": {
+        "kind": "ui",
+        "ui": {
+          "kind": "close_inspector"
+        }
+      }
+    }
+  ]
+}

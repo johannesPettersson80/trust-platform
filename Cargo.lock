@@ -8095,6 +8095,7 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "trust-runtime-core",
+ "trust-test-support",
 ]
 
 [[package]]
@@ -8588,6 +8589,7 @@ name = "trust-runtime-services"
 version = "0.48.0"
 dependencies = [
  "base64 0.23.1",
+ "schemars 1.2.2",
  "serde",
  "serde_json",
  "smol_str",
@@ -9806,6 +9808,7 @@ name = "xtask"
 version = "0.48.0"
 dependencies = [
  "anyhow",
+ "espflash",
  "hex",
  "object 0.40.0",
  "proc-macro2",

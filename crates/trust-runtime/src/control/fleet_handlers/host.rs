@@ -261,7 +261,9 @@ pub(super) fn runtime_cloud_configured(settings: &RuntimeSettings) -> bool {
         || !settings.runtime_cloud.wan_allow_write.is_empty()
 }
 
-pub(super) fn host_board() -> Option<String> {
+/// The board that this computer says it is, or the product name of its maker.
+#[must_use]
+pub fn host_board() -> Option<String> {
     [
         "/sys/firmware/devicetree/base/model",
         "/sys/class/dmi/id/product_name",

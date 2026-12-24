@@ -1,6 +1,8 @@
 use super::*;
 
 use crate::config::{AdsRuntimeConfig, OpcUaClientRuntimeConfig};
+use crate::connectors::report::reported_points;
+use crate::value::format_user_value;
 
 /// A client section's interval in whole milliseconds, as `runtime.toml` stores it.
 fn interval_ms(interval: crate::value::Duration) -> u64 {
@@ -198,14 +200,16 @@ pub(super) fn mesh_detail(
     peer_count: usize,
 ) -> String {
     match evidence {
-        Some(evidence) if evidence.is_ready() => {
-            format!("Mesh session is ready; {peer_count} live peer(s) reported by liveliness.")
-        }
+        Some(evidence) if evidence.is_ready() => match peer_count {
+            0 => "No other runtime is connected yet.".to_string(),
+            1 => "1 other runtime is connected.".to_string(),
+            count => format!("{count} other runtimes are connected."),
+        },
         Some(evidence) => evidence
             .degraded_reason()
-            .map(|reason| format!("Mesh session is not ready: {reason}"))
-            .unwrap_or_else(|| "Mesh session is not ready.".to_string()),
-        None => "Mesh is configured, but no live mesh service evidence is available.".to_string(),
+            .map(|reason| format!("The mesh does not run: {reason}"))
+            .unwrap_or_else(|| "The mesh does not run.".to_string()),
+        None => "It is saved. The mesh starts with the next start of the runtime.".to_string(),
     }
 }
 
@@ -288,7 +292,7 @@ pub(super) fn ads_server_connected_clients(state: &ControlState) -> Option<usize
 
 /// Read all client protocols in one scheduler round trip, even when the program has no
 /// `Comm.Link` blocks. A timeout does not establish a connection.
-pub(super) fn fleet_client_status(
+pub(in crate::control) fn fleet_client_status(
     state: &ControlState,
 ) -> Option<crate::scheduler::FleetClientStatus> {
     let (tx, rx) = mpsc::channel();
@@ -374,9 +378,23 @@ pub(super) fn ads_client_live(
                 "name": connection.route.name.as_str(),
                 "target": connection.route.target_net_id.0.as_str(),
                 "state": live.map(|item| item.state),
+                "health": live.map(ads_connection_status_health),
+                "detail": live.map(|item| item.summary.as_str()),
                 "point_count": live.map(|item| item.point_count),
                 "degraded_points": live.map(|item| item.degraded_points),
                 "last_good_value_ms": live.and_then(|item| item.last_good_value_ms),
+                "points": live.map(|item| {
+                    item.points
+                        .iter()
+                        .map(|point| {
+                            json!({
+                                "var": point.name.as_str(),
+                                "value": point.value,
+                                "problem": point.problem,
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                }),
             })
         })
         .collect::<Vec<_>>();
@@ -478,20 +496,27 @@ pub(super) fn opcua_client_live(
                 "name": connection.name.as_str(),
                 "endpoint_url": connection.endpoint_url.as_str(),
                 "state": live.map(|item| opcua_client_state_label(item.state)),
+                "health": live.map(opcua_client_connection_health),
+                "detail": live.map(|item| item.detail.as_str()),
                 "point_count": live.map(|item| item.point_count),
                 "degraded_points": live.map(|item| item.degraded_points),
                 "last_seen_ms": live.and_then(|item| item.last_seen_ms),
                 "points": live.map(|item| {
-                    item.points.iter().map(|point| {
-                        json!({
-                            "var": point.var.as_str(),
-                            "node_id": point.node_id.as_str(),
-                            "state": opcua_client_state_label(point.state),
-                            "last_seen_ms": point.last_seen_ms,
-                            "value": point.value.as_ref().map(|value| format!("{value:?}")),
-                            "detail": point.detail.as_str(),
+                    let connected = OpcUaClientConnectionState::Connected;
+                    reported_points(&item.points, |point| point.state != connected)
+                        .into_iter()
+                        .map(|point| {
+                            json!({
+                                "var": point.var.as_str(),
+                                "node_id": point.node_id.as_str(),
+                                "state": opcua_client_state_label(point.state),
+                                "last_seen_ms": point.last_seen_ms,
+                                "value": point.value.as_ref().map(format_user_value),
+                                "problem": (point.state != connected)
+                                    .then_some(point.detail.as_str()),
+                            })
                         })
-                    }).collect::<Vec<_>>()
+                        .collect::<Vec<_>>()
                 }),
             })
         })

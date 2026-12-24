@@ -18,10 +18,7 @@ fn driver_config(name: &str, enabled: bool, params: toml::Value) -> IoDriverConf
 }
 
 fn driver_status(name: &str, health: IoDriverHealth) -> IoDriverStatus {
-    IoDriverStatus {
-        name: SmolStr::new(name),
-        health,
-    }
+    IoDriverStatus::new(name, health)
 }
 
 fn ads_config() -> AdsClientConfig {
@@ -67,6 +64,7 @@ fn ads_status(state: AdsConnectionStatusState) -> AdsStatusReport {
             degraded_points: 0,
             last_good_value_ms: Some(10),
             symbol_version: None,
+            points: Vec::new(),
             summary: format!("{state:?}"),
         }],
         summary: "status".to_string(),
@@ -165,56 +163,60 @@ fn fleet_link_contract_driver_adapter_rejects_empty_or_non_string() {
 
 #[test]
 fn fleet_link_contract_external_ids_retain_exact_target_identity() {
-    assert_eq!(
-        modbus_external_id("192.0.2.10:502"),
-        "external:modbus:192.0.2.10:502"
-    );
+    let modbus = |text: &str| modbus_external_id("192.0.2.10:502", &params(text));
+    assert_eq!(modbus(""), "external:modbus:192.0.2.10:502");
+    assert_eq!(modbus("unit_id = 1"), "external:modbus:192.0.2.10:502");
     assert_eq!(ethercat_external_id("enp2s0"), "external:ethercat:enp2s0");
+}
+
+/// The status of the link of one saved Modbus device while `running` runs.
+fn modbus_link_status(running: &[IoDriverStatus]) -> String {
+    let saved = [driver_config(
+        "modbus-tcp",
+        true,
+        params(r#"address = "plc:502""#),
+    )];
+    let links = driver_target_links("runtime", &saved, running);
+    links[0].status.clone()
 }
 
 #[test]
 fn fleet_link_contract_driver_status_without_evidence_is_policy() {
-    let config = driver_config("modbus-tcp", true, params(r#"address = "plc:502""#));
-    assert_eq!(driver_link_status(&[], 0, &config), "configured_policy");
+    assert_eq!(modbus_link_status(&[]), "configured_policy");
 }
 
 #[test]
 fn fleet_link_contract_driver_status_maps_all_health_states() {
-    let config = driver_config("modbus-tcp", true, params(r#"address = "plc:502""#));
-    assert_eq!(
-        driver_link_status(
-            &[driver_status("modbus_tcp", IoDriverHealth::Ok)],
-            0,
-            &config
+    let error = |text: &str| SmolStr::new(text);
+    for (health, status) in [
+        (IoDriverHealth::Ok, "connected"),
+        (
+            IoDriverHealth::Degraded {
+                error: error("slow"),
+            },
+            "degraded",
         ),
-        "connected"
-    );
-    assert_eq!(
-        driver_link_status(
-            &[driver_status(
-                "modbus-tcp",
-                IoDriverHealth::Degraded {
-                    error: SmolStr::new("slow")
-                }
-            )],
-            0,
-            &config
+        (
+            IoDriverHealth::Faulted {
+                error: error("lost"),
+            },
+            "error",
         ),
-        "degraded"
-    );
-    assert_eq!(
-        driver_link_status(
-            &[driver_status(
-                "modbus-tcp",
-                IoDriverHealth::Faulted {
-                    error: SmolStr::new("lost")
-                }
-            )],
-            0,
-            &config
-        ),
-        "error"
-    );
+    ] {
+        assert_eq!(
+            modbus_link_status(&[driver_status("modbus_tcp", health)]),
+            status
+        );
+    }
+}
+
+/// A link is never proven by a driver that has asked nobody. Catches a line drawn solid and green
+/// to a device that the program does not use.
+#[test]
+fn fleet_link_contract_an_idle_driver_proves_no_link() {
+    let mut running = driver_status("modbus-tcp", IoDriverHealth::Ok);
+    running.idle = true;
+    assert_eq!(modbus_link_status(&[running]), "idle");
 }
 
 #[test]
@@ -422,6 +424,37 @@ fn fleet_link_contract_driver_target_externals_preserve_supported_order() {
     assert_eq!(external[1].id, "external:ethercat:eth0");
     assert_eq!(external[1].kind, "fieldbus");
     assert_eq!(external[1].via_protocol, ["ethercat"]);
+}
+
+/// A gateway has several devices behind one address, told apart by their unit ID, and a link leads to the
+/// device that its driver names. Catches the devices behind a gateway drawn as one.
+#[test]
+fn fleet_link_contract_devices_behind_a_gateway_are_told_apart() {
+    let device = |unit: u8| {
+        let text = format!("address = \"192.0.2.10:502\"\nunit_id = {unit}");
+        driver_config("modbus-tcp", true, params(&text))
+    };
+    let drivers = [device(1), device(2)];
+    let ids = [
+        "external:modbus:192.0.2.10:502",
+        "external:modbus:192.0.2.10:502#2",
+    ];
+    let external = driver_target_externals(&drivers);
+    assert_eq!(
+        external
+            .iter()
+            .map(|external| external.id.as_str())
+            .collect::<Vec<_>>(),
+        ids
+    );
+    let links = driver_target_links("runtime", &drivers, &[]);
+    assert_eq!(
+        links
+            .iter()
+            .map(|link| link.to.as_str())
+            .collect::<Vec<_>>(),
+        ids
+    );
 }
 
 #[test]

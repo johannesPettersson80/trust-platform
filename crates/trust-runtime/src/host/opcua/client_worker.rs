@@ -153,13 +153,16 @@ impl<T: OpcUaClientTransport> OpcUaClientWorker<T> {
 
     pub fn connect(&mut self, now_ms: u64) -> Result<(), OpcUaClientBridgeError> {
         let (generation, sink) = self.next_session_candidate()?;
-        self.shared.mark_connecting(
-            now_ms,
-            format!(
-                "OPC UA client connection '{}' is connecting.",
-                self.connection.name
-            ),
-        );
+        // A lost server stays lost, with the reason, while the client tries it again.
+        if self.shared.state() != OpcUaClientConnectionState::Reconnecting {
+            self.shared.mark_connecting(
+                now_ms,
+                format!(
+                    "OPC UA client connection '{}' is connecting.",
+                    self.connection.name
+                ),
+            );
+        }
         let result = self
             .transport
             .connect(&self.connection, sink.clone())
@@ -569,9 +572,9 @@ impl OpcUaClientTransport for OpcUaWireClientTransport {
             session_guard.set_connection_status_callback(
                 ::opcua::client::prelude::ConnectionStatusCallback::new(move |connected| {
                     let detail = if connected {
-                        "OPC UA client session connected."
+                        "Connected."
                     } else {
-                        "OPC UA client session disconnected."
+                        "The connection to the server was lost."
                     };
                     let _ = status_sink.publish_connection_status(
                         connected,
@@ -583,10 +586,11 @@ impl OpcUaClientTransport for OpcUaWireClientTransport {
             let closed_sink = sink;
             session_guard.set_session_closed_callback(
                 ::opcua::client::prelude::SessionClosedCallback::new(move |status| {
-                    let _ = closed_sink.publish_session_closed(
-                        opcua_client_now_ms(),
-                        format!("OPC UA client session closed: {status}"),
-                    );
+                    let mut reason = String::from("The server closed the connection");
+                    if !status.is_good() {
+                        reason = format!("{reason}: {status}");
+                    }
+                    let _ = closed_sink.publish_session_closed(opcua_client_now_ms(), reason);
                 }),
             );
         }

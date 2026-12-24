@@ -15,8 +15,8 @@ import { assertNoFailedStep, describe as describeScreen, expect, open, openScree
 const PROJECT = "Cpu";
 
 type Panel = { panel: string; buttons: string[]; status: string[] };
-type InspectorButton = { label: string; disabled: boolean; title: string };
-type Inspector = { present: boolean; debugNotice: boolean; title: string; body: string; buttons: InspectorButton[] };
+type InspectorButton = { label: string; disabled: boolean; reason: string };
+type Inspector = { present: boolean; title: string; state: string; body: string; buttons: InspectorButton[] };
 
 /** Reads `read` until `holds` or `ms` pass, and gives the last value. */
 async function until<T>(read: () => Promise<T>, holds: (value: T) => boolean, ms: number): Promise<T> {
@@ -57,45 +57,42 @@ async function panel(s: Session): Promise<Panel> {
   };
 }
 
-const CANVAS_READY = "d.querySelector('.react-flow') && d.body && /Devices & Connections/.test(d.body.innerText)";
+const CANVAS_READY = "d.querySelector('main.dc .card')";
 
-/** Reads the open runtime inspector of Devices & Connections: its title and visible buttons. */
-const INSPECTOR = String.raw`var text=function(e){return (e.innerText||e.textContent||'').replace(/\s+/g,' ').trim();};var aside=[...d.querySelectorAll('aside.trust-inspector')].find(function(a){return a.offsetParent!==null;});if(!aside)return JSON.stringify({present:false,title:'',body:'',buttons:[]});var titleEl=aside.querySelector('.trust-inspector__title')||aside.querySelector('header strong')||aside.querySelector('strong');return JSON.stringify({present:true,debugNotice:/Remote debugging is disabled/i.test(d.body.innerText),title:titleEl?text(titleEl):'',body:text(aside),buttons:[...aside.querySelectorAll('button')].filter(function(b){return b.offsetParent!==null;}).map(function(b){return {label:text(b)||b.getAttribute('aria-label')||b.title||'',disabled:Boolean(b.disabled||b.getAttribute('aria-disabled')==='true'),title:b.getAttribute('title')||''};})});`;
+/** Reads the panel beside the canvas: the chosen item's name, its state and the visible buttons with their reasons. */
+const INSPECTOR = String.raw`var text=function(e){return e?(e.innerText||e.textContent||'').replace(/\s+/g,' ').trim():'';};var side=d.querySelector('.side');if(!side||!side.querySelector('.side-state'))return JSON.stringify({present:false,title:'',state:'',body:'',buttons:[]});return JSON.stringify({present:true,title:text(side.querySelector('.side-head h2')),state:text(side.querySelector('.side-state .pill')),body:text(side),buttons:[...side.querySelectorAll('button')].filter(function(b){return b.getClientRects().length>0;}).map(function(b){return {label:text(b)||b.getAttribute('aria-label')||'',disabled:Boolean(b.disabled||b.getAttribute('aria-disabled')==='true'),reason:b.title||''};})});`;
 
 async function inspector(s: Session, canvas: string): Promise<Inspector> {
   return JSON.parse(await cdp.evalWebview(s.wb, canvas, INSPECTOR)) as Inspector;
 }
 
-/** Selects the runtime's own card on the Devices & Connections canvas as a pointer click does. */
+/** Chooses the runtime's own card on the canvas. */
 function selectRuntimeCard(s: Session, canvas: string): Promise<string> {
   return cdp.evalWebview(s.wb, canvas, [
-    "var w=d.defaultView||window;",
     `var wanted=${JSON.stringify(PROJECT)};`,
-    "var node=[...d.querySelectorAll('.react-flow__node-runtime')].find(function(n){return (n.textContent||'').includes(wanted);});",
-    "if(!node)return 'NO_NODE';",
-    "node.scrollIntoView({block:'center'});",
-    "var r=node.getBoundingClientRect();",
-    "var cx=r.left+r.width/2,cy=r.top+Math.min(18,r.height/2);",
-    "['pointerdown','pointerup'].forEach(function(t){try{node.dispatchEvent(new w.PointerEvent(t,{bubbles:true,cancelable:true,clientX:cx,clientY:cy,pointerId:1,button:0,isPrimary:true}));}catch(e){}});",
-    "try{node.dispatchEvent(new w.MouseEvent('click',{bubbles:true,cancelable:true,clientX:cx,clientY:cy,button:0}));}catch(e){}",
-    "return 'CLICKED:'+(node.getAttribute('data-id')||'');",
+    "var card=[...d.querySelectorAll('.card:not(.device)')].find(function(c){var n=c.querySelector('.card-name');return n&&n.textContent.trim()===wanted;});",
+    "var cover=card&&card.querySelector('.cover');",
+    "if(!cover)return 'NO_CARD';",
+    "cover.click();",
+    "return 'CLICKED:'+cover.getAttribute('data-item');",
   ].join("\n"));
 }
 
-/** Clicks the visible button `label` of the open runtime inspector. */
+/** Clicks the visible button `label` of the panel beside the canvas. */
 function clickInspector(s: Session, canvas: string, label: string): Promise<string> {
   return cdp.evalWebview(s.wb, canvas, [
     `var wanted=${JSON.stringify(label)};`,
-    "var text=function(e){return (e.innerText||e.textContent||'').replace(/\\s+/g,' ').trim();};",
-    "var aside=[...d.querySelectorAll('aside.trust-inspector')].find(function(a){return a.offsetParent!==null;});",
-    "if(!aside)return 'NO_INSPECTOR';",
-    "var b=[...aside.querySelectorAll('button')].find(function(x){return x.offsetParent!==null&&((text(x)||x.getAttribute('aria-label')||x.title||'')==wanted);});",
+    "var b=[...d.querySelectorAll('.side button')].find(function(x){return x.getClientRects().length>0&&(x.innerText||x.textContent||'').replace(/\\s+/g,' ').trim()===wanted;});",
     "if(!b)return 'NO_BUTTON';",
     "if(b.disabled||b.getAttribute('aria-disabled')==='true')return 'DISABLED';",
     "b.click();",
     "return 'CLICKED';",
   ].join("\n"));
 }
+
+/** The button `label` of the panel, when it can be used. */
+const usable = (shown: Inspector, label: string) => shown.buttons.some((button) => button.label === label && !button.disabled);
+const offered = (shown: Inspector, label: string) => shown.buttons.some((button) => button.label === label);
 
 type LiveValues = {
   state: string;
@@ -148,7 +145,7 @@ async function canvasWebview(s: Session, current: string): Promise<string> {
     return await cdp.attachWebview(s.wb, "Devices & Connections", CANVAS_READY, 15_000);
   } catch (error) {
     if (current) {
-      const alive = await cdp.evalWebview(s.wb, current, "return String(Boolean(d.querySelector('.react-flow')));")
+      const alive = await cdp.evalWebview(s.wb, current, "return String(Boolean(d.querySelector('main.dc')));")
         .catch(() => "false");
       if (alive === "true") return current;
     }
@@ -210,46 +207,46 @@ suite("F23: the project's own runtime in the Target picker", () => {
       return { text, live: shown };
     });
     await step(s, "canvas", async () => {
-      // The external keeps_control runtime that the sidebar connected owns only its session and its program's
-      // Start/Stop, decided by the bar's rules (specification 25 sections 5.1, 5.12 and 6.1). Selecting its card opens
-      // the real runtime inspector, whose actions are blocking checks and never change the running program.
+      // The user started this runtime, so the window owns only its connection to it and its program's Start and Stop
+      // (specification 25 sections 5.1 and 5.12): of the two, the panel offers the one that applies. Choosing the card
+      // and reading its panel never changes the running program.
       canvas = await openScreen(s, "Devices & Connections", () => pressHome(s, "Devices & Connections"));
-      await cdp.pollValue("the Devices & Connections canvas", () =>
-        cdp.evalWebview(s.wb, canvas, "return String(Boolean(d.querySelector('.react-flow')));"),
-        (value) => value === "true", 30_000);
+      // It opens as a tab in front of Live Values, which rests while it is hidden. Beside each other both are live.
+      await vscode.commands.executeCommand("workbench.action.moveEditorToNextGroup");
+      canvas = await canvasWebview(s, canvas);
+      // Half a window is narrow for the page: its toolbar takes another line, and nothing is hidden or cut (§5.11).
+      const away = await cdp.evalWebview(s.wb, canvas, `
+        const seen = (label) => [...d.querySelectorAll(".toolbar button")].some((button) => {
+          const box = button.getBoundingClientRect();
+          return button.innerText.trim() === label && box.width > 0 && box.right <= d.documentElement.clientWidth;
+        });
+        return ["Topology", "List", "Search for devices", "Add"].filter((label) => !seen(label)).join(", ");`);
+      expect(away === "", `the toolbar shows everything on half a window; not: ${away}`);
       const selected = await cdp.pollValue(`the ${PROJECT} runtime card`, () => selectRuntimeCard(s, canvas),
         (value) => value.startsWith("CLICKED:"), 30_000);
-      expect(selected.startsWith("CLICKED:"), `the canvas draws the ${PROJECT} runtime card: ${selected}`);
-      const shown = await cdp.pollValue("the runtime inspector", () => inspector(s, canvas),
-        (value) => value.present && value.title.includes(PROJECT) && value.buttons.length > 0 && value.debugNotice, 30_000);
-      expect(shown.present && shown.title.includes(PROJECT),
-        `selecting the ${PROJECT} card opens its runtime inspector: ${JSON.stringify(shown)}`);
-      expect(shown.debugNotice, "the inspector reports disabled debugging after sidebar Connect");
-      const disconnect = shown.buttons.find((button) => button.label === "Disconnect");
-      expect(disconnect && !disconnect.disabled,
-        `the inspector offers an enabled Disconnect while connected: ${JSON.stringify(shown.buttons)}`);
-      const stop = shown.buttons.find((button) => button.label === "Stop");
-      expect(stop && !stop.disabled,
-        `the inspector shows a visible enabled Stop for the running program: ${JSON.stringify(shown.buttons)}`);
-      const start = shown.buttons.find((button) => button.label === "Start");
-      expect(start && start.disabled,
-        `the inspector shows a visible disabled Start while the program runs: ${JSON.stringify(shown.buttons)}`);
-      expect(!shown.buttons.some((button) => button.label === "Connect"),
-        `the inspector offers no Connect while connected: ${JSON.stringify(shown.buttons)}`);
+      const shown = await cdp.pollValue("the runtime's panel", () => inspector(s, canvas),
+        (value) => value.present && value.title === PROJECT && usable(value, "Disconnect"), 30_000);
+      expect(/^Running/.test(shown.state), `the panel shows the running program: ${JSON.stringify(shown)}`);
+      expect(usable(shown, "Stop") && !offered(shown, "Start"),
+        `the panel offers Stop, and no Start, while the program runs: ${JSON.stringify(shown.buttons)}`);
+      expect(!offered(shown, "Connect"), `the panel offers no Connect while connected: ${JSON.stringify(shown.buttons)}`);
+      const debug = shown.buttons.find((button) => button.label === "Debug");
+      expect(debug?.disabled && debug.reason === "Debugging is disabled on this runtime.",
+        `the panel's Debug says why it cannot be used: ${JSON.stringify(shown.buttons)}`);
       expect(!vscode.debug.activeDebugSession,
         `selecting the runtime attaches no debugger: ${vscode.debug.activeDebugSession?.name}`);
       expect(debugStarts.length === 0, `no debug session attached to the runtime: ${JSON.stringify(debugStarts)}`);
       return { selected, inspector: shown };
     });
     await step(s, "inspector-disconnect-reconnect", async () => {
-      // One controller session is shared by the side panel and the active inspector (specification 25 sections 5.1,
-      // 5.12 and 6.1). Disconnect ends only the connection; the inspector's Connect reconnects without starting the
-      // program or attaching a debugger, and the program stays running throughout. Live Values stays where it was
+      // The side panel and the canvas share one connection (specification 25 sections 5.1, 5.12 and 6.1). Disconnect
+      // ends only the connection; the panel's Connect reconnects without starting the program or attaching a
+      // debugger, and the program stays running throughout. Live Values stays where it was
       // opened: opening or refocusing it would take a fresh snapshot and hide a delayed status from the old view.
       canvas = await canvasWebview(s, canvas);
       const connectedLive = await advancingLiveValues(s, live);
       const clickedDisconnect = await clickInspector(s, canvas, "Disconnect");
-      expect(clickedDisconnect === "CLICKED", `the inspector's Disconnect: ${clickedDisconnect}`);
+      expect(clickedDisconnect === "CLICKED", `the panel's Disconnect: ${clickedDisconnect}`);
       const disconnected = await cdp.pollValue("both controls offer Connect and Live Values clears the old scan", async () => ({
         live: await readLive(s, live),
         side: await panel(s),
@@ -258,43 +255,30 @@ suite("F23: the project's own runtime in the Target picker", () => {
         value.live.state === "Not connected" && value.live.target === PROJECT &&
         value.live.rows.length === 0 && value.live.scan === null &&
         value.side.buttons.some((button) => /^Connect$/.test(button)) &&
-        value.inspector.buttons.some((button) => button.label === "Connect" && !button.disabled) &&
-        !value.inspector.debugNotice && !value.inspector.buttons.some((button) => button.label === "Disconnect"), 30_000);
-      expect(!disconnected.inspector.debugNotice, "Disconnect clears the previous controller's capability notice");
+        usable(value.inspector, "Connect") && !offered(value.inspector, "Disconnect"), 30_000);
       expect(disconnected.side.buttons.some((button) => /^Connect$/.test(button)),
         `the sidebar offers Connect after Disconnect: ${JSON.stringify(disconnected.side)}`);
-      expect(disconnected.inspector.buttons.some((button) => button.label === "Connect" && !button.disabled),
-        `the inspector offers enabled Connect after Disconnect: ${JSON.stringify(disconnected.inspector)}`);
+      expect(/^Running/.test(disconnected.inspector.state) && usable(disconnected.inspector, "Stop"),
+        `the program runs on without the connection, and the panel shows it: ${JSON.stringify(disconnected.inspector)}`);
       const clickedConnect = await clickInspector(s, canvas, "Connect");
-      expect(clickedConnect === "CLICKED", `the inspector's Connect: ${clickedConnect}`);
+      expect(clickedConnect === "CLICKED", `the panel's Connect: ${clickedConnect}`);
       const reconnectedLive = await advancingLiveValues(s, live, 1_500);
       const reconnected = await cdp.pollValue("the sidebar and inspector show Disconnect with the running target", async () => ({
         side: await panel(s),
         inspector: await inspector(s, canvas),
       }), (value) =>
         value.side.buttons.some((button) => /^Disconnect$/.test(button)) &&
-        value.inspector.buttons.some((button) => button.label === "Disconnect" && !button.disabled) &&
+        usable(value.inspector, "Disconnect") && !offered(value.inspector, "Connect") &&
         names(value.side.status, `${PROJECT} running`) &&
-        /Running/.test(value.side.panel) && /Running/.test(value.inspector.body) &&
-        value.inspector.buttons.some((button) => button.label === "Stop" && !button.disabled) &&
-        value.inspector.buttons.some((button) => button.label === "Start" && button.disabled) &&
-        value.inspector.debugNotice && !value.inspector.buttons.some((button) => button.label === "Connect"), 30_000);
+        /Running/.test(value.side.panel) && /^Running/.test(value.inspector.state) &&
+        usable(value.inspector, "Stop") && !offered(value.inspector, "Start"), 30_000);
       const notes = await cdp.notifications(s.wb).catch(() => [] as string[]);
       expect(!notes.some((note) => /Could not (connect|disconnect)/i.test(note)),
-        `the inspector's Connect reached the runtime: ${JSON.stringify(notes)}`);
-      expect(reconnected.inspector.debugNotice, "inspector Connect shows the same capability notice");
-      expect(reconnected.side.buttons.some((button) => /^Disconnect$/.test(button)),
-        `the sidebar shows Disconnect after the inspector reconnected: ${JSON.stringify(reconnected.side)}`);
-      expect(reconnected.inspector.buttons.some((button) => button.label === "Disconnect" && !button.disabled),
-        `the inspector shows Disconnect after reconnecting: ${JSON.stringify(reconnected.inspector)}`);
-      expect(names(reconnected.side.status, `${PROJECT} running`),
-        `the status bar shows ${PROJECT} running after reconnecting: ${JSON.stringify(reconnected.side.status)}`);
-      expect(/Running/.test(reconnected.side.panel) && /Running/.test(reconnected.inspector.body),
-        `the sidebar and inspector show the running program: ${reconnected.side.panel} ${reconnected.inspector.body.slice(0, 400)}`);
+        `the panel's Connect reached the runtime: ${JSON.stringify(notes)}`);
       expect(!vscode.debug.activeDebugSession,
-        `reconnecting through the inspector attaches no debugger: ${vscode.debug.activeDebugSession?.name}`);
+        `reconnecting through the panel attaches no debugger: ${vscode.debug.activeDebugSession?.name}`);
       expect(debugStarts.length === 0,
-        `no debug session started during the inspector disconnect and reconnect: ${JSON.stringify(debugStarts)}`);
+        `no debug session started during the panel's Disconnect and Connect: ${JSON.stringify(debugStarts)}`);
       return {
         clickedDisconnect,
         disconnected: disconnected.inspector,

@@ -179,6 +179,8 @@ listen = [2000, "192.168.10.5:2222"]
      open connection stays open.
    - `config.set` does not write `runtime.toml`. Whenever the runtime reads that file again, at
      its next start or when a restart loads a stopped program again, the file's lists apply.
+   - A program installed with `program.install` brings its project's lists along (specification 34
+     §11.2), which the computer's `runtime.toml` then holds.
    - `config.get` gives both lists as `runtime.toml` writes them: an entry of `listen` that names
      no interface as its port, a number, and every other entry as its text, a host name in lower
      case and without a final dot.
@@ -757,7 +759,7 @@ to trace a block's communication in the runtime, always, for every block, on eve
        variables reads (`variables.read`, Viewer). They are also in the cycle traces that record
        them (§11), as any variable is.
      - A protocol whose secrets must not show there needs TLS (§13).
-4. **A diagnosis:** `comm.diagnose` (Engineer) `{"link": "<name>"}`, `Diagnose` in Devices &
+4. **A diagnosis:** `comm.diagnose` (Engineer) `{"link": "<name>"}`, `Test` in Devices &
    Connections (specification 25 §5.13), and `trust-runtime ctl diagnose <link>` test a block's
    link step by step. They report each step with its result and how long it took, and end with
    one sentence that names the cause.

@@ -109,6 +109,7 @@ pub(super) enum Announced {
 /// Browses the protocol's announced service type until the search ends, and reports every service
 /// that answers its protocol's probe (specification 11, "Sources").
 pub(super) fn search(protocol: AnnouncedProtocol, sink: &SourceSink) {
+    sink.only_listens();
     let browsed = crate::discovery::browse_services(
         protocol.service_type(),
         &|| sink.ended(),

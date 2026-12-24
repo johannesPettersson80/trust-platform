@@ -9,7 +9,7 @@ use smol_str::SmolStr;
 use toml_edit::{value, ArrayOfTables, DocumentMut, Item, Table, Value};
 use trust_runtime::bundle_template::{build_io_config_auto, render_io_toml, render_runtime_toml};
 use trust_runtime::config::fleet_manifest::{
-    load_manifest, validate_manifest, validate_runtime_name, FleetManifestRuntime,
+    free_port, load_manifest, validate_manifest, validate_runtime_name, FleetManifestRuntime,
     FleetRuntimeLifecycleResponse, FLEET_MANIFEST_FILE, FLEET_MANIFEST_SCHEMA_VERSION,
 };
 use trust_runtime::control::ControlEndpoint;
@@ -42,9 +42,10 @@ pub fn run_fleet(action: FleetAction) -> anyhow::Result<()> {
             FleetRuntimeAction::Start {
                 fleet_root,
                 name,
+                restart,
                 json,
             } => {
-                let response = start_runtime(&fleet_root, &name)?;
+                let response = start_runtime(&fleet_root, &name, &restart)?;
                 print_lifecycle_response(response, json)
             }
             FleetRuntimeAction::Stop {
@@ -296,16 +297,7 @@ fn select_port(
         return Ok(port);
     }
 
-    for port in start..=u16::MAX {
-        if used.contains(&port) || port == 0 {
-            continue;
-        }
-        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
-            used.insert(port);
-            return Ok(port);
-        }
-    }
-    anyhow::bail!("no free {label} port found from {start}");
+    free_port(start, used).with_context(|| format!("no free {label} port found from {start}"))
 }
 
 fn validate_requested_port(port: u16, used: &BTreeSet<u16>, label: &str) -> anyhow::Result<()> {
@@ -417,6 +409,11 @@ fn print_lifecycle_response(
 ) -> anyhow::Result<()> {
     if json {
         outln!("{}", serde_json::to_string_pretty(&response)?);
+    }
+    if response.failure.is_some() {
+        anyhow::bail!("{}", response.message);
+    }
+    if json {
         return Ok(());
     }
     outln!(

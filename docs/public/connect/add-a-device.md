@@ -1,71 +1,67 @@
 # Add A Device
 
-Add and configure any device or service from [Devices & Connections](communication-panel.md), using a
-typed form — you never hand-edit `io.toml`.
+This adds a Modbus device to a runtime. Every other device, server and system works the same way.
 
-## 1. Find equipment or add it manually
+## 1. Say Where It Belongs
 
-Choose **Search for devices**. Computers, USB equipment and network services
-appear on the canvas as truST finds them. Pick the items to keep. **Dismiss**
-clears the preview. To enter an address yourself, choose **Edit** and use the empty **+** outside the computer frames.
+Open [Devices & Connections](communication-panel.md). Every runtime has **Add device** at the bottom of its
+card. Choose it on the runtime that shall use the device.
 
-## 2. Choose a runtime and protocol
+If the device is switched on and in your network, **Search for devices** may find it. Then choose
+**Add** on it, and the next steps are already done.
 
-Choose **Edit** and click the empty **+** inside the program that will use
-the device. Check the computer and runtime at the top of the picker. It shows
-what you can add there. The run target stays selected while you work on
-another program.
+## 2. Choose What It Is
 
-- **Simulation** offers simulated plants where supported.
-- **Devices and I/O** includes Modbus, EtherCAT, GPIO, simulated and loopback I/O.
-- **Read tags from another PLC or server** offers OPC UA and ADS clients.
-- **Share truST values** offers OPC UA and ADS servers.
-- **Send and receive messages** includes MQTT.
-- **Advanced integrations** includes Mesh, OpenOT, Realtime T0 and Cloud.
+![The window with everything that a runtime can use, grouped, with a search field](../assets/images/vscode/vscode-add-device-picker.png)
 
-![The Add connection picker for the Simulator on This computer](../assets/images/vscode/vscode-add-device-picker.png)
+The window shows what this runtime can use. Type a word, such as `modbus`, to find it faster.
 
-## 3. Fill the typed form
+## 3. Say Where It Is And What You Need From It
 
-Pick a protocol and truST renders its form from the runtime's own schema — every field has a label,
-a safe default, and inline help; required fields are marked. As you fill it in, a **DRAFT** node previews
-on the canvas.
+![The form of a Modbus device: its address, its unit ID and the values that the program reads](../assets/images/vscode/vscode-add-device-modbus-form.png)
 
-![The Add Modbus TCP form beside the canvas, where a Modbus TCP DRAFT node previews the device](../assets/images/vscode/vscode-add-device-modbus-form.png)
+The form asks only what truST cannot know. Everything else has a default and is under
+**More settings**.
 
-*A typed form per protocol, here Modbus TCP: device address, unit ID, register starts, timeout and
-what the runtime does on an error, each with a default and help. The **DRAFT** node on the canvas
-previews the device until you save it.*
+- **Address** is the one of the device in the network. The standard port is added by itself.
+- **The program reads** and **The program writes** hold the values. Choose **Add** below them for each value,
+  and give it a name for your program, such as `Level`, the kind and the number of its register from the
+  device's manual, and its type.
+- **Test** tries the connection from where your program will run.
+- **Add** writes the device into the project.
 
-Use **Save** to write the connection to the named program’s project, even
-if the program is stopped. **Test** and **Apply to running runtime** use
-the named controller. If only a live connection is available, the form
-offers the operations that controller supports. **Save** needs its project.
+A value that does not fit is refused at its field, with what fits.
 
-The OPC UA server's form never shows the user name and password that the project saves for the
-server. Leave both fields empty and **Save** keeps the saved login; type a new value to replace it,
-or tick **Remove saved login** to save the server without it. A server without anonymous access
-needs a login, so it then takes a new user name and password.
+## 4. Use Its Values
 
-The OPC UA client's form shows each connection without the user name and password that the
-project saves for it: `auth` says whether it signs in with a user name, and `username_set` whether
-one is saved. **Save** keeps a connection's saved login while the connection keeps its `name` and
-its server (`endpoint_url`). Give a new `password` to replace the saved one, or a new `username`
-together with its password. A connection that you move to another server, or rename, needs its
-login again, and one whose security you change (`security_policy`, `security_mode` or
-`trust_server_certificate`) needs its password again, so that a saved password is never sent to a
-server, or over a connection, that it was not saved for.
+truST declares the values for your program, so you use them by their names. **Show in the program** leads to
+the declarations. How they get their names depends on the kind of device:
 
-## Discover and browse
+- **Modbus, Siemens S7 and EtherNet/IP**: the names that you typed in the form.
+- **EtherCAT**: each channel of a terminal gets a variable, such as `EL1008_1_Channel_3` for the third
+  channel of the terminal at place 1. **Choose channels** in the panel says which of them you want.
+- **OPC UA and TwinCAT**: choose **Choose variables** and tick the ones that you need.
+- **Pins, analog, PWM, counters, CAN and MQTT** give your program addresses: `%IX0.0` is the first input bit,
+  `%QW0` the first output word. Declare a variable at the address that the panel names. Pins, analog, PWM and
+  counters belong to the board that the runtime runs on, so they stand inside its card, under
+  **Built-in I/O**.
 
-- Choose **Search for devices** to find available devices, servers and runtimes.
-  Look at the protocol and address before connecting. A result means the device
-  was seen. Its connection status shows whether it responds.
-- **Browse** (on a saved OPC UA client, ADS client, or EtherCAT node) reads the target's live address
-  space or PDO channels so you can select symbols to add, instead of naming them by hand.
+Until your program uses a device, its card says **Not used yet**. Then start the program. The card turns to
+**Connected**, and its panel shows the values.
 
-Each protocol's own guide walks through its specific discover/browse/test flow — see
-[External Systems](external-systems/index.md) and [Devices And Fieldbus](devices-and-fieldbus/index.md).
+## Servers That Ask Something
+
+**Choose variables** says what a server wants, and helps:
+
+- **A login.** Type the user name and the password. truST uses them for this server only.
+- **To be trusted.** Compare the fingerprint of its certificate, then choose **Trust this server**.
+- **To know truST.** Some servers accept only certificates that they know. Choose **Save the
+  certificate** and add the file on the server.
+- **A route.** A TwinCAT controller answers only computers that it has a route to. Sign in once as its
+  administrator, and truST creates the route.
+
+truST never shows a saved password again and sends it to no other server. When you give the
+connection another address or another user, it asks for the password again.
 
 ## Next
 
@@ -74,3 +70,5 @@ Each protocol's own guide walks through its specific discover/browse/test flow �
 - [MQTT](external-systems/mqtt.md)
 - [OPC UA](external-systems/opc-ua.md)
 - [Beckhoff ADS](external-systems/ads.md)
+- [Siemens S7](external-systems/s7.md)
+- [EtherNet/IP](external-systems/ethernet-ip.md)

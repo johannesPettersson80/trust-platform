@@ -223,6 +223,30 @@ fn a_link_switched_off_is_neither_read_nor_written_and_raises_no_alarm() {
     assert!(plant.device().reads > reads, "read again");
 }
 
+/// Specification 11, fleet topology, and specification 42 §4 item 6: the runtime says of each driver
+/// whether the program switched its link off, so that no tool shows an old answer as one of now. Catches a
+/// driver that stays marked after the program switched it on again.
+#[test]
+fn the_runtime_says_that_the_program_switched_a_link_off() {
+    let mut plant = Plant::new();
+    let reported = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&reported);
+    plant.harness.runtime_mut().set_io_health_sink(Some(sink));
+    let switched_off = || {
+        let drivers = reported.lock().expect("the report");
+        assert_eq!(drivers.len(), 1, "{drivers:?}");
+        drivers[0].switched_off
+    };
+    plant.scans(3);
+    assert!(!switched_off(), "on from the start");
+    plant.set("Main.FieldOn", false);
+    plant.scans(3);
+    assert!(switched_off(), "the program switched it off");
+    plant.set("Main.FieldOn", true);
+    plant.scans(3);
+    assert!(!switched_off(), "on again");
+}
+
 #[test]
 fn a_test_reads_the_device_once_and_reports_what_happened() {
     let mut plant = Plant::new();

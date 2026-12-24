@@ -118,6 +118,11 @@ function relativePathLabel(uri: vscode.Uri): string {
 
 type SelectionMode = "interactive" | "auto";
 
+/** Takes the reason why a start does not happen, in the language server's words. */
+type Refuse = (reason: string) => void;
+
+const showReason: Refuse = (reason) => void vscode.window.showErrorMessage(reason);
+
 function isInteractiveMode(mode: SelectionMode): boolean {
   return mode === "interactive";
 }
@@ -139,19 +144,22 @@ function programOption(program: ProgramAnswer): ProgramTypeOption {
 }
 
 async function pickProgramTypeWithMode(
-  mode: SelectionMode
+  mode: SelectionMode,
+  project: string | undefined,
+  refuse: Refuse
 ): Promise<ProgramTypeOption | undefined> {
   const answer = await projectRequest<{ programs: ProgramAnswer[]; chosen: ProgramAnswer | null; note: string | null }>(
     RUN_ENTRY_COMMAND,
     {
       action: "programs",
+      project,
       active: filePath(preferredStructuredTextUri()),
-      options: runtimeSourceOptions(),
+      options: runtimeSourceOptions(project ? vscode.Uri.file(project) : undefined),
       interactive: isInteractiveMode(mode),
     }
   );
   if (!answer.ok) {
-    vscode.window.showErrorMessage(answer.error);
+    refuse(answer.error);
     return undefined;
   }
   if (answer.note) {
@@ -167,13 +175,16 @@ async function pickProgramTypeWithMode(
   return picked?.program;
 }
 
-async function pickWorkspaceFolderWithMode(
+/** The folder that the default CONFIGURATION goes to. */
+async function pickFolderWithMode(
   program: ProgramTypeOption,
-  mode: SelectionMode
-): Promise<vscode.WorkspaceFolder | undefined> {
+  mode: SelectionMode,
+  project?: string
+): Promise<string | undefined> {
   const folders = vscode.workspace.workspaceFolders ?? [];
   const answer = await projectRequest<{ folder: string | null; pick: boolean }>(RUN_ENTRY_COMMAND, {
     action: "folder",
+    project,
     programPath: filePath(program.uri),
     active: filePath(preferredStructuredTextUri()),
     folders: workspaceFolderPaths(),
@@ -184,7 +195,7 @@ async function pickWorkspaceFolderWithMode(
       folders.map((folder) => ({
         label: folder.name,
         description: folder.uri.fsPath,
-        folder,
+        folder: folder.uri.fsPath,
       })),
       {
         placeHolder: "Select a workspace folder for the configuration.",
@@ -193,27 +204,27 @@ async function pickWorkspaceFolderWithMode(
     );
     return picked?.folder;
   }
-  return answer.ok && answer.folder
-    ? folders.find((folder) => folder.uri.fsPath === answer.folder)
-    : undefined;
+  return answer.ok ? answer.folder ?? undefined : undefined;
 }
 
 async function createDefaultConfigurationWithMode(
   program: ProgramTypeOption,
-  mode: SelectionMode
+  mode: SelectionMode,
+  project?: string,
+  refuse: Refuse = showReason
 ): Promise<vscode.Uri | undefined> {
-  const folder = await pickWorkspaceFolderWithMode(program, mode);
+  const folder = await pickFolderWithMode(program, mode, project);
   if (!folder) {
-    vscode.window.showErrorMessage("No workspace folder available.");
+    refuse("No workspace folder available.");
     return undefined;
   }
   const answer = await projectRequest<{ path: string }>(RUN_ENTRY_COMMAND, {
     action: "create",
-    folder: folder.uri.fsPath,
+    folder,
     program: program.name,
   });
   if (!answer.ok) {
-    vscode.window.showErrorMessage(answer.error);
+    refuse(answer.error);
     return undefined;
   }
   const configUri = vscode.Uri.file(answer.path);
@@ -249,12 +260,15 @@ function rememberedConfigurationPath(): string | undefined {
 }
 
 async function ensureConfigurationEntryWithMode(
-  mode: SelectionMode
+  mode: SelectionMode,
+  project?: string,
+  refuse: Refuse = showReason
 ): Promise<vscode.Uri | undefined> {
   const answer = await projectRequest<{ configurations: string[]; chosen: string | null; note: string | null }>(
     RUN_ENTRY_COMMAND,
     {
       action: "configurations",
+      project,
       folders: workspaceFolderPaths(),
       remembered: rememberedConfigurationPath(),
       active: filePath(preferredStructuredTextUri()),
@@ -262,7 +276,7 @@ async function ensureConfigurationEntryWithMode(
     }
   );
   if (!answer.ok) {
-    vscode.window.showErrorMessage(answer.error);
+    refuse(answer.error);
     return undefined;
   }
   if (answer.chosen) {
@@ -301,19 +315,22 @@ async function ensureConfigurationEntryWithMode(
     }
   }
 
-  const program = await pickProgramTypeWithMode(mode);
+  const program = await pickProgramTypeWithMode(mode, project, refuse);
   if (!program) {
     return undefined;
   }
-  const created = await createDefaultConfigurationWithMode(program, mode);
+  const created = await createDefaultConfigurationWithMode(program, mode, project, refuse);
   rememberConfiguration(created);
   return created;
 }
 
-export async function ensureConfigurationEntryAuto(): Promise<
-  vscode.Uri | undefined
-> {
-  return ensureConfigurationEntryWithMode("auto");
+/** The CONFIGURATION that a session starts from without asking: that of the project in the folder `project`, else the
+ * window's. */
+export async function ensureConfigurationEntryAuto(
+  project?: string,
+  refuse?: Refuse
+): Promise<vscode.Uri | undefined> {
+  return ensureConfigurationEntryWithMode("auto", project, refuse);
 }
 
 export async function ensureConfigurationEntry(): Promise<
@@ -339,7 +356,8 @@ export async function __testCreateDefaultConfigurationAuto(
 }
 
 export async function validateConfiguration(
-  configUri: vscode.Uri
+  configUri: vscode.Uri,
+  refuse: Refuse
 ): Promise<boolean> {
   const answer = await projectRequest<{ problem: string | null }>(RUN_ENTRY_COMMAND, {
     action: "check",
@@ -347,11 +365,11 @@ export async function validateConfiguration(
     options: runtimeSourceOptions(configUri),
   });
   if (!answer.ok) {
-    vscode.window.showErrorMessage(answer.error);
+    refuse(answer.error);
     return false;
   }
   if (answer.problem) {
-    vscode.window.showErrorMessage(answer.problem);
+    refuse(answer.problem);
     return false;
   }
   return true;

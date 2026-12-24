@@ -1,9 +1,8 @@
 //! Remove imported ADS points from `ads.toml` and rebuild the generated ST.
 //!
-//! This is the Rust owner of the VS Code panel's `removeAdsTagFromToml`
-//! (`NC/adsTagConfigMutation.ts:13-125`): the same connections match, the same points go, and
-//! every other line, blank line and comment is kept. Regeneration reuses
-//! [`generate_ads_interface`] and [`parse_ads_toml`] (design §4.3 B7, inventory rows I28 and I40).
+//! The points of the named variable go from every connection that matches the device, and every
+//! other line, blank line and comment is kept. Regeneration reuses
+//! [`generate_ads_interface`] and [`parse_ads_toml`].
 
 use trust_ads_core::SymbolSnapshot;
 

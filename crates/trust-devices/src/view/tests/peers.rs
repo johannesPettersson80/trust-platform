@@ -1,16 +1,16 @@
-//! The views of the tests of the connections, devices, links, search and issues: runtimes on other
+//! The views of the tests of the connections, devices, search and issues: runtimes on other
 //! computers that answer with their topology and connector status, the catalog that
 //! `trust-runtime comm schema` answers, and lookups into a view.
 
 use serde_json::{json, Value};
 use trust_runtime::control::offline_comm_schema_json;
 
-use super::fixtures::{answered, gathered, host, no_project, request, status, NOW_MS};
+use super::fixtures::{answered, gathered, host, open_project, request, status, NOW_MS};
 use crate::gather::{ProjectInputs, TargetReport};
 use crate::request::{HostFacts, RunMode, ViewOptions};
 use crate::targets::TargetOrigin;
 use crate::view::project as project_view;
-use crate::view::types::{Connection, Device, DevicesView, Link, Section};
+use crate::view::types::{Connection, Device, DevicesView, Section};
 
 /// The control endpoint of the runtime on another computer.
 pub(super) const PEER: &str = "tcp://192.168.77.10:5680";
@@ -19,7 +19,7 @@ pub(super) const PEER: &str = "tcp://192.168.77.10:5680";
 pub(super) fn with_catalog() -> ProjectInputs {
     ProjectInputs {
         catalog: offline_comm_schema_json(None),
-        ..no_project()
+        ..open_project()
     }
 }
 
@@ -189,18 +189,6 @@ pub(super) fn device<'a>(view: &'a DevicesView, name: &str) -> &'a Device {
         .unwrap_or_else(|| panic!("a device named {name}"))
 }
 
-/// The link whose status reads `word`.
-pub(super) fn link_with<'a>(view: &'a DevicesView, word: &str) -> &'a Link {
-    view.links
-        .iter()
-        .find(|link| {
-            link.status
-                .as_ref()
-                .is_some_and(|status| status.word == word)
-        })
-        .unwrap_or_else(|| panic!("a link whose status reads {word}"))
-}
-
 /// The labels and values of a section's rows.
 pub(super) fn pairs(section: &Section) -> Vec<(&str, &str)> {
     section
@@ -217,12 +205,4 @@ pub(super) fn value<'a>(sections: &'a [Section], label: &str) -> Option<&'a str>
         .flat_map(|section| &section.rows)
         .find(|row| row.label == label)
         .map(|row| row.value.as_str())
-}
-
-/// The section headed `heading`.
-pub(super) fn headed<'a>(sections: &'a [Section], heading: &str) -> &'a Section {
-    sections
-        .iter()
-        .find(|section| section.heading.as_deref() == Some(heading))
-        .unwrap_or_else(|| panic!("a section headed {heading}"))
 }

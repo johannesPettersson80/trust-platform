@@ -1,43 +1,59 @@
-//! The devices and systems at the other end of the connections, the links and the mesh bus
+//! The devices and systems at the other end of the connections, and what reaches what
 //! (specification 25 §5.7 and §5.13).
 //!
 //! - A system card shows its name in product words, what it presents (the mirror of truST's role
 //!   on the link that reaches it, such as `MQTT broker` or `OPC UA server`), the status of that
 //!   link, and the last time seen and the response time that the connection at the link's other
 //!   end reports. A device on a fieldbus is a card of its bus, with its own health.
-//! - A link is solid only while its status proves it, its arrow follows the direction that the
-//!   runtime reports, and a secure link shows a lock.
-//! - The mesh connections drop onto one bus. It is a draft unless every peer is proven, and only
-//!   a bus of several peers has a label.
+//! - A link only says which items are connected and whether the way is encrypted. How well it works
+//!   stands on the card at its end.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use trust_runtime::fleet_topology::{FleetEndpointChild, FleetLink};
+use trust_runtime::io::ethercat_module_kind;
 
 use super::connections::{self, row};
 use super::health;
 use super::list;
+use super::runtimes;
+use super::states;
 use super::types::{
-    Action, ArrowAt, Computer, Connection, Device, DeviceKind, Emphasis, HoverCard, Inspector,
-    ItemId, Link, MeshBus, MeshDrop, Op, Pill, Row, Section, Tone, UiOp,
+    Computer, Connection, Device, DeviceKind, Inspector, ItemId, Mark, Pill, Problem, Row, Section,
+    Tone,
 };
+use crate::address::of_locator;
 use crate::texts::connections::{protocol_name, ROW_LAST_SEEN, ROW_RESPONSE_TIME};
 use crate::texts::devices as texts;
 use crate::texts::graph;
+use crate::texts::states::NO_CONNECTION;
+use crate::texts::story;
 use crate::topology::{self, Endpoint, Topology};
 
-/// The identity of the mesh bus.
-const MESH_BUS: &str = "bus:mesh";
-
-/// The devices, links and mesh buses of one view.
+/// The devices of one view, and what reaches them.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Graph {
     /// The devices and systems.
     pub(crate) devices: Vec<Device>,
     /// The links between connections, runtimes and devices.
     pub(crate) links: Vec<Link>,
-    /// The mesh buses.
-    pub(crate) mesh: Vec<MeshBus>,
+}
+
+/// Two items that are connected.
+#[derive(Debug, Clone)]
+pub(crate) struct Link {
+    /// Its identity, the same at every refresh.
+    pub(crate) id: ItemId,
+    /// The item it was reported to start at.
+    pub(crate) from: ItemId,
+    /// The item it ends at.
+    pub(crate) to: ItemId,
+    /// The name of its protocol, which the search finds.
+    pub(crate) protocol: String,
+    /// What the runtime says of it, which the search finds.
+    pub(crate) detail: String,
+    /// Whether it is encrypted.
+    pub(crate) secure: bool,
 }
 
 /// The identity of a device on the bus of the endpoint `endpoint`.
@@ -49,7 +65,7 @@ pub(crate) fn subdevice_id(endpoint: &str, child: &str) -> ItemId {
     ]))
 }
 
-/// The devices, links and mesh buses of the topology, drawn beside `computers`.
+/// The devices of the topology and what reaches them, beside `computers`.
 pub(crate) fn graph(topology: &Topology, computers: &[Computer], now_ms: u64) -> Graph {
     let endpoints: BTreeMap<&str, &Endpoint> = topology
         .runtimes()
@@ -74,6 +90,10 @@ pub(crate) fn graph(topology: &Topology, computers: &[Computer], now_ms: u64) ->
     let systems = Systems {
         links: &topology.links,
         endpoints: &endpoints,
+        connections: connections
+            .iter()
+            .map(|connection| (connection.id.as_str(), *connection))
+            .collect(),
         names: &names,
         now_ms,
     };
@@ -96,26 +116,19 @@ pub(crate) fn graph(topology: &Topology, computers: &[Computer], now_ms: u64) ->
     let links = topology
         .links
         .iter()
-        .filter(|link| {
-            mesh_peer(link, &endpoints).is_none()
-                && known.contains(link.from.as_str())
-                && known.contains(link.to.as_str())
-        })
+        .filter(|link| known.contains(link.from.as_str()) && known.contains(link.to.as_str()))
         .map(link)
         .collect();
-    let mesh = mesh_bus(topology, &endpoints, &devices)
-        .into_iter()
-        .collect();
-    Graph {
-        devices,
-        links,
-        mesh,
-    }
+    Graph { devices, links }
 }
 
-/// The first link that reaches a node.
+/// A saved project can name the same system as a live connection. Use a
+/// proven link for the card and its measurements when available (§5.13).
 fn first_link<'a>(links: &'a [FleetLink], id: &str) -> Option<&'a FleetLink> {
-    links.iter().find(|link| link.to == id || link.from == id)
+    links
+        .iter()
+        .filter(|link| link.to == id || link.from == id)
+        .min_by_key(|link| !health::link_proven(&link.status))
 }
 
 /// The node at the other end of a link from `id`.
@@ -151,6 +164,7 @@ pub(crate) fn presents(id: &str, links: &[FleetLink]) -> String {
     };
     let role = counterpart_role(link);
     let named = match (link.protocol.as_str(), role) {
+        ("mesh", _) => graph::RUNTIME_KIND,
         ("opcua_client", texts::COUNTERPART_SERVER) => texts::OPCUA_SERVER,
         ("opcua", texts::COUNTERPART_CLIENT) => texts::OPCUA_CLIENT,
         ("ads", texts::COUNTERPART_SERVER) => texts::ADS_SERVER,
@@ -198,30 +212,29 @@ pub(crate) fn device_label(id: &str, name: &str, links: &[FleetLink]) -> String 
     name.to_owned()
 }
 
-/// Where a link's arrow points (`link_arrow`): at the counterpart for `outbound` traffic, at the
-/// runtime's end for `inbound` traffic, and nowhere for another direction, such as
-/// `publish_subscribe`, `observed` or `policy`.
-pub(crate) fn link_arrow(direction: &str) -> ArrowAt {
-    match direction.trim().to_ascii_lowercase().as_str() {
-        "outbound" => ArrowAt::To,
-        "inbound" => ArrowAt::From,
-        _ => ArrowAt::None,
+/// The state of what a link or a bus reaches: what `health` proves, and until it proves anything
+/// the state of the connection that reaches it, which knows whether its runtime runs. One that the user
+/// has turned off is off, also while the program still reaches it.
+fn state_of(health: &str, connection: Option<&Connection>) -> Pill {
+    let off = |connection: &Connection| connection.marks.contains(&Mark::Disabled);
+    match connection {
+        Some(connection) if off(connection) || !health::link_proven(health) => {
+            connection.state.clone()
+        }
+        _ => states::connection(states::Reported {
+            protocol: "",
+            role: "",
+            health,
+            runs: None,
+            silent: false,
+            simulator: false,
+            lost: false,
+        }),
     }
 }
 
-/// The status pill of a link: its product word and tone, pulsing only while it is connected.
-fn status_pill(status: &str) -> Pill {
-    Pill {
-        word: graph::health_word(status),
-        tone: health::tone_of(status),
-        live: status.trim().eq_ignore_ascii_case("connected"),
-    }
-}
-
-/// A point-to-point link (`link`): solid only while its status proves it, in its status's tone,
-/// with its protocol, its arrow, its lock, and its status and detail on hover.
-pub(crate) fn link(link: &FleetLink) -> Link {
-    let status = status_pill(&link.status);
+/// A link as the runtime reports it.
+fn link(link: &FleetLink) -> Link {
     Link {
         id: ItemId(
             link.id
@@ -230,18 +243,9 @@ pub(crate) fn link(link: &FleetLink) -> Link {
         ),
         from: ItemId(link.from.clone()),
         to: ItemId(link.to.clone()),
-        protocol_label: protocol_name(&link.protocol),
-        proven: health::link_proven(&link.status),
-        tone: status.tone,
-        arrow: link_arrow(&link.direction),
+        protocol: protocol_name(&link.protocol),
+        detail: link.detail.clone().unwrap_or_default(),
         secure: link.secure,
-        hover_text: Some(texts::status_and_detail(
-            &status.word,
-            link.detail.as_deref().unwrap_or_default(),
-        )),
-        status: Some(status),
-        dimmed: false,
-        hidden: false,
     }
 }
 
@@ -257,8 +261,6 @@ struct System<'a> {
     address: &'a str,
     /// The names of the runtimes that use it, for a shared system.
     used_by: String,
-    /// The product names of the protocols that reach it, for an external system.
-    protocols: String,
 }
 
 /// What the connection at a system's far end reports: when it was last seen and its response
@@ -272,6 +274,7 @@ struct Seen {
 struct Systems<'a> {
     links: &'a [FleetLink],
     endpoints: &'a BTreeMap<&'a str, &'a Endpoint>,
+    connections: BTreeMap<&'a str, &'a Connection>,
     names: &'a BTreeMap<&'a str, &'a str>,
     now_ms: u64,
 }
@@ -293,22 +296,24 @@ impl Systems<'_> {
                 kind: DeviceKind::Shared,
                 address: shared.address.trim(),
                 used_by: used_by.join(", "),
-                protocols: String::new(),
             })
         });
         let external = topology.external.iter().map(|external| {
-            let protocols: Vec<String> = external
-                .via_protocol
-                .iter()
-                .map(|protocol| protocol_name(protocol.as_str()))
-                .collect();
+            let name = external.name.trim();
+            // Another runtime of the mesh is known by its address only.
+            let peer = name.contains(':')
+                && first_link(self.links, &external.id).is_some_and(|link| link.protocol == "mesh");
+            let (name, address) = if peer {
+                (graph::RUNTIME_KIND, of_locator(name))
+            } else {
+                (name, "")
+            };
             self.card(&System {
                 id: &external.id,
-                name: external.name.trim(),
+                name,
                 kind: DeviceKind::External,
-                address: "",
+                address,
                 used_by: String::new(),
-                protocols: protocols.join(", "),
             })
         });
         shared.chain(external).collect()
@@ -320,8 +325,23 @@ impl Systems<'_> {
         let name = device_label(system.id, system.name, self.links);
         let presents = presents(system.id, self.links);
         let link = first_link(self.links, system.id);
-        let status = link.map(|link| status_pill(&link.status));
         let far = link.map(|link| far_end(link, system.id));
+        // The mesh runs, and the other runtime has not shown itself.
+        let silent = link.is_some_and(|link| {
+            link.protocol == "mesh" && link.status.trim().eq_ignore_ascii_case("degraded")
+        });
+        let status = link.map(|link| {
+            let connection = far.and_then(|far| self.connections.get(far).copied());
+            if silent {
+                Pill {
+                    word: NO_CONNECTION.to_owned(),
+                    tone: Tone::Warning,
+                    live: false,
+                }
+            } else {
+                state_of(&link.status, connection)
+            }
+        });
         let live = far
             .and_then(|far| self.endpoints.get(far))
             .and_then(|endpoint| endpoint.live.as_ref());
@@ -332,11 +352,6 @@ impl Systems<'_> {
         let belongs_to = Some(system.used_by.as_str())
             .filter(|names| !names.is_empty())
             .or_else(|| far.and_then(|far| self.names.get(far).copied()));
-        let kind = if system.kind == DeviceKind::Shared {
-            texts::SHARED_SYSTEM
-        } else {
-            texts::EXTERNAL_SYSTEM
-        };
         let state = status.as_ref().map(|status| status.word.as_str());
         Device {
             list: list::cells(
@@ -353,30 +368,35 @@ impl Systems<'_> {
                     (list::RESPONSE_TIME, seen.response_time.as_deref()),
                 ],
             ),
-            hover: HoverCard {
-                title: name.clone(),
-                rows: system_hover(&presents, status.as_ref(), &seen),
-            },
             inspector: Inspector {
-                breadcrumb: graph::breadcrumb(kind),
-                kind: kind.to_owned(),
+                kind: presents.clone(),
                 title: name.clone(),
                 health: status.clone(),
+                about: None,
+                problem: None,
+                tiles: Vec::new(),
                 primary: Vec::new(),
-                secondary: vec![focus(&id)],
+                secondary: Vec::new(),
                 sections: vec![Section {
                     heading: None,
-                    rows: system_rows(system, &presents, status.as_ref(), &seen),
+                    rows: system_rows(system, &seen),
                 }],
-                edit: None,
+                settings: false,
+                activity: false,
             },
             kind: system.kind,
             name,
             presents,
+            address: Some(system.address.to_owned()).filter(|address| !address.is_empty()),
+            // The address of the system is shown already, and says nothing about its state.
+            detail: link
+                .and_then(|link| link.detail.as_deref())
+                .map(runtimes::clean_detail)
+                .filter(|detail| !detail.is_empty() && of_locator(detail) != system.address)
+                .or_else(|| silent.then(|| texts::PEER_SILENT.to_owned())),
             status,
-            last_seen: seen.last_seen,
-            response_time: seen.response_time,
             owner: None,
+            position: None,
             dimmed: false,
             hidden: false,
             id,
@@ -406,35 +426,29 @@ fn seen_rows(status: Option<&Pill>, seen: &Seen) -> Vec<Row> {
     rows
 }
 
-/// A system's facts on hover.
-fn system_hover(presents: &str, status: Option<&Pill>, seen: &Seen) -> Vec<Row> {
-    let mut rows = vec![row(texts::ROW_PRESENTS, presents)];
-    rows.extend(seen_rows(status, seen));
-    rows.push(row(texts::ROW_SCOPE, texts::SCOPE_EXTERNAL));
-    rows
-}
-
-/// A system's facts in its inspector: what it presents, its address, the protocols that reach
-/// it and the runtimes that use it, its status, and its scope.
-fn system_rows(
-    system: &System<'_>,
-    presents: &str,
-    status: Option<&Pill>,
-    seen: &Seen,
-) -> Vec<Row> {
-    let mut rows = vec![row(texts::ROW_PRESENTS, presents)];
+/// A system's facts in its inspector: its address, the runtimes that use it, and when it was seen. Its
+/// state stands above them.
+fn system_rows(system: &System<'_>, seen: &Seen) -> Vec<Row> {
+    let mut rows = Vec::new();
     for (label, value) in [
         (graph::ROW_ADDRESS, system.address),
-        (texts::ROW_PROTOCOLS, system.protocols.as_str()),
         (texts::ROW_USED_BY, system.used_by.as_str()),
     ] {
         if !value.is_empty() {
             rows.push(row(label, value));
         }
     }
-    rows.extend(seen_rows(status, seen));
-    rows.push(row(texts::ROW_SCOPE, texts::SCOPE_CONFIGURED));
+    rows.extend(seen_rows(None, seen));
     rows
+}
+
+/// The name of a terminal without its `place` on the bus, with which a runtime ends it, such as
+/// `EL1008 (slot 1)`: the place stands beside it.
+pub(crate) fn without_place<'a>(name: &'a str, place: Option<&str>) -> &'a str {
+    let name = name.trim();
+    place
+        .and_then(|place| name.strip_suffix(&format!("(slot {place})")))
+        .map_or(name, str::trim_end)
 }
 
 /// A device on the bus of `connection` (specification 25 §5.13): its own name, model, slot,
@@ -446,43 +460,58 @@ fn subdevice(child: &FleetEndpointChild, endpoint: &Endpoint, connection: &Conne
         .as_deref()
         .map(str::trim)
         .filter(|model| !model.is_empty());
-    let name = Some(child.name.trim())
+    let place = child.slot.map(|slot| slot.to_string());
+    let name = Some(without_place(&child.name, place.as_deref()))
         .filter(|name| !name.is_empty())
         .or(model)
         .unwrap_or(child.id.trim())
         .to_owned();
-    let presents = model.map_or_else(
-        || texts::bus_device(&connection.protocol_name),
-        str::to_owned,
-    );
+    let kind = texts::bus_device(&connection.protocol_name);
+    let own_name = model.filter(|model| !model.eq_ignore_ascii_case(&name));
+    let signals = model
+        .and_then(ethercat_module_kind)
+        .zip(child.channels)
+        .map(|(kind, channels)| texts::terminal(kind, channels));
+    let presents = signals
+        .clone()
+        .map(|(_, signals)| signals)
+        .or(own_name.map(str::to_owned))
+        .unwrap_or_else(|| kind.clone());
     let health = child.health.trim();
-    let status = Pill {
-        word: graph::health_word(health),
-        tone: health::tone_of(health),
-        live: health.eq_ignore_ascii_case("connected"),
+    let status = state_of(health, Some(connection));
+    // A runtime reports its bus as one. Then what is wrong with the bus is said here too, in the same words.
+    let own = health::link_proven(health);
+    let detail = if own { child.detail.trim() } else { "" };
+    let said = story::sentence(detail);
+    // What is wrong stands above the facts, as on every other panel.
+    let problem = if own {
+        matches!(status.tone, Tone::Warning | Tone::Error).then(|| Problem {
+            tone: status.tone,
+            title: said.clone().unwrap_or_else(|| story::NO_REASON.to_owned()),
+            text: None,
+            fix: Vec::new(),
+        })
+    } else {
+        connection.inspector.problem.clone()
     };
-    let detail = child.detail.trim();
     let facts = [
-        (texts::ROW_MODEL, model.map(str::to_owned)),
-        (texts::ROW_SLOT, child.slot.map(|slot| slot.to_string())),
-        (
-            texts::ROW_CHANNELS,
-            child.channels.map(|channels| channels.to_string()),
-        ),
+        own_name.map(|model| (texts::ROW_MODEL, model.to_owned())),
+        child.slot.map(|slot| (texts::ROW_PLACE, slot.to_string())),
+        signals,
     ];
     let mut rows: Vec<Row> = facts
         .into_iter()
-        .filter_map(|(label, value)| value.map(|value| row(label, value)))
+        .flatten()
+        .map(|(label, value)| row(label, value))
         .collect();
-    rows.push(Row {
-        tone: Some(status.tone),
-        ..row(graph::ROW_STATE, status.word.as_str())
-    });
-    if !detail.is_empty() {
-        rows.push(row(graph::ROW_DETAIL, detail));
+    if let Some(said) = said.filter(|_| problem.is_none()) {
+        rows.push(row(graph::ROW_DETAIL, said));
     }
-    let hover = rows.clone();
-    rows.push(row(texts::ROW_BUS, connection.name.as_str()));
+    // What can be set belongs to the bus.
+    rows.push(Row {
+        link: Some(connection.id.clone()),
+        ..row(texts::ROW_BUS, connection.inspector.title.as_str())
+    });
     Device {
         list: list::cells(
             "device",
@@ -491,158 +520,38 @@ fn subdevice(child: &FleetEndpointChild, endpoint: &Endpoint, connection: &Conne
                 (list::NAME, Some(name.as_str())),
                 (list::STATE, Some(status.word.as_str())),
                 (list::TYPE, Some(presents.as_str())),
-                (list::BELONGS_TO, Some(connection.name.as_str())),
+                (list::BELONGS_TO, Some(connection.inspector.title.as_str())),
                 (list::DETAIL, Some(detail)),
-                (list::IDENTITY, model),
+                (list::IDENTITY, model.filter(|model| *model != name)),
             ],
         ),
-        hover: HoverCard {
-            title: name.clone(),
-            rows: hover,
-        },
         inspector: Inspector {
-            breadcrumb: graph::breadcrumb(graph::KIND_DEVICE),
-            kind: graph::KIND_DEVICE.to_owned(),
+            kind,
             title: name.clone(),
             health: Some(status.clone()),
+            about: states::is_made_up(&connection.protocol, connection.params.as_ref())
+                .then(|| crate::texts::connections::MADE_UP.to_owned()),
+            problem,
+            tiles: Vec::new(),
             primary: Vec::new(),
-            secondary: vec![focus(&id)],
+            secondary: Vec::new(),
             sections: vec![Section {
                 heading: None,
                 rows,
             }],
-            edit: None,
+            settings: false,
+            activity: false,
         },
         kind: DeviceKind::SubDevice,
         name,
         presents,
+        address: None,
+        detail: Some(detail.to_owned()).filter(|detail| !detail.is_empty()),
         status: Some(status),
-        last_seen: None,
-        response_time: None,
         owner: Some(connection.id.clone()),
+        position: child.slot,
         dimmed: false,
         hidden: false,
         id,
     }
-}
-
-fn focus(id: &ItemId) -> Action {
-    Action {
-        id: "focus".to_owned(),
-        label: graph::FOCUS.to_owned(),
-        enabled: true,
-        reason: None,
-        emphasis: Emphasis::Secondary,
-        confirm: None,
-        op: Op::Ui {
-            ui: UiOp::Focus { item: id.clone() },
-        },
-    }
-}
-
-/// A drop's tone: muted while the bus is a draft, else the tone of a degraded or failed status.
-fn drop_tone(draft: bool, status: &str) -> Tone {
-    if draft {
-        return Tone::Muted;
-    }
-    match status.trim().to_ascii_lowercase().as_str() {
-        "degraded" => Tone::Warning,
-        "error" => Tone::Error,
-        _ => Tone::Neutral,
-    }
-}
-
-/// A cloud policy can use mesh transport without being a drop on the mesh bus.
-/// The other end must be a counterpart, not a second connection (§5.7).
-fn mesh_peer<'a>(link: &'a FleetLink, endpoints: &BTreeMap<&str, &Endpoint>) -> Option<&'a str> {
-    if link.protocol != "mesh" {
-        return None;
-    }
-    match (
-        endpoints.get(link.from.as_str()),
-        endpoints.get(link.to.as_str()),
-    ) {
-        (Some(port), None) if port.protocol == "mesh" => Some(&link.to),
-        (None, Some(port)) if port.protocol == "mesh" => Some(&link.from),
-        _ => None,
-    }
-}
-
-/// The mesh bus (`mesh_bus`, specification 25 §5.7): every mesh connection drops onto it, and so
-/// does every mesh peer that a mesh link reaches. It is a draft unless every peer is proven (the
-/// peers' links, or the connections while no link reaches a peer), and only a bus of several
-/// peers has its label.
-fn mesh_bus(
-    topology: &Topology,
-    endpoints: &BTreeMap<&str, &Endpoint>,
-    devices: &[Device],
-) -> Option<MeshBus> {
-    // The canvas and panel share the reported endpoints. Only the panel builds full
-    // connection inspectors, so their presence cannot decide fabric membership.
-    let members: Vec<&Endpoint> = topology
-        .runtimes()
-        .flat_map(|runtime| &runtime.endpoints)
-        .filter(|endpoint| endpoint.protocol == "mesh")
-        .collect();
-    if members.is_empty() {
-        return None;
-    }
-    let peers: Vec<(&ItemId, &FleetLink)> = topology
-        .links
-        .iter()
-        .filter_map(|link| {
-            let peer = mesh_peer(link, endpoints)?;
-            devices
-                .iter()
-                .find(|device| device.id.as_str() == peer)
-                .map(|device| (&device.id, link))
-        })
-        .collect();
-    let draft = if peers.is_empty() {
-        members
-            .iter()
-            .any(|endpoint| !health::link_proven(&endpoint.health))
-    } else {
-        peers
-            .iter()
-            .any(|(_, link)| !health::link_proven(&link.status))
-    };
-    let count = if peers.is_empty() {
-        members.len()
-    } else {
-        peers.len()
-    };
-    let mut drops: Vec<MeshDrop> = members
-        .iter()
-        .map(|endpoint| MeshDrop {
-            item: ItemId(endpoint.id.clone()),
-            proven: !draft,
-            tone: drop_tone(
-                draft,
-                if peers.is_empty() {
-                    endpoint.health.as_str()
-                } else {
-                    ""
-                },
-            ),
-            hover_text: peers.is_empty().then(|| {
-                texts::status_and_detail(&graph::health_word(&endpoint.health), &endpoint.detail)
-            }),
-        })
-        .collect();
-    drops.extend(peers.iter().map(|(device, link)| MeshDrop {
-        item: (*device).clone(),
-        proven: !draft && health::link_proven(&link.status),
-        tone: drop_tone(draft, &link.status),
-        hover_text: Some(texts::status_and_detail(
-            &graph::health_word(&link.status),
-            link.detail.as_deref().unwrap_or_default(),
-        )),
-    }));
-    Some(MeshBus {
-        id: ItemId(MESH_BUS.to_owned()),
-        label: (count > 1).then(|| texts::MESH_FABRIC.to_owned()),
-        draft,
-        drops,
-    })
 }

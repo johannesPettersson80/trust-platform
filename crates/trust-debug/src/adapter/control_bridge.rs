@@ -11,7 +11,8 @@ use std::thread;
 use indexmap::IndexMap;
 use smol_str::SmolStr;
 
-use trust_runtime::config::ControlMode;
+use trust_runtime::ads::AdsClientConfig;
+use trust_runtime::config::{ControlMode, RuntimeBundle};
 use trust_runtime::control::{
     AdsDoctorJobStore, ControlEndpoint, ControlServer, ControlState, SourceRegistry,
 };
@@ -22,6 +23,7 @@ use trust_runtime::io::IoDriverStatus;
 use trust_runtime::linux_rt::{LinuxRtConfig, LinuxRtRuntimeStatus};
 use trust_runtime::mesh::MeshTopologyEvidence;
 use trust_runtime::metrics::RuntimeMetrics;
+use trust_runtime::opcua::OpcUaClientConfig;
 use trust_runtime::scheduler::{simulation_warning, ResourceControl, StdClock};
 use trust_runtime::settings::{
     BaseSettings, DiscoverySettings, MeshSettings, RuntimeSettings, SimulationSettings, WebSettings,
@@ -69,13 +71,15 @@ impl Default for ServedProgram {
 
 /// What the simulator runs its program with, which `status` and `config.get` report in place of fixed values
 /// (specification 35, A2.3 and A2.4; specification 46, §6.1 item 6): the cycle its scheduler takes, the watchdog and
-/// fault policies of `runtime.toml`, and the simulation facts of its I/O drivers and its `simulation.toml`.
+/// fault policies of `runtime.toml`, the simulation facts of its I/O drivers and its `simulation.toml`, and the project
+/// whose clients it runs, which `fleet.topology` reports with their state.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct SimulatorRun {
+pub(super) struct SimulatorRun<'a> {
     pub(super) cycle_interval: Duration,
     pub(super) watchdog: WatchdogPolicy,
     pub(super) fault_policy: FaultPolicy,
     pub(super) simulation: SimulationFacts,
+    pub(super) project: Option<&'a RuntimeBundle>,
 }
 
 /// The parts of a control state that the simulator gives.
@@ -91,6 +95,8 @@ struct Served {
     events: Arc<Mutex<VecDeque<RuntimeEvent>>>,
     pending_restart: Arc<Mutex<Option<RestartMode>>>,
     traffic: trust_runtime::control::SharedTraffic,
+    ads_client: Option<AdsClientConfig>,
+    opcua_client: Option<OpcUaClientConfig>,
 }
 
 impl DebugControlServer {
@@ -102,7 +108,7 @@ impl DebugControlServer {
     /// sources (specification 35, A2.3 and A2.4).
     pub fn start_compiled(
         program: ServedProgram,
-        run: SimulatorRun,
+        run: SimulatorRun<'_>,
         resource: ResourceControl<StdClock>,
         session: &dyn DebugRuntime,
         endpoint: ControlEndpoint,
@@ -143,6 +149,8 @@ impl DebugControlServer {
             events,
             pending_restart: program.pending_restart,
             traffic: program.traffic,
+            ads_client: run.project.and_then(|project| project.ads.clone()),
+            opcua_client: run.project.and_then(|project| project.opcua_client.clone()),
         };
         Ok(Self {
             server: Self::serve(served, endpoint, auth_token, project_root)?,
@@ -167,6 +175,8 @@ impl DebugControlServer {
             events,
             pending_restart,
             traffic,
+            ads_client,
+            opcua_client,
         } = served;
         let state = Arc::new(ControlState {
             transfers: trust_runtime::control::new_transfer_session(),
@@ -211,8 +221,8 @@ impl DebugControlServer {
             pairing: None,
             search: Default::default(),
             ads_doctor_jobs: Arc::new(Mutex::new(AdsDoctorJobStore::default())),
-            ads_client_config: Arc::new(Mutex::new(None)),
-            opcua_client_config: Arc::new(Mutex::new(None)),
+            ads_client_config: Arc::new(Mutex::new(ads_client)),
+            opcua_client_config: Arc::new(Mutex::new(opcua_client)),
             ads_server_config: Arc::new(Mutex::new(None)),
             #[cfg(feature = "ads-server")]
             ads_server_runtime: Arc::new(Mutex::new(None)),
@@ -300,8 +310,8 @@ const SIMULATOR_EVENTS: usize = 1_000;
 
 /// The settings a simulator reports: the cycle its scheduler takes, the watchdog and fault policies and the simulation
 /// facts it runs with (`run`), no retain file, and no web, discovery or mesh service.
-fn simulator_settings(run: &SimulatorRun) -> RuntimeSettings {
-    RuntimeSettings::new(
+fn simulator_settings(run: &SimulatorRun<'_>) -> RuntimeSettings {
+    let mut settings = RuntimeSettings::new(
         // `status` reports the cycle that the scheduler takes, never a constant (annex E1.3).
         run.cycle_interval,
         BaseSettings {
@@ -337,7 +347,13 @@ fn simulator_settings(run: &SimulatorRun) -> RuntimeSettings {
             plugin_versions: IndexMap::new(),
         },
         simulation_settings(run.simulation),
-    )
+    );
+    if let Some(project) = run.project {
+        settings.ads_client = project.runtime.ads.clone();
+        settings.opcua_client = project.runtime.opcua_client.clone();
+        settings.sockets = project.runtime.sockets.clone();
+    }
+    settings
 }
 
 /// The simulation settings for `facts`. The mode label and the warning are the ones the runtime binary shows in

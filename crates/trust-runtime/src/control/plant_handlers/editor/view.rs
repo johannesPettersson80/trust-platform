@@ -91,13 +91,6 @@ pub(super) fn view(draft: &Map<String, Value>) -> Value {
         "startingState": starting_state(draft),
         "ports": {"commands": command_ports, "feedbacks": feedback_ports.clone()},
         "signals": signal_rows(draft),
-        "stepText": format!(
-            "Plant step: {}. Saving does not start or restart simulation.",
-            match js::field(draft, "stepMs") {
-                Num::Absent => "uses the project simulation setting".to_string(),
-                step => format!("{} ms", shown_number(step)),
-            }
-        ),
         "stateSpace": (model == "state_space").then(|| state_space_facts(parameters)),
         "piecewise": (model == "piecewise_linear").then(|| piecewise_facts(parameters)),
         "parameters": parameter_names(draft),
@@ -187,14 +180,17 @@ fn starting_state(draft: &Map<String, Value>) -> Value {
     }
     let fields = tables::starting_state_fields(model);
     if fields.is_empty() {
-        return json!({
-            "kind": "vector",
-            "fields": [],
-            "text": format!(
-                "Initial model state: {}. Change it in Model & behavior.",
-                js::shown(Some(draft.get("initialState").unwrap_or(&json!([]))))
+        let state = draft.get("initialState").and_then(Value::as_array);
+        let text = match state.filter(|state| !state.is_empty()) {
+            None => {
+                "Its output follows its input at once, so it has no starting value.".to_string()
+            }
+            Some(state) => format!(
+                "Initial model state: {}. Change it under Dynamics.",
+                js::shown(Some(&json!(state)))
             ),
-        });
+        };
+        return json!({"kind": "vector", "fields": [], "text": text});
     }
     json!({
         "kind": "fields",
@@ -492,7 +488,7 @@ fn plural(count: usize, word: &str) -> String {
 fn actuator_summary(draft: &Map<String, Value>) -> String {
     let actuator = js::object(draft, "actuator");
     if actuator.is_empty() {
-        return "No actuator limits or response effects".to_string();
+        return "No limits: the plant gets the command as it is".to_string();
     }
     let mut details = Vec::new();
     let number = |key: &str| js::field(actuator, key);
@@ -503,8 +499,8 @@ fn actuator_summary(draft: &Map<String, Value>) -> String {
         (Num::Absent, maximum) => details.push(format!("Maximum {}", shown(maximum))),
         (minimum, maximum) => details.push(format!("Range {}–{}", shown(minimum), shown(maximum))),
     }
-    details.push(plural(actuator.len(), "configured setting"));
-    details.join(" · ")
+    details.push(plural(actuator.len(), "setting"));
+    details.join(", ")
 }
 
 fn signal_summary(draft: &Map<String, Value>) -> String {
@@ -520,73 +516,73 @@ fn signal_summary(draft: &Map<String, Value>) -> String {
         + differs("outputScale", 1.0)
         + differs("outputOffset", 0.0);
     let initial = differs("initialInput", 0.0);
-    let conversions = if changed == 0 {
-        "No signal scaling or offset".to_string()
-    } else {
-        format!("{} changed", plural(changed, "scaling or offset value"))
-    };
-    let initial = if initial == 0 {
-        "initial command 0".to_string()
-    } else {
-        plural(initial, "nonzero initial command")
-    };
-    let step = match js::field(draft, "stepMs") {
-        Num::Absent => "project simulation step".to_string(),
-        step => format!("{} ms plant step", shown_number(step)),
-    };
-    format!("{conversions} · {initial} · {step}")
+    let mut details = Vec::new();
+    if changed > 0 {
+        details.push(plural(changed, "scale or offset value"));
+    }
+    if initial > 0 {
+        details.push(format!("{} before the start", plural(initial, "command")));
+    }
+    match js::field(draft, "stepMs") {
+        Num::Absent => {}
+        step => details.push(format!("a step every {} ms", shown_number(step))),
+    }
+    if details.is_empty() {
+        return "The numbers of your program are used as they are".to_string();
+    }
+    details.join(", ")
+}
+
+/// How many of `count` entries are on.
+fn on(count: usize, enabled: usize) -> String {
+    match (count, enabled) {
+        (1, 0) => "off".to_string(),
+        (1, _) => "on".to_string(),
+        (_, 0) => "all off".to_string(),
+        (count, enabled) if count == enabled => "all on".to_string(),
+        (_, enabled) => format!("{enabled} of them on"),
+    }
 }
 
 fn realism_summary(draft: &Map<String, Value>) -> String {
     let rows = js::rows(draft, "uncertainties");
     if rows.is_empty() {
-        return "No process or sensor imperfections".to_string();
+        return "Ideal: no noise and no faults".to_string();
     }
     let enabled = rows
         .iter()
         .filter(|row| js::flag(row, "enabled", false))
         .count();
-    let count = |target: &str| {
-        rows.iter()
-            .filter(|row| js::text(row, "target") == target)
-            .count()
-    };
-    let actuator = count("command");
-    let sensor = count("measurement");
-    let process = rows.len() - actuator - sensor;
-    [
-        plural(rows.len(), "configured effect"),
-        plural(enabled, "enabled effect"),
-        format!("Actuator {actuator}"),
-        format!("Process {process}"),
-        format!("Sensor {sensor}"),
-    ]
-    .join(" · ")
+    format!(
+        "{}, {}",
+        plural(rows.len(), "effect"),
+        on(rows.len(), enabled)
+    )
 }
 
 fn scenario_summary(draft: &Map<String, Value>) -> String {
     let rows = js::rows(draft, "scenarioEvents");
     if rows.is_empty() {
-        return "No scheduled scenarios".to_string();
+        return "Nothing happens by itself".to_string();
     }
     let included: Vec<&Map<String, Value>> = rows
         .iter()
         .filter(|event| js::flag(event, "enabled", false))
         .collect();
     let summary = format!(
-        "{} · {}",
-        plural(rows.len(), "configured event"),
-        plural(included.len(), "included event")
+        "{}, {}",
+        plural(rows.len(), "event"),
+        on(rows.len(), included.len())
     );
     if included.is_empty() {
         return summary;
     }
     let due: Option<Vec<u64>> = included.iter().map(|event| events::due(event)).collect();
     match due {
-        None => format!("{summary} · Correct event time in Scenarios"),
+        None => format!("{summary}, one with a wrong time"),
         Some(due) => {
             let first = due.iter().copied().min().unwrap_or(0) as f64 / 1_000.0;
-            format!("{summary} · first at {} s", summary_number(first))
+            format!("{summary}, the first after {} s", summary_number(first))
         }
     }
 }

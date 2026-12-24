@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use super::ProjectCache;
 use crate::request::GatherMode;
-use crate::test_project::{fleet_toml, runtime_toml, TempFolder};
+use crate::test_project::{fleet_toml, managed_runtime, runtime_toml, TempFolder};
 
 const SOCKET: &str = "unix:///tmp/trust-devices-project.sock";
 
@@ -50,6 +50,33 @@ fn project_list_reads_root_and_direct_children() {
     assert!(inputs.topology.is_none());
     assert!(matches!(inputs.managed.as_deref(), Ok([])));
     assert!(inputs.catalog.is_ok(), "the catalog needs no project");
+}
+
+/// Specification 25 §5.11: a runtime on this computer belongs to the project that manages it. Catches
+/// a project list that grows by one with every runtime that is added.
+#[test]
+fn a_managed_runtime_is_no_project_of_its_own() {
+    let plant = TempFolder::new("projects-managed");
+    plant.write("runtime.toml", &runtime_toml("plant", SOCKET, None));
+    plant.write("other/runtime.toml", &runtime_toml("other", SOCKET, None));
+    plant.write(
+        "fleet.toml",
+        &fleet_toml(&[("line1", "tcp://127.0.0.1:9901", 18080)]),
+    );
+    managed_runtime(&plant.path, "line1", "tcp://127.0.0.1:9901");
+    let list = |folders: &[std::path::PathBuf]| {
+        ProjectCache::default()
+            .read(folders, None, GatherMode::Auto)
+            .projects
+    };
+    let own = [plant.path.clone(), plant.join("other")];
+    assert_eq!(list(std::slice::from_ref(&plant.path)), own);
+    // Its folder opened by itself is a project.
+    let line = plant.join("line1");
+    assert_eq!(
+        list(std::slice::from_ref(&line)),
+        std::slice::from_ref(&line)
+    );
 }
 
 #[test]
@@ -102,6 +129,31 @@ fn project_files_reread_only_after_a_change() {
     assert_eq!(managed[0].name, "cell");
 }
 
+/// Specification 25 §5.6: the panel follows the files that the user edits beside it, also the one of a
+/// client whose `runtime.toml` names another file. Catches a PLC added to `s7.toml` by hand that shows
+/// only after some other change.
+#[test]
+fn the_files_of_every_client_are_followed() {
+    let project = TempFolder::new("client-files");
+    let runtime = runtime_toml("cell", SOCKET, None);
+    project.write(
+        "runtime.toml",
+        &format!("{runtime}\n[runtime.s7]\nenabled = false\nconfig_path = \"plcs.toml\"\n"),
+    );
+    let files = super::project_files(&project.path);
+    for file in [
+        "runtime.toml",
+        "io.toml",
+        "fleet.toml",
+        "ads.toml",
+        "opcua_client.toml",
+        "plcs.toml",
+        "enip.toml",
+    ] {
+        assert!(files.contains(&project.join(file)), "{file}: {files:?}");
+    }
+}
+
 #[test]
 fn chosen_project_is_the_fleet_root() {
     // A project with its own runtime and a fleet: the runtime `cell` in its subfolder.
@@ -133,12 +185,18 @@ fn chosen_project_is_the_fleet_root() {
         fleet_of(None),
         (Some(plant.path.clone()), vec!["cell".to_string()])
     );
-    // The managed runtime's folder is a project of its own; chosen, it is a fleet of one.
+    // The managed runtime's folder is no project to choose, until the user opens it as a folder of
+    // its own; chosen then, it is a fleet of one.
     let cell = plant.join("cell");
     assert_eq!(
-        fleet_of(Some(cell.as_path())),
-        (Some(cell.clone()), Vec::<String>::new())
+        fleet_of(Some(cell.as_path())).0,
+        Some(plant.path.clone()),
+        "it is on the canvas of its fleet"
     );
+    let opened = [plant.path.clone(), cell.clone()];
+    let inputs = ProjectCache::default().read(&opened, Some(cell.as_path()), GatherMode::Auto);
+    assert_eq!(inputs.chosen, Some(cell));
+    assert!(matches!(inputs.managed.as_deref(), Ok([])));
     // A chosen project that is no longer listed falls back to the first.
     assert_eq!(
         fleet_of(Some(Path::new("/nowhere/else"))).0,

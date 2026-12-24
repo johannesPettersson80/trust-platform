@@ -1,64 +1,30 @@
-//! The host-effect lists of the runtime actions (design §1.4.1 and §4.3, inventories I9, I11, I73
-//! and J36): the VS Code calls that the extension runs after `act` answers. Each function returns
-//! only effects; the rules that choose them are in [`crate::actions::runtimes`].
-//!
-//! The order of a list is the order the extension runs it. Connect attaches and then selects the
-//! run target; a managed Start imports the token before it attaches, then selects the target.
+//! The host effects of the runtime actions (specification 25 §5.11): the VS Code calls that the
+//! extension runs, in order, after `act` answers. Each function returns only effects; the rules
+//! that choose them are in [`crate::actions::runtimes`].
 
 use serde_json::json;
 
-use crate::view::types::{HostEffect, ItemId, Secret, SettingTarget};
+use crate::request::HostFacts;
+use crate::view::types::{HostEffect, ItemId, SettingTarget};
 
 /// The setting that holds the runtimes added with `Connect existing runtime`.
 pub(crate) const FLEET_ENDPOINTS: &str = "trust.runtime.fleetEndpoints";
+/// The setting that holds the run target's control endpoint.
+const CONTROL_ENDPOINT: &str = "trust.runtime.controlEndpoint";
 
-/// The name a managed runtime is shown with in an attach: `<name> (this computer)`
-/// (`managedRuntimeLabel`, `localRuntimeModel.ts:71-73`), which tells it apart from the Simulator
-/// and from remotes. The sidebar and the canvas name a managed runtime with it too.
+/// The name a managed runtime is shown with in an attach: `<name> (this computer)`,
+/// which tells it apart from the Simulator and from remotes. The sidebar and the canvas name a managed runtime with it too.
 #[must_use]
 pub fn managed_label(name: &str) -> String {
     format!("{name} (this computer)")
 }
 
-/// Connects to `endpoint` and selects it as the run target (design §3.3 I9, specification 25:304).
+/// Stores the token that was typed into `field` for `endpoint` in VS Code's secret store.
 #[must_use]
-pub(crate) fn connect(endpoint: &str, label: &str) -> Vec<HostEffect> {
-    vec![
-        HostEffect::Attach {
-            endpoint: endpoint.to_owned(),
-            label: label.to_owned(),
-        },
-        HostEffect::SetRunTarget {
-            id: endpoint.to_owned(),
-        },
-    ]
-}
-
-/// A successful managed Start (design §4.3 I11, specification 25:858-860): the token first, then
-/// the attach with the reached endpoint and the friendly label, then the run target. The token is
-/// omitted while the runtime needs none.
-#[must_use]
-pub(crate) fn managed_started(name: &str, endpoint: &str, token: Option<&str>) -> Vec<HostEffect> {
-    let mut effects = Vec::new();
-    if let Some(token) = token {
-        effects.push(store_secret(endpoint, token));
-    }
-    effects.push(HostEffect::Attach {
-        endpoint: endpoint.to_owned(),
-        label: managed_label(name),
-    });
-    effects.push(HostEffect::SetRunTarget {
-        id: name.to_owned(),
-    });
-    effects
-}
-
-/// Stores `token` for `endpoint` in VS Code's secret store.
-#[must_use]
-pub(crate) fn store_secret(endpoint: &str, token: &str) -> HostEffect {
+pub(crate) fn store_secret(endpoint: &str, field: &str) -> HostEffect {
     HostEffect::StoreSecret {
         endpoint: endpoint.to_owned(),
-        token: Secret(token.to_owned()),
+        field: field.to_owned(),
     }
 }
 
@@ -80,6 +46,20 @@ pub(crate) fn write_fleet_endpoints(endpoints: &[String]) -> HostEffect {
         value: json!(endpoints),
         target: SettingTarget::Workspace,
     }
+}
+
+/// Keeps the run target the same runtime when its control endpoint `old` gets the port `port`.
+#[must_use]
+pub(crate) fn follow_endpoint(host: &HostFacts, old: &str, port: u16) -> Option<HostEffect> {
+    if host.settings.control_endpoint.trim() != old.trim() {
+        return None;
+    }
+    let (address, _) = old.trim().rsplit_once(':')?;
+    Some(HostEffect::WriteSetting {
+        key: CONTROL_ENDPOINT.to_owned(),
+        value: json!(format!("{address}:{port}")),
+        target: SettingTarget::Workspace,
+    })
 }
 
 /// Selects the item, which the webview draws as selected and focused (specification 25:89-90).

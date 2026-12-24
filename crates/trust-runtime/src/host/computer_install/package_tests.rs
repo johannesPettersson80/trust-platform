@@ -47,7 +47,8 @@ fn a_package_from_a_file_is_checked_against_the_sums_beside_it() {
     assert_eq!(
         from_file(&file, Platform::LinuxArmhf, "bbb.local", "0.46.0"),
         Err(format!(
-            "{PACKAGE} has the SHA-256 {SUM}; the release lists {OTHER}"
+            "The package {PACKAGE} is not the one of the release: its SHA-256 is {SUM}, and the \
+             release lists {OTHER}. Try again."
         ))
     );
     std::fs::write(
@@ -57,7 +58,9 @@ fn a_package_from_a_file_is_checked_against_the_sums_beside_it() {
     .unwrap();
     assert_eq!(
         from_file(&file, Platform::LinuxArmhf, "bbb.local", "0.46.0"),
-        Err(format!("the release v0.46.0 lists no {PACKAGE}"))
+        Err(format!(
+            "The release of truST 0.46.0 has no package {PACKAGE} for this computer."
+        ))
     );
 }
 
@@ -69,7 +72,7 @@ fn a_package_of_another_platform_is_refused_by_its_name() {
     assert_eq!(
         from_file(&file, Platform::LinuxArmhf, "bbb.local", "0.46.0"),
         Err(format!(
-            "bbb.local needs {PACKAGE}, not trust-runtime-linux-x64.tar.gz"
+            "bbb.local needs the package {PACKAGE}, not trust-runtime-linux-x64.tar.gz."
         ))
     );
 }
@@ -138,7 +141,8 @@ fn a_download_is_checked_kept_with_its_sums_and_refused_when_it_differs() {
             &mut |_, _| {}
         ),
         Err(format!(
-            "{PACKAGE} has the SHA-256 {SUM}; the release lists {OTHER}"
+            "The package {PACKAGE} is not the one of the release: its SHA-256 is {SUM}, and the \
+             release lists {OTHER}. Try again."
         ))
     );
     let left: Vec<_> = std::fs::read_dir(packages_folder(&data.0, "0.47.0"))

@@ -12,7 +12,7 @@ import { getBinaryPath } from "./binary";
 import { registerIoPanel } from "./ioPanel";
 import { registerComputerInstall } from "./computerInstall";
 import { registerRunningValues } from "./runningValues";
-import { registerNetworkCanvasPanel } from "./networkCanvas/networkCanvasPanel";
+import { registerDevicesPanel } from "./devicesPanel/panel";
 import { registerControlStudioPanel } from "./controlStudio/panel";
 import { registerRuntimeLifecycle } from "./runtimeLifecycle";
 import { registerRuntimeControls } from "./runtimeControls";
@@ -28,7 +28,7 @@ import { registerExamples } from "./examples";
 import { registerCheckProgram } from "./checkProgram";
 import { registerRustBuildDiagnostics } from "./rustBuildDiagnostics";
 import { registerRustDeclarations } from "./rustDeclarations";
-import { registerToolchainCommands } from "./toolchain";
+import { prepareToolchain, registerToolchainCommands } from "./toolchain";
 import { registerLibraries } from "./libraries";
 import { initSelectedRuntimeStore } from "./selectedRuntime";
 import { initRuntimeLabels } from "./runtimeLabels";
@@ -51,6 +51,7 @@ import {
   registerNamespaceMoveCommand,
   registerNamespaceMoveContext,
 } from "./namespaceMove";
+import { findProjectManifest } from "./workspaceProject";
 import { StateChartEditorProvider } from "./statechart/stateChartEditor";
 import { BlocklyEditorProvider } from "./blockly/blocklyEditor";
 import { LadderEditorProvider } from "./ladder/ladderEditor";
@@ -221,7 +222,7 @@ export async function activate(context: vscode.ExtensionContext) {
   registerTrustHome(context);
   registerIoPanel(context);
   registerRunningValues(context);
-  registerNetworkCanvasPanel(context, { getClient: () => client });
+  registerDevicesPanel(context);
   registerComputerInstall(context);
   registerControlStudioPanel(context);
   try {
@@ -305,6 +306,8 @@ export async function activate(context: vscode.ExtensionContext) {
   registerNamespaceMoveCommand(context, client);
   registerNamespaceMoveContext(context);
   startClientWithRetry(context, config);
+  // The first Start of a project then finds the compiler ready (specification 44 §4.6).
+  void findProjectManifest().then((manifest) => manifest && prepareToolchain(context));
 
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((event) => {

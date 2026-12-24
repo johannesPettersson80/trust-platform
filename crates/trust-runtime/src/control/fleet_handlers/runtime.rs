@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::bundle_builder::io_variables::DevicePlaces;
+
 pub(super) struct FleetRuntimeInputs<'a> {
     pub(super) state: &'a ControlState,
     pub(super) settings: &'a RuntimeSettings,
@@ -17,7 +19,7 @@ pub(super) struct FleetRuntimeInputs<'a> {
     pub(super) ads_status: Option<&'a AdsStatusReport>,
     pub(super) opcua_client_config: Option<&'a OpcUaClientConfig>,
     pub(super) opcua_client_status: Option<&'a OpcUaClientStatusReport>,
-    pub(super) industrial: &'a [(Option<String>, crate::runtime::LinkReading)],
+    pub(super) industrial: &'a [crate::runtime::ClientLink],
 }
 
 pub(super) fn runtime_node(runtime_id: &str, inputs: &FleetRuntimeInputs<'_>) -> FleetRuntime {
@@ -32,6 +34,8 @@ pub(super) fn runtime_node(runtime_id: &str, inputs: &FleetRuntimeInputs<'_>) ->
     endpoints.extend(service_client_endpoints(runtime_id, inputs.state));
     endpoints.extend(socket_link_endpoints(runtime_id, &inputs.state.traffic));
     endpoints.extend(industrial::live(runtime_id, inputs.industrial));
+    let (saved, unsaved) =
+        saved_clients(inputs.state.project_root.as_deref(), runtime_id, &endpoints);
 
     let metrics = inputs
         .state
@@ -67,7 +71,10 @@ pub(super) fn runtime_node(runtime_id: &str, inputs: &FleetRuntimeInputs<'_>) ->
         load,
         health,
         detail: runtime_detail(inputs.state),
+        problems: Vec::new(),
+        restart_to_apply: unsaved || runs_an_unsaved_driver(inputs.io_health, inputs.io_drivers),
         endpoints,
+        saved,
         source: Some("self".to_string()),
         last_seen_ms: Some(now_ms()),
     }
@@ -111,30 +118,26 @@ pub(super) fn io_endpoints(
     io_snapshot_seen_ms: u64,
 ) -> Vec<FleetEndpoint> {
     if !io_drivers.is_empty() {
-        let mut endpoints = Vec::with_capacity(io_drivers.len());
-        let mut enabled_protocol_counts = std::collections::HashMap::<String, usize>::new();
-        for (index, driver) in io_drivers.iter().enumerate() {
-            let health = if driver.enabled {
-                let protocol = protocol_from_driver_name(driver.name.as_str());
-                let protocol_index = enabled_protocol_counts.entry(protocol).or_default();
-                let health =
-                    driver_health_for_config(io_health, *protocol_index, driver.name.as_str());
-                *protocol_index += 1;
-                health
-            } else {
-                None
-            };
-            endpoints.push(endpoint_from_driver_config(
-                runtime_id,
-                index,
-                driver,
-                health,
-                io_snapshot,
-                io_snapshot_seen_ms,
-                LIVE_CONFIGURED_DRIVER_DETAILS,
-            ));
-        }
-        return endpoints;
+        return running_drivers(io_health, io_drivers)
+            .into_iter()
+            .zip(waiting_for_their_end(io_health, io_drivers))
+            .enumerate()
+            .map(|(index, (health, in_use))| {
+                let mut endpoint = endpoint_from_driver_config(
+                    runtime_id,
+                    io_drivers,
+                    index,
+                    health,
+                    io_snapshot,
+                    io_snapshot_seen_ms,
+                    LIVE_CONFIGURED_DRIVER_DETAILS,
+                );
+                if in_use {
+                    endpoint.live = Some(json!({ "in_use": true }));
+                }
+                endpoint
+            })
+            .collect();
     }
 
     io_health
@@ -148,14 +151,16 @@ pub(super) fn io_endpoints(
 
 pub(super) fn endpoint_from_driver_config(
     runtime_id: &str,
+    drivers: &[IoDriverConfig],
     index: usize,
-    driver: &IoDriverConfig,
     health: Option<&IoDriverStatus>,
     io_snapshot: Option<&IoSnapshot>,
     io_snapshot_seen_ms: u64,
     configured_details: ConfiguredDriverDetails<'_>,
 ) -> FleetEndpoint {
+    let driver = &drivers[index];
     let protocol = protocol_from_driver_name(driver.name.as_str());
+    let earlier = earlier_of_its_kind(drivers, index);
     let (health_value, detail) = if driver.enabled {
         health.map(driver_health).unwrap_or_else(|| {
             (
@@ -173,15 +178,18 @@ pub(super) fn endpoint_from_driver_config(
         id: endpoint_instance_id(runtime_id, protocol.as_str(), index),
         kind: "field".to_string(),
         protocol: protocol.clone(),
-        name: driver_display_name(protocol.as_str(), index, &driver.params),
+        name: driver_display_name(protocol.as_str(), earlier, &driver.params),
         address: driver_endpoint_address(&driver.params),
         role: Some(driver_role(protocol.as_str()).to_string()),
+        live: driver_live(
+            &health_value,
+            io_snapshot,
+            io_snapshot_seen_ms,
+            driver.name.as_str(),
+            &driver.params,
+        ),
         health: health_value,
         detail,
-        live: driver
-            .enabled
-            .then(|| io_snapshot_live(io_snapshot, io_snapshot_seen_ms))
-            .flatten(),
         params: Some(redacted_toml_params(&driver.params)),
         children: ethercat_endpoint_children(
             protocol.as_str(),
@@ -212,9 +220,15 @@ pub(super) fn endpoint_from_driver_health(
         name: driver.name.to_string(),
         address: None,
         role: Some(role),
+        live: driver_live(
+            &health,
+            io_snapshot,
+            io_snapshot_seen_ms,
+            driver.name.as_str(),
+            &toml::Value::Table(toml::Table::new()),
+        ),
         health,
         detail,
-        live: io_snapshot_live(io_snapshot, io_snapshot_seen_ms),
         params: None,
         children: Vec::new(),
         owned: true,
@@ -223,8 +237,35 @@ pub(super) fn endpoint_from_driver_health(
     }
 }
 
+/// The program's inputs and outputs that the driver `name` with `params` exchanges, as evidence of it:
+/// only a driver that works fills them, so that a device which nobody asked, or which does not answer,
+/// was not just seen.
+fn driver_live(
+    health: &str,
+    io_snapshot: Option<&IoSnapshot>,
+    io_snapshot_seen_ms: u64,
+    name: &str,
+    params: &toml::Value,
+) -> Option<serde_json::Value> {
+    if health != "connected" {
+        return None;
+    }
+    let places = DevicePlaces::of(name, params);
+    io_snapshot_live(io_snapshot, io_snapshot_seen_ms, &places)
+}
+
 pub(super) fn driver_health(driver: &IoDriverStatus) -> (String, String) {
+    if driver.switched_off {
+        return (
+            "switched_off".to_string(),
+            "The program switched its link off.".to_string(),
+        );
+    }
     match &driver.health {
+        IoDriverHealth::Ok if driver.idle => (
+            "idle".to_string(),
+            "The program has no inputs or outputs for it, so it was not asked.".to_string(),
+        ),
         IoDriverHealth::Ok => ("connected".to_string(), "Driver is healthy.".to_string()),
         IoDriverHealth::Degraded { error } => (
             "degraded".to_string(),

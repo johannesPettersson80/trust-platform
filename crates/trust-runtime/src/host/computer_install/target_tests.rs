@@ -75,8 +75,8 @@ fn a_runtimes_name_is_letters_digits_and_underscores_beginning_with_a_letter() {
     assert_eq!(
         check_runtime_name("line-2"),
         Err(String::from(
-            "a runtime's name is 1 to 32 ASCII letters, digits and underscores beginning with a \
-             letter, not `line-2`"
+            "A runtime's name has 1 to 32 letters, digits and underscores, and starts with a \
+             letter. `line-2` does not fit."
         ))
     );
 }

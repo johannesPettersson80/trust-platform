@@ -6,7 +6,7 @@ use std::io::{self, ErrorKind, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::{flush_to, write_to};
+use super::{flush_to, write_now_to, write_to};
 
 /// A writer that takes `room` bytes and then fails with `kind`, as a pipe whose reader has closed
 /// it fails with `BrokenPipe`. It counts every write and flush it was asked for.
@@ -46,6 +46,37 @@ impl Write for Closing {
         }
         Ok(())
     }
+}
+
+#[test]
+fn a_line_that_is_needed_at_once_leaves_at_once() {
+    // Catches progress that waits in a buffer, and an installation that ends because its window did.
+    let closed = AtomicBool::new(false);
+    let mut out = Closing::new(usize::MAX, ErrorKind::BrokenPipe);
+    write_now_to(&mut out, &closed, format_args!("{{\"part\":1}}"));
+    let writes = out.asked;
+    assert_eq!(out.taken, b"{\"part\":1}\n");
+    write_to(&mut out, &closed, format_args!("{{\"part\":1}}"), true);
+    assert_eq!(out.asked, 2 * writes - 1, "only the first line was flushed");
+    let mut gone = Closing::new(11, ErrorKind::BrokenPipe);
+    write_now_to(&mut gone, &closed, format_args!("{{\"part\":2}}"));
+    assert!(
+        closed.load(Ordering::Relaxed),
+        "the closed pipe is remembered"
+    );
+    write_now_to(&mut gone, &closed, format_args!("{{\"part\":3}}"));
+    assert_eq!(gone.taken, b"{\"part\":2}\n");
+}
+
+#[test]
+#[should_panic(expected = "failed printing to stdout")]
+fn a_line_that_a_full_disk_refuses_at_the_flush_is_an_error() {
+    let mut full = Closing::new(11, ErrorKind::StorageFull);
+    write_now_to(
+        &mut full,
+        &AtomicBool::new(false),
+        format_args!("{{\"part\":2}}"),
+    );
 }
 
 #[test]

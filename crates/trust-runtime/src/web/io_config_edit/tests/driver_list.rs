@@ -111,11 +111,10 @@ fn the_runtimes_own_io_is_added_once() {
 }
 
 /// Specification 11, I/O configuration routes: a name that the driver registry does not know, such
-/// as the OPC UA server that the palette offers, is refused with that reason, and one that the
-/// registry knows but the communication schema gives no values for is refused too; neither writes
-/// anything. Catches an add that writes an `opcua` driver, which every later save would refuse.
+/// as the OPC UA server that the palette offers, is refused with that reason and writes nothing.
+/// Catches an add that writes an `opcua` driver, which every later save would refuse.
 #[test]
-fn an_add_of_a_name_that_is_no_io_driver_of_the_schema_is_refused() {
+fn an_add_of_a_name_that_is_no_io_driver_is_refused() {
     let project = Project::new(Some(LINE_A));
 
     let error = project
@@ -126,14 +125,22 @@ fn an_add_of_a_name_that_is_no_io_driver_of_the_schema_is_refused() {
         "invalid config '`opcua` is not an I/O driver: io.toml holds the drivers of the runtime's \
          inputs and outputs, and a server such as OPC UA is set in runtime.toml'"
     );
-    let error = project
-        .edit(json!({ "add": { "name": "analog" } }))
-        .expect_err("the schema has no analog connection");
-    assert_eq!(
-        error.to_string(),
-        "invalid config 'the communication schema gives no values for a new `analog` driver'"
-    );
     assert_eq!(project.io_toml(), LINE_A);
+}
+
+/// Every driver that the runtime knows can be added, and what the add writes is a configuration
+/// that the runtime reads. Catches a driver that the communication schema forgets, which only a
+/// text editor could add then.
+#[test]
+fn every_driver_of_the_runtime_can_be_added() {
+    for name in crate::io::IoDriverRegistry::default_registry().canonical_driver_names() {
+        let project = Project::new(Some(LINE_A));
+        project
+            .edit(json!({ "add": { "name": name } }))
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let added = drivers(&project.io_toml());
+        assert_eq!(added.last().map(|driver| driver.0.as_str()), Some(&*name));
+    }
 }
 
 /// Specification 11, I/O configuration routes: a remove takes out the driver at its place, the

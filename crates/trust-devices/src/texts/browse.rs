@@ -1,332 +1,503 @@
-//! The texts of the browse panes (design §4.3 B8; specification 25 §5.4 and §11.2): the pane
-//! titles, the `Add` button and the reasons it cannot be chosen, the write toggle, and the
-//! human-facing text of every browse failure. Texts ported from the panel's TypeScript keep its
-//! words (`W/BrowseTagsPanel.tsx` and `W/opcuaClientModel.ts`).
+//! The words of the choice of a device's variables (specification 25 §5.4 and §11.2): what the pane
+//! is for, what saving will do and did, and what helps when a device cannot be read.
 
-use crate::texts::connections::protocol_name;
+pub use super::buttons::{
+    CHOOSE_VARIABLES, CLOSE, CREATE_ROUTE, READ, READ_AGAIN, SAVE, SAVE_CERTIFICATE,
+    SETTINGS as OPEN_SETTINGS, SHOW_IN_PROGRAM, SIGN_IN, TRUST_SERVER,
+};
 
-// ---- the pane and its add button ----
+/// What stands in the place of the variables while they are read.
+pub const READING: &str = "Reading…";
 
-/// The title of the OPC UA node browser.
-pub const NODES_TITLE: &str = "Browse OPC UA nodes";
-/// The title of the `EtherCAT` channel browser.
-pub const CHANNELS_TITLE: &str = "Browse PDO channels";
-/// The title of the picker of the globals a server exposes.
-pub const EXPOSE_TITLE: &str = "Choose globals to expose";
-/// The title of the ADS tag browser.
-pub const ADS_TITLE: &str = "Browse tags";
-/// The `Add` label of the OPC UA node browser.
-pub const NODES_ADD: &str = "Add nodes";
-/// The `Add` label of the `EtherCAT` channel browser.
-pub const CHANNELS_ADD: &str = "Add channels";
-/// The `Add` label of the picker of the globals a server exposes.
-pub const EXPOSE_ADD: &str = "Expose selected";
-/// The `Add` label of the ADS tag browser.
-pub const ADS_ADD: &str = "Add tags";
+use crate::view::types::BrowseKind;
 
-/// The write toggle's label (`W/BrowseTagsPanel.tsx:331`).
-pub const ALLOW_WRITES: &str = "Allow writes (default: read-only)";
+// ---- the pane ----
 
-/// Why `Add` cannot be chosen while the browse still runs.
-pub const WAIT_FOR_RESULTS: &str = "Wait for browse results before adding tags.";
-/// Why `Add` cannot be chosen while the browse failed.
-pub const RESOLVE_ERROR: &str = "Resolve the browse error before adding tags.";
-/// Why `Add` cannot be chosen when nothing was browsed yet: a non-ADS connection.
-pub const NOT_BROWSED: &str = "Start or connect the runtime, then Browse again to load symbols.";
-/// Why `Add` cannot be chosen when nothing was browsed yet: an ADS port.
-pub const ADS_NOT_BROWSED: &str = "Choose an ADS port and browse its symbols first.";
-/// Why `Add` cannot be chosen when the browse answered no symbols.
-pub const NO_SYMBOLS: &str = "No symbols are available to add.";
-/// Why `Add` cannot be chosen while nothing is ticked.
-pub const NO_SELECTION: &str = "Select at least one symbol to add.";
-
-// ---- what failed ----
-
-/// The title of a browse failure with no protocol to name.
-pub const BROWSE_FAILED: &str = "Browse failed";
-/// The title of a browse failure whose protocol did not classify it (`W/opcuaClientModel.ts:200`).
 #[must_use]
-pub fn browse_failed(protocol: &str) -> String {
-    if protocol == "opcua_client" {
-        "OPC UA browse failed".to_owned()
-    } else {
-        format!("{} browse failed", protocol_name(protocol))
+pub fn title(kind: BrowseKind) -> &'static str {
+    match kind {
+        BrowseKind::Channels => super::buttons::CHOOSE_CHANNELS,
+        BrowseKind::Nodes | BrowseKind::AdsTags | BrowseKind::Expose => {
+            super::buttons::CHOOSE_VARIABLES
+        }
     }
 }
 
-/// Why a browse request named no connection or found device.
-pub const NO_SOURCE: &str = "The browse request named no connection.";
-/// Why a connection cannot be browsed: the panel's session has not shown it.
+/// What a tick means and, for a server of truST, what holds without one: an ADS server publishes nothing then,
+/// an OPC UA server every variable.
 #[must_use]
-pub fn connection_not_shown(connection: &str) -> String {
+pub fn hint(kind: BrowseKind, protocol: &str) -> &'static str {
+    match kind {
+        BrowseKind::Nodes | BrowseKind::AdsTags => {
+            "Tick what the program should use. truST declares each one as a variable of the program."
+        }
+        BrowseKind::Channels => {
+            "Tick the channels that the program uses. truST declares each one as a variable of the program."
+        }
+        BrowseKind::Expose if protocol == "ads_server" => {
+            "Tick the variables of the program that others may read. Without a tick, they read none."
+        }
+        BrowseKind::Expose => {
+            "Tick the variables of the program that others may read. Without a tick, they read every one, \
+             up to the limit of the server."
+        }
+    }
+}
+
+/// What the bus does whatever is ticked.
+pub const EVERY_CHANNEL: &str =
+    "The bus still reads every input and switches every output. An output that the \
+                                 program does not use stays off.";
+
+/// While the device is being read.
+#[must_use]
+pub fn reading(kind: BrowseKind, device: &str) -> String {
+    let what = match kind {
+        BrowseKind::Nodes | BrowseKind::AdsTags => "variables",
+        BrowseKind::Channels => "channels",
+        BrowseKind::Expose => return "Reading the variables of the program…".to_owned(),
+    };
+    if device.is_empty() {
+        format!("Reading the {what}…")
+    } else {
+        format!("Reading the {what} of {device}…")
+    }
+}
+
+/// A device that offers nothing.
+#[must_use]
+pub fn nothing_offered(kind: BrowseKind) -> &'static str {
+    match kind {
+        BrowseKind::Nodes | BrowseKind::AdsTags => "It has no variables that truST can read.",
+        BrowseKind::Channels => {
+            "No channels yet. Add the terminals of the bus in its settings, then choose their channels."
+        }
+        BrowseKind::Expose => {
+            "The program has no global variables yet. Declare one in VAR_GLOBAL to publish it."
+        }
+    }
+}
+
+#[must_use]
+pub fn find(kind: BrowseKind) -> &'static str {
+    if kind == BrowseKind::Channels {
+        "Find a channel"
+    } else {
+        "Find a variable"
+    }
+}
+
+pub const NOTHING_FOUND: &str = "Nothing matches.";
+pub const NOTHING_FOUND_YET: &str =
+    "Nothing matches in the groups that were read. Open the others to look there too.";
+pub const MORE_MATCHES: &str = "There are more. Type more of the name to find yours.";
+/// A reading that a defect of truST ended.
+pub const NOT_READ: &str = "truST could not read it to the end.";
+/// The channel with the `number` that is printed on its terminal, which is a `model` at `place` on the bus.
+#[must_use]
+pub fn channel(number: u32, model: Option<&str>, place: &str) -> String {
+    let of = model
+        .map(|model| format!(" of {model}"))
+        .unwrap_or_default();
+    format!("Channel {number}{of} at place {place}")
+}
+
+/// The accessible name of a tick box.
+#[must_use]
+pub fn use_this(path: &str) -> String {
+    format!("Use {path}")
+}
+
+/// The switch for the new variables of a device, and for the variables that others see.
+#[must_use]
+pub fn writable(kind: BrowseKind) -> &'static str {
+    if kind == BrowseKind::Expose {
+        "Others may also write them"
+    } else {
+        "The program may also write them"
+    }
+}
+
+/// What the switch does.
+#[must_use]
+pub fn writable_help(kind: BrowseKind) -> &'static str {
+    if kind == BrowseKind::Expose {
+        "Without it, others only read the variables that you tick from now on."
+    } else {
+        "Without it, the program only reads the variables that you tick from now on."
+    }
+}
+/// A published variable that the others may change too, beside its type.
+pub const CAN_BE_CHANGED: &str = "Can be changed";
+/// A variable that its device lets nobody write. That one can be written goes without saying.
+pub const READ_ONLY: &str = "Read only";
+
+/// The entries that the project uses and the device no longer shows.
+#[must_use]
+pub fn gone(kind: BrowseKind) -> &'static str {
+    if kind == BrowseKind::Expose {
+        "Not in the program any more"
+    } else {
+        "In use, but not found on the device"
+    }
+}
+
+/// What the project uses, while groups that may hold it were not read.
+pub const USED_ELSEWHERE: &str = "Used by the program, in groups that are not open";
+/// A server with more variables than one answer holds.
+pub const READ_WHEN_OPENED: &str =
+    "This is a large server. What is in the closed groups is read when you open them.";
+
+/// Why a variable cannot be chosen.
+pub const TYPE_NOT_READABLE: &str = "truST cannot read this type.";
+#[must_use]
+pub fn published_by(rule: &str) -> String {
+    format!("Published by {rule}, which you change in the settings.")
+}
+
+// ---- saving ----
+
+pub const NOTHING_CHANGED: &str = "Tick something to use it, or untick it to stop using it.";
+
+/// What a save does, beside its button, for one and for several entries, where `{count}` stands for
+/// the number.
+#[must_use]
+pub fn add(kind: BrowseKind) -> [String; 2] {
+    let (verb, one, many) = match kind {
+        BrowseKind::Nodes | BrowseKind::AdsTags => ("Adds", "variable", "variables"),
+        BrowseKind::Channels => ("Adds", "channel", "channels"),
+        BrowseKind::Expose => ("Publishes", "variable", "variables"),
+    };
+    [
+        format!("{verb} 1 {one}."),
+        format!("{verb} {{count}} {many}."),
+    ]
+}
+
+#[must_use]
+pub fn remove(kind: BrowseKind) -> [String; 2] {
+    let (verb, one, many) = match kind {
+        BrowseKind::Nodes | BrowseKind::AdsTags => ("Removes", "variable", "variables"),
+        BrowseKind::Channels => ("Removes", "channel", "channels"),
+        BrowseKind::Expose => ("Stops publishing", "variable", "variables"),
+    };
+    [
+        format!("{verb} 1 {one}."),
+        format!("{verb} {{count}} {many}."),
+    ]
+}
+
+/// What a save that does both does, for one and for several new entries, where `{add}` and `{remove}` stand
+/// for the numbers.
+#[must_use]
+pub fn both(kind: BrowseKind) -> [String; 2] {
+    let removes = if kind == BrowseKind::Expose {
+        "stops publishing"
+    } else {
+        "removes"
+    };
+    add(kind).map(|adds| {
+        let adds = adds.trim_end_matches('.').replace("{count}", "{add}");
+        format!("{adds}, {removes} {{remove}}.")
+    })
+}
+
+/// What a save did.
+#[must_use]
+pub fn saved(kind: BrowseKind, added: &[String], removed: &[String]) -> String {
+    let mut parts = Vec::new();
+    if !added.is_empty() {
+        let verb = if kind == BrowseKind::Expose {
+            "Published"
+        } else {
+            "Added"
+        };
+        parts.push(format!("{verb} {}.", named(added)));
+    }
+    if !removed.is_empty() {
+        let what = named(removed);
+        parts.push(if kind == BrowseKind::Expose {
+            format!("Stopped publishing {what}.")
+        } else {
+            format!("Removed {what}.")
+        });
+    }
+    parts.join(" ")
+}
+
+fn named(names: &[String]) -> String {
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    super::listed(&names)
+}
+
+/// Variables without a device that the program still uses.
+#[must_use]
+pub fn still_used(names: &[String]) -> String {
+    let stays = if names.len() == 1 {
+        "it stays"
+    } else {
+        "they stay"
+    };
     format!(
-        "Devices & Connections has not shown the connection {connection}. \
-         Open the panel again and retry."
+        "The program still uses {}, so {stays} declared without a device.",
+        named(names)
     )
 }
-/// Why a connection cannot be browsed: its runtime did not answer and holds no project files.
+
+#[must_use]
+pub fn not_saved(reason: &str) -> String {
+    format!("Nothing was saved. {reason}")
+}
+
+/// A device that nothing of is used has no place in the project.
+#[must_use]
+pub fn last_variable(device: &str) -> String {
+    format!("{device} needs at least one variable. To stop using it, remove it from the project.")
+}
+
+pub const WAIT_FOR_RESULTS: &str = "Wait until the device was read.";
+pub const NO_BUS: &str = "Add the EtherCAT bus first, then choose its channels.";
+pub const NO_SERVER_YET: &str = "Add the server first, then choose what it publishes.";
+
+// ---- a device that cannot be read ----
+
+pub const BROWSE_FAILED: &str = "It could not be read";
+pub const NO_SOURCE: &str = "The choice does not say which device it belongs to.";
+#[must_use]
+pub fn did_not_decode(error: &impl std::fmt::Display) -> String {
+    format!("The choice did not decode: {error}")
+}
+#[must_use]
+pub fn connection_not_shown(connection: &str) -> String {
+    format!("The device {connection} is no longer on the canvas.")
+}
 #[must_use]
 pub fn runtime_did_not_answer(runtime: &str) -> String {
-    format!("{runtime} did not answer, so its connections cannot be browsed.")
+    format!(
+        "{} reads the device from where it runs, and it does not answer.",
+        super::subject(runtime)
+    )
 }
-/// Why a connection cannot be browsed: the panel has no project folder to browse offline.
-pub const NO_PROJECT: &str = "The panel has no project folder to browse.";
-/// Why a connection cannot be browsed: its protocol has no browse pane here yet.
+pub const NO_PROJECT: &str = "Open a project folder first.";
 #[must_use]
 pub fn not_browsable(protocol: &str) -> String {
     format!(
-        "A {} connection cannot be browsed here yet.",
-        protocol_name(protocol)
+        "{} has nothing to choose.",
+        super::connections::protocol_name(protocol)
     )
 }
+/// Why the choice cannot be opened: the runtime that reads the device does not answer.
+pub const NOT_BROWSED: &str = "Connect the runtime first: it reads the device from where it runs.";
 
-// ---- the OPC UA failures and their recovery (`W/opcuaClientModel.ts:157-203`) ----
-
-/// The title of a server certificate that is not trusted.
-pub const CERT_UNTRUSTED_TITLE: &str = "Server certificate not trusted";
-/// What to do about an untrusted server certificate.
-pub const CERT_UNTRUSTED_DETAIL: &str =
-    "Confirm this is the expected server, then choose Trust certificate to browse it.";
-/// The recovery that browses a server whose certificate is not trusted.
-pub const TRUST_CERTIFICATE: &str = "Trust certificate";
-/// The title of an OPC UA server that needs authentication.
-pub const AUTH_REQUIRED_TITLE: &str = "Authentication required";
-/// What to do about an OPC UA server that needs authentication.
-pub const AUTH_REQUIRED_DETAIL: &str =
-    "Choose username authentication or update the saved OPC UA credentials, then browse again.";
-/// The recovery that reopens the connection's form to edit its credentials.
-pub const EDIT_CREDENTIALS: &str = "Edit credentials";
-/// The title of a security profile the server does not offer.
-pub const UNSUPPORTED_SECURITY_TITLE: &str = "Unsupported security profile";
-/// What to do about an unsupported security profile.
-pub const UNSUPPORTED_SECURITY_DETAIL: &str =
-    "Choose a security policy and mode that this OPC UA server offers.";
-/// The title of a server that could not be reached.
-pub const UNREACHABLE_TITLE: &str = "Server unreachable";
-/// What to do about a server that could not be reached.
-pub const UNREACHABLE_DETAIL: &str =
-    "Check the endpoint URL, port, and that the OPC UA server is running.";
-/// The title of a server that refused browsing.
-pub const BROWSE_DENIED_TITLE: &str = "Browse denied";
-/// Why the server refused browsing.
-pub const BROWSE_DENIED_DETAIL: &str =
-    "The server refused node browsing for the selected identity.";
-
-// ---- the ADS tag browser (design §4.3 B8 and §3.3 J40, J46, J54, J55, J57, J58 and J59;
-// specification 25 §5.4 and its lines 878-883) ----
-
-/// The ADS ports the browser suggests, each with its name (specification 25:880-881).
-pub const ADS_PORT_SUGGESTIONS: [(&str, &str); 4] = [
-    ("301", "I/O"),
-    ("501", "Motion"),
-    ("851", "PLC runtime 1"),
-    ("852", "PLC runtime 2"),
-];
-
-/// The help under `Advanced: browse another ADS port` (specification 25:880-883;
-/// `W/AdsBrowseTargetControls.tsx:120-123`).
-pub const ADS_PORT_HELP: &str = "Each ADS port is a separate server and symbol namespace. The \
-server must support Symbol Upload.";
-
-/// Why an ADS port cannot be browsed: it is not a whole number from 1 through 65,535
-/// (`parseAdsPortInput`, `W/adsTargetPort.ts:9-22`; design §3.3 J59).
-pub const ADS_PORT_RANGE: &str = "ADS port must be between 1 and 65535.";
-
-/// The `TwinCAT` administrator login that `Create route` asks for once (specification 25:387-394).
-pub const CREATE_ROUTE: &str = "Create route";
-
-/// Why `Create route` cannot run: no runtime answered to add the route on (design §3.3 J57 and
-/// specification 25 §5.4).
-pub const CREATE_ROUTE_NEEDS_RUNTIME: &str =
-    "Creating a TwinCAT route needs a running runtime. Start the runtime and try again.";
-
-/// The title of an ADS port whose server did not answer (`classifyBrowseError`,
-/// `W/browseErrorModel.ts:23-30`).
-pub const ADS_PORT_UNAVAILABLE_TITLE: &str = "ADS port unavailable";
-/// What to do about an ADS port whose server did not answer.
-pub const ADS_PORT_UNAVAILABLE_DETAIL: &str =
-    "The selected ADS server did not answer. Check the port and that this server is running, then \
-     browse again.";
-/// The title of an ADS server without Beckhoff Symbol Upload (`W/browseErrorModel.ts:31-38`).
-pub const SYMBOL_UPLOAD_UNSUPPORTED_TITLE: &str = "Symbol Upload unsupported";
-/// What to do about an ADS server without Beckhoff Symbol Upload.
-pub const SYMBOL_UPLOAD_UNSUPPORTED_DETAIL: &str =
-    "This ADS server is reachable but does not expose Beckhoff Symbol Upload. Enable symbol \
-     generation for that server or choose another ADS port.";
-/// The title of an ADS server with no symbols truST can import (`W/browseErrorModel.ts:39-46`).
-pub const NO_COMPATIBLE_SYMBOLS_TITLE: &str = "No compatible symbols";
-/// What an empty symbol table means.
-pub const NO_COMPATIBLE_SYMBOLS_DETAIL: &str =
-    "The ADS server returned an empty symbol table or no symbols that truST can import.";
-/// The title of any other ADS browse failure (`W/browseErrorModel.ts:47-53`).
-pub const ADS_BROWSE_FAILED_TITLE: &str = "ADS symbol browse failed";
-/// What an ADS browse failure means when the origin gave no message.
-pub const ADS_BROWSE_FAILED_DETAIL: &str = "ADS symbol browse failed.";
-
-/// The card's title for the ADS port `port`.
+/// What helps when a server does not offer the security of the settings.
+pub const ANOTHER_SECURITY: &str = "Choose a security that the server offers in the settings.";
+/// The security that the settings ask for and the server does not offer.
 #[must_use]
-pub fn ads_port_title(port: u16) -> String {
-    format!("ADS port {port}")
+pub fn asked_for_security(security: &str) -> String {
+    format!("The settings ask for {security}. {ANOTHER_SECURITY}")
 }
 
-/// The count of a port's tags, singular and plural (design §3.3 J58;
-/// `W/AdsMultiPortTagBrowser.tsx:279`).
+/// The security of an OPC UA connection in the words of its choices, from its `policy` and its `mode`. Settings
+/// that name none ask for none.
 #[must_use]
-pub fn tag_count(count: usize) -> String {
-    let noun = if count == 1 { "tag" } else { "tags" };
-    format!("{count} {noun}")
-}
-
-/// What an untried port says while its browse runs (`W/AdsMultiPortTagBrowser.tsx:279`).
-pub const LOADING: &str = "Loading…";
-
-/// The button that browses one more ADS port (`W/AdsMultiPortTagBrowser.tsx:310`).
-#[must_use]
-pub fn browse_port(port: u16) -> String {
-    format!("Browse port {port}")
-}
-
-/// Why a port's route is missing, in its card (`W/AdsMultiPortTagBrowser.tsx:534`).
-#[must_use]
-pub fn route_required(port: u16) -> String {
-    format!("An ADS route is required before tags can be read from port {port}.")
-}
-
-/// What the route help says when the route plan carries generated scripts (`routeWarningText`,
-/// `W/BrowseTagsPanel.tsx:154-158`; specification 25 §5.4).
-pub const ROUTE_NEEDS_ADMIN_SCRIPT: &str = "Route needs TwinCAT administrator access. Run the \
-generated route script on the TwinCAT computer, then reopen Browse.";
-
-/// What the route help says when the route plan carries no generated script.
-pub const ROUTE_NEEDS_ADMIN_CREATE: &str = "Route needs TwinCAT administrator access. Create the \
-route on the TwinCAT computer, then reopen Browse.";
-
-/// The label of the button that copies one generated route file
-/// (`W/AdsMultiPortTagBrowser.tsx:546`).
-#[must_use]
-pub fn copy_artifact(label: &str) -> String {
-    format!("Copy {label}")
-}
-
-// ---- the add action's payload did not decode ----
-
-/// Why `Add` cannot run: its payload did not name the browse request.
-pub const ADD_DID_NOT_DECODE: &str = "The action did not name the browse request.";
-/// Why `Add` cannot run: the browse request did not decode.
-#[must_use]
-pub fn add_did_not_decode(error: &str) -> String {
-    format!("The browse request did not decode: {error}")
-}
-
-// ---- the pane's chrome, search, typed port and footer. They are the words of the two panels this
-// pane replaces: `networkCanvas/webview/AdsMultiPortTagBrowser.tsx` for ADS and `BrowseTagsPanel.tsx`
-// for OPC UA, EtherCAT and the exposed globals (specification 25 §5.4). ----
-
-/// The breadcrumb above a browse pane's title (`AdsMultiPortTagBrowser.tsx:240`).
-pub const BREADCRUMB: &str = "Devices & Connections";
-/// The mark on a leaf that the project already has (`AdsMultiPortTagBrowser.tsx:212`).
-pub const ADDED_LABEL: &str = "Added";
-/// The write toggle of an ADS pane, which writes only the tags it adds (`AdsMultiPortTagBrowser.tsx:376`).
-pub const ALLOW_WRITES_NEW_TAGS: &str = "Allow writes for newly added tags";
-/// The footer button that closes an ADS pane (`AdsMultiPortTagBrowser.tsx:379`).
-pub const DONE: &str = "Done";
-/// The search box of an OPC UA, `EtherCAT` or expose pane (`BrowseTagsPanel.tsx:243`).
-pub const SEARCH_SYMBOLS: &str = "Search symbols";
-/// The search box of an ADS pane (`AdsMultiPortTagBrowser.tsx:258`).
-pub const SEARCH_TAGS: &str = "Search tags on all ADS ports";
-/// What a symbol search shows when nothing matches (`BrowseTagsPanel.tsx:298`).
-pub const NO_MATCH_SYMBOLS: &str = "No matching symbols.";
-/// What a tag search shows on a port with no match (`AdsMultiPortTagBrowser.tsx:298`).
-pub const NO_MATCH_TAGS: &str = "No matching tags on this port.";
-/// The body of a pane whose browse still runs (`BrowseTagsPanel.tsx:290`).
-pub const LOADING_SYMBOLS: &str = "Loading symbols…";
-/// The body of an ADS port card whose browse still runs (`AdsMultiPortTagBrowser.tsx:294`).
-pub const LOADING_TAGS: &str = "Loading tags…";
-/// The body of an ADS port whose tags are not loaded yet (`AdsMultiPortTagBrowser.tsx:303`).
-pub const NOT_LOADED_TAGS: &str = "Tags have not been loaded from this port yet.";
-/// The body of a pane whose origin answered an empty tree (`BrowseTagsPanel.tsx:305`).
-pub const NO_SYMBOLS_FOUND: &str = "No symbols found.";
-/// The body of an ADS port whose tree is empty (`AdsMultiPortTagBrowser.tsx:314`).
-pub const NO_TAGS_ON_PORT: &str = "This ADS port has no browsable tags.";
-/// The body of a pane whose browse failed, under its error box (`BrowseTagsPanel.tsx:288`).
-pub const RESOLVE_ERROR_ABOVE: &str = "Resolve the browse error above, then browse again.";
-/// The disclosure that shows the connection's details (`AdsMultiPortTagBrowser.tsx:249`).
-pub const CONNECTION_DETAILS: &str = "Connection details";
-/// The accessible name of a browse pane's close button (`BrowseTagsPanel.tsx:199`).
-pub const CLOSE: &str = "Close";
-/// The label of the AMS Net ID row (`AdsMultiPortTagBrowser.tsx:251`).
-pub const AMS_NET_ID: &str = "AMS Net ID";
-/// The label of the host row (`AdsMultiPortTagBrowser.tsx:252`).
-pub const HOST: &str = "Host";
-/// The AMS Net ID of a target that names none (`adsTargetPort.ts:46`).
-pub const UNKNOWN_AMS_NET_ID: &str = "Unknown AMS Net ID";
-/// The host of a target that names none (`AdsMultiPortTagBrowser.tsx:518`).
-pub const UNKNOWN_HOST: &str = "Unknown";
-/// The toggle that shows the typed port (`AdsMultiPortTagBrowser.tsx:328`).
-pub const PORT_INPUT_SHOW: &str = "Advanced: browse another ADS port";
-/// The toggle that hides the typed port (`AdsMultiPortTagBrowser.tsx:328`).
-pub const PORT_INPUT_HIDE: &str = "Hide advanced";
-/// The label of the typed port's field (`AdsMultiPortTagBrowser.tsx:333`).
-pub const PORT_INPUT_LABEL: &str = "ADS port";
-/// The placeholder of the typed port's field (`AdsMultiPortTagBrowser.tsx:341`).
-pub const PORT_INPUT_PLACEHOLDER: &str = "851";
-/// The button that browses the typed port (`AdsMultiPortTagBrowser.tsx:361`).
-pub const BROWSE_THIS_PORT: &str = "Browse this port";
-/// Why the typed port cannot be browsed yet: the old button was disabled while a browse ran
-/// (`AdsMultiPortTagBrowser.tsx:351`).
-pub const PORT_WAIT: &str = "Wait for the current browse to finish.";
-/// Why a typed ADS port is refused: it is not a whole number (`adsTargetPort.ts:15`).
-pub const ENTER_WHOLE_PORT: &str = "Enter a whole-number ADS port from 1 to 65535.";
-/// What an ADS import that changed tags says about the runtime (`AdsMultiPortTagBrowser.tsx:559`).
-pub const ADS_RESTART: &str = "Start or restart the simulator to use the new tags.";
-
-// ---- the connection inspector's browse entry (`W/browseActions.ts:18-35`) and the tooltip and
-// accessible name of a browse leaf ----
-
-/// The inspector's entry to the ADS tag browser (`W/browseActions.ts:21`).
-pub const ENTRY_TAGS: &str = "Manage tags";
-/// The inspector's entry to the `EtherCAT` channel browser (`W/browseActions.ts:23`).
-pub const ENTRY_CHANNELS: &str = "Browse channels";
-/// The inspector's entry to the OPC UA node browser (`W/browseActions.ts:27`).
-pub const ENTRY_NODES: &str = "Browse nodes";
-/// The inspector's entry to the picker of the globals a server exposes (`W/browseActions.ts:31`).
-pub const ENTRY_GLOBALS: &str = "Choose globals";
-/// The tooltip of a leaf's access, such as `read/write`; `{access}` stands for the access word.
-pub const ACCESS_TOOLTIP: &str = "{access} on the device";
-/// The accessible name of a leaf's Added mark; `{path}` stands for the leaf's path.
-pub const ADDED_ARIA_LABEL: &str = "Already added: {path}";
-
-/// The text of `Add` with the number of ticked symbols: `{count}` stands for the number, which the
-/// webview fills in while it is non-zero (`BrowseTagsPanel.tsx:347`).
-#[must_use]
-pub fn add_with_count(label: &str) -> String {
-    format!("{label} ({{count}})")
-}
-
-/// The accessible name of a leaf's tick box (`BrowseTagsPanel.tsx:167`,
-/// `AdsMultiPortTagBrowser.tsx:200`).
-#[must_use]
-pub fn select_label(path: &str) -> String {
-    format!("Select {path}")
-}
-
-/// The ADS port summary line (`AdsMultiPortTagBrowser.tsx:149-151`): the responding ports when the
-/// target reports any, else the count of the ports shown.
-#[must_use]
-pub fn port_summary(responding: &[u16], ports: usize) -> String {
-    if responding.is_empty() {
-        let noun = if ports == 1 { "port" } else { "ports" };
-        return format!("{ports} ADS {noun}");
-    }
-    let noun = if responding.len() == 1 {
-        "port"
-    } else {
-        "ports"
+pub fn opcua_security(policy: Option<&str>, mode: Option<&str>) -> String {
+    let policy = match policy {
+        Some("basic256sha256") => "Basic256Sha256",
+        Some("aes128sha256rsaoaep") => "Aes128-Sha256-RsaOaep",
+        _ => return "a connection without encryption".to_owned(),
     };
-    let list = responding
-        .iter()
-        .map(u16::to_string)
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!("{} responding ADS {noun}: {list}", responding.len())
+    match mode {
+        Some("sign_and_encrypt") => format!("{policy} with signed and encrypted messages"),
+        Some("sign") => format!("{policy} with signed messages"),
+        _ => format!("{policy} with messages that are not protected"),
+    }
+}
+
+/// An error with its title, what helps, and whether the settings of the device are the place.
+#[must_use]
+pub fn problem(code: &str, device: &str) -> Option<(String, &'static str)> {
+    let device = if device.is_empty() {
+        "The device"
+    } else {
+        device
+    };
+    Some(match code {
+        "cert_untrusted" => (
+            format!("{device} is not trusted yet"),
+            "Is it the server that you expect? Trust it once, and truST recognises it from now on.",
+        ),
+        "client_cert_refused" => (
+            format!("{device} does not accept truST yet"),
+            super::connections::LET_TRUST_IN,
+        ),
+        "auth_required" => (
+            format!("{device} asks for a login"),
+            "Sign in with a user that may read its variables.",
+        ),
+        "unsupported_security_profile" => (
+            format!("{device} does not offer this security"),
+            ANOTHER_SECURITY,
+        ),
+        "endpoint_unreachable" => (
+            format!("{device} does not answer"),
+            "Check that it is switched on, that its address is right and that both are on the same \
+             network.",
+        ),
+        "browse_denied" => (
+            format!("{device} does not show its variables"),
+            "It refuses to list them for this user. Sign in with one that may see them.",
+        ),
+        "ads_port_unavailable" => (
+            "This port does not answer".to_owned(),
+            "Check that its program runs on the controller, then read it again.",
+        ),
+        "symbol_upload_unsupported" => (
+            "This port does not list its variables".to_owned(),
+            "Turn on the symbols of this program in TwinCAT, or choose another port.",
+        ),
+        "empty_symbol_table" => (
+            "This port has no variables that truST can read".to_owned(),
+            "Choose another port of the controller.",
+        ),
+        _ => return None,
+    })
+}
+/// The certificate of a server that nobody trusted yet.
+#[must_use]
+pub fn certificate(sum: &str) -> String {
+    format!("Its certificate: {}", super::story::fingerprint(sum))
+}
+/// What lets truST into a server that does not know its certificate, by the name and the
+/// thumbprint that the server's list shows.
+#[must_use]
+pub fn let_trust_in(name: &str, thumbprint: &str) -> String {
+    format!(
+        "{} Its name is \u{201c}{name}\u{201d}, its thumbprint {}.",
+        super::connections::LET_TRUST_IN,
+        super::story::fingerprint(thumbprint)
+    )
+}
+/// The name that the saved certificate suggests.
+pub const CERTIFICATE_FILE: &str = "trust-opcua-client.der";
+pub const LOGIN_INCOMPLETE: &str = "Enter the user name and the password.";
+pub const LOGIN_REFUSED: &str = "It did not take this login. Check the user name and the password.";
+pub const USER_NAME: &str = "User name";
+pub const PASSWORD: &str = "Password";
+#[must_use]
+pub fn enter(label: &str) -> String {
+    format!("Enter the {}.", label.to_lowercase())
+}
+/// The login that the project has does not open the server.
+pub const SAVED_LOGIN_REFUSED: &str =
+    "The saved login does not open it. Change it in the settings.";
+
+// ---- a server or a controller by its address ----
+
+#[must_use]
+pub fn by_address(protocol: &str) -> (&'static str, &'static str) {
+    if protocol == "ads" {
+        (
+            "192.168.0.10",
+            "The address of the TwinCAT controller. truST asks it for its variables.",
+        )
+    } else {
+        (
+            "192.168.0.10:4840",
+            "The address of the OPC UA server. truST asks it for its variables.",
+        )
+    }
+}
+pub const ADDRESS: &str = "Address";
+pub const ENTER_ADDRESS: &str = "Enter the address.";
+/// What a `TwinCAT` controller is known by among others, which it tells itself unless something is in between.
+pub const NET_ID: &str = "AMS Net ID";
+pub const NET_ID_EXAMPLE: &str = "5.23.91.12.1.1";
+pub const NET_ID_HELP: &str =
+    "The controller tells it by itself. Enter it only when it does not: on the \
+controller, the TwinCAT symbol in the task bar shows it under About TwinCAT.";
+/// A controller did not answer when it was asked for it.
+pub const ENTER_NET_ID: &str =
+    "If the address is right, the controller does not tell its AMS Net ID. Enter it here.";
+pub const NET_ID_FORM: &str =
+    "An AMS Net ID is six numbers with dots between them, such as 5.23.91.12.1.1.";
+/// Why a question comes before the first variables of a controller on another computer.
+pub const ADS_IS_OPEN: &str =
+    "The protocol of TwinCAT has no encryption. Others on the network can read \
+and change these values.";
+#[must_use]
+pub fn no_server(protocol: &str, address: &str) -> String {
+    let what = if protocol == "ads" {
+        "No TwinCAT controller"
+    } else {
+        "No OPC UA server"
+    };
+    format!("{what} answers at {address}. Check the address and that it is switched on.")
+}
+
+// ---- the ports and the route of a TwinCAT controller ----
+
+/// The ports that a controller usually has, each with what runs there.
+pub const PORTS: [(u16, &str); 4] = [
+    (301, "I/O"),
+    (501, "Motion"),
+    (851, "PLC 1"),
+    (852, "PLC 2"),
+];
+#[must_use]
+pub fn port_title(port: u16) -> String {
+    PORTS.iter().find(|(known, _)| *known == port).map_or_else(
+        || format!("Port {port}"),
+        |(_, name)| format!("{name} (port {port})"),
+    )
+}
+#[must_use]
+pub fn count(count: usize) -> String {
+    if count == 1 {
+        "1 variable".to_owned()
+    } else {
+        format!("{count} variables")
+    }
+}
+pub const ANOTHER_PORT: &str = "Another port";
+pub const PORT: &str = "ADS port";
+pub const PORT_HELP: &str = "Each port of a TwinCAT controller has variables of its own.";
+pub const ADS_PORT_RANGE: &str = "A port is a whole number from 1 to 65535.";
+/// The name of a controller that says none.
+pub const ADS_DEVICE: &str = "TwinCAT";
+
+/// A controller that has no route to the computer that runs the program of `runtime`.
+#[must_use]
+pub fn no_route(runtime: &str) -> String {
+    format!("The controller does not know {} yet", computer_of(runtime))
+}
+/// The computer that runs the program of `runtime`: this one for the simulator, and where there is none yet.
+#[must_use]
+pub fn computer_of(runtime: &str) -> String {
+    if runtime.is_empty() || runtime == super::graph::SIMULATOR {
+        "this computer".to_owned()
+    } else {
+        format!("the computer of {}", super::spoken(runtime))
+    }
+}
+/// The controller itself, among the two ends of a route.
+pub const CONTROLLER: &str = "The controller";
+pub const ROUTE_HELP: &str = "A TwinCAT controller answers only computers that it has a route to. \
+Sign in as its administrator once, and truST creates the route.";
+pub const ADMINISTRATOR: &str = "Administrator";
+/// The route to the computer of `runtime` is there.
+#[must_use]
+pub fn route_created(runtime: &str) -> String {
+    format!("The controller knows {} now.", computer_of(runtime))
+}
+pub const ROUTE_NEEDS_LOGIN: &str = "Enter the login of the controller's administrator.";
+pub const ROUTE_NEEDS_TARGET: &str = "Read the port again first, then create the route.";
+pub const ROUTE_BY_HAND: &str = "Create it on the controller instead";
+/// The button that copies a file which creates the route, by the file's kind.
+#[must_use]
+pub fn copy_route(kind: &str) -> Option<&'static str> {
+    match kind {
+        "powershell" => Some(super::buttons::COPY_SCRIPT),
+        "static_routes_xml" => Some(super::buttons::COPY_ROUTE_ENTRY),
+        _ => None,
+    }
 }

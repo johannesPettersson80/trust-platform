@@ -236,12 +236,12 @@ async function readModelSurface(session: RenderedPlantSession): Promise<any> {
 }
 
 async function saveAndReopenPlant(session: RenderedPlantSession): Promise<void> {
-  const clicked = await session.inner("var panel=d.querySelector('aside[aria-label=\"Plant properties\"]');var save=panel&&[...panel.querySelectorAll('button')].find((button)=>(button.textContent||'').trim()==='Save');if(!save||save.disabled)return 'NOT_READY';save.click();return 'SAVED';");
+  const clicked = await session.inner("var panel=d.querySelector('.plant-window');var save=panel&&[...panel.querySelectorAll('button')].find((button)=>(button.textContent||'').trim()==='Save');if(!save||save.disabled)return 'NOT_READY';save.click();return 'SAVED';");
   assert.strictEqual(clicked, "SAVED", "the valid Piecewise linear route should be ready for a real save");
-  await pollValue("saved Piecewise linear draft to close", () => session.inner("return d.querySelector('aside[aria-label=\"Plant properties\"]')?'OPEN':'CLOSED';"), (value) => value === "CLOSED", 20_000);
-  await pollValue("persisted Piecewise linear node to reopen", () => session.inner("var node=[...d.querySelectorAll('.react-flow__node')].find((candidate)=>(candidate.textContent||'').includes('New simulated plant')&&!(candidate.textContent||'').includes('DRAFT'));if(!node)return 'WAIT';node.dispatchEvent(new node.ownerDocument.defaultView.MouseEvent('click',{bubbles:true}));return 'CLICKED';"), (value) => value === "CLICKED", 20_000);
+  await pollValue("saved Piecewise linear draft to close", () => session.inner("return d.querySelector('.plant-window')?'OPEN':'CLOSED';"), (value) => value === "CLOSED", 20_000);
+  await pollValue("persisted Piecewise linear node to reopen", () => session.inner("var node=[...d.querySelectorAll('.card .cover')].find((candidate)=>(candidate.closest('.card').textContent||'').includes('New simulated plant'));if(!node)return 'WAIT';node.dispatchEvent(new node.ownerDocument.defaultView.MouseEvent('click',{bubbles:true}));return 'CLICKED';"), (value) => value === "CLICKED", 20_000);
   await pressConfigurePlant(session.inner);
-  await pollValue("persisted Piecewise linear editor", () => session.inner("var panel=d.querySelector('aside[aria-label=\"Plant properties\"]');return (panel?.textContent||'').includes('Configure plant')?'OPEN':'WAIT';"), (value) => value === "OPEN", 20_000);
+  await pollValue("persisted Piecewise linear editor", () => session.inner("var panel=d.querySelector('.plant-window');return panel&&panel.querySelector('select[name=plant-model]')?'OPEN':'WAIT';"), (value) => value === "OPEN", 20_000);
 }
 
 async function captureModelEvidence(session: RenderedPlantSession, route: ModelRoute): Promise<void> {
@@ -249,7 +249,7 @@ async function captureModelEvidence(session: RenderedPlantSession, route: ModelR
   const selected = process.env.TRUST_PLANT_RENDERED_CAPTURE_MODEL;
   if (!base || selected && selected !== route.kind) return;
   const screenshot = selected ? base : base.replace(/\.png$/i, `-${route.kind}.png`);
-  const surface = JSON.parse(await session.inner("var panel=d.querySelector('[data-plant-layout=main-canvas]');var model=d.querySelector('[data-plant-setup-section=model-behavior]');if(panel)panel.scrollTop=0;var rect=panel?.getBoundingClientRect();var diagram=model?.querySelector('[data-plant-model-diagram]');var diagramRect=diagram?.getBoundingClientRect();return JSON.stringify({clientWidth:panel?.clientWidth,scrollWidth:panel?.scrollWidth,overflowX:Boolean(panel&&panel.scrollWidth>panel.clientWidth+1),panel:{left:rect&&Math.round(rect.left),right:rect&&Math.round(rect.right)},diagram:{left:diagramRect&&Math.round(diagramRect.left),right:diagramRect&&Math.round(diagramRect.right),width:diagramRect&&Math.round(diagramRect.width)}});"));
+  const surface = JSON.parse(await session.inner("var panel=d.querySelector('.plant-window');var model=d.querySelector('[data-plant-setup-section=model-behavior]');if(panel)panel.scrollTop=0;var rect=panel?.getBoundingClientRect();var diagram=model?.querySelector('[data-plant-model-diagram]');var diagramRect=diagram?.getBoundingClientRect();return JSON.stringify({clientWidth:panel?.clientWidth,scrollWidth:panel?.scrollWidth,overflowX:Boolean(panel&&panel.scrollWidth>panel.clientWidth+1),panel:{left:rect&&Math.round(rect.left),right:rect&&Math.round(rect.right)},diagram:{left:diagramRect&&Math.round(diagramRect.left),right:diagramRect&&Math.round(diagramRect.right),width:diagramRect&&Math.round(diagramRect.width)}});"));
   assert.strictEqual(surface.overflowX, false, `${route.name} model route must not overflow horizontally: ${JSON.stringify(surface)}`);
   await sleep(250);
   captureRenderedWorkbench(screenshot);

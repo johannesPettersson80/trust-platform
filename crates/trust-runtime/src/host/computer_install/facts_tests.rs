@@ -12,7 +12,7 @@ fn answer(arch: &str, bits: &str, glibc: &str, cpu: &str, systemd: bool, free: [
         .map(|kib| format!("/dev/mmcblk1p1 3500000 2500000 {kib} 76% /\n"))
         .collect();
     format!(
-        "@arch\n{arch}\n@bits\n{bits}\n@glibc\n{glibc}\n@cpu\n{cpu}\n@systemd\n{systemd}@os\n\
+        "@system\nLinux\n@arch\n{arch}\n@bits\n{bits}\n@glibc\n{glibc}\n@cpu\n{cpu}\n@systemd\n{systemd}@os\n\
          PRETTY_NAME=\"Debian GNU/Linux 12 (bookworm)\"\nNAME=\"Debian GNU/Linux\"\n@uid\n1000\n\
          @home\n/home/debian\n@free\n{df}@end\n"
     )
@@ -60,8 +60,8 @@ fn an_armv7_cpu_with_16_double_registers_is_refused() {
     assert_eq!(
         platform_of(&answer("armv7l", "32", "glibc 2.36", D16_CPU, true, PLENTY)),
         Err(String::from(
-            "this computer's CPU has 16 double-precision registers; truST's ARMv7 runtime needs \
-             the 32 of VFPv3-D32"
+            "This computer's processor has 16 double-precision registers, and truST needs 32 \
+             (VFPv3-D32). Use a computer with a newer processor."
         ))
     );
 }
@@ -98,8 +98,8 @@ fn x86_64_takes_x64_unless_its_programs_are_32_bit() {
     assert_eq!(
         platform_of(&answer("x86_64", "32", "glibc 2.39", flags, true, PLENTY)),
         Err(String::from(
-            "this computer's CPU is x86_64 with 32-bit programs; truST runs on x86-64, 64-bit \
-             ARM and 32-bit ARMv7"
+            "truST does not run on this computer's processor (x86_64 with 32-bit programs). It \
+             runs on x86-64, 64-bit ARM and 32-bit ARMv7."
         ))
     );
 }
@@ -110,7 +110,8 @@ fn another_cpu_is_refused_by_its_uname_name() {
     assert_eq!(
         platform_of(&answer("riscv64", "64", "glibc 2.36", "", true, PLENTY)),
         Err(String::from(
-            "this computer's CPU is riscv64; truST runs on x86-64, 64-bit ARM and 32-bit ARMv7"
+            "truST does not run on this computer's processor (riscv64). It runs on x86-64, 64-bit \
+             ARM and 32-bit ARMv7."
         ))
     );
 }
@@ -122,13 +123,15 @@ fn glibc_older_than_2_28_is_refused_with_its_version() {
     assert_eq!(
         platform_of(&answer("x86_64", "64", "glibc 2.24", "", true, PLENTY)),
         Err(String::from(
-            "this computer has glibc 2.24; truST needs 2.28 or newer"
+            "This computer's Linux is too old: it has glibc 2.24, and truST needs 2.28 or newer. \
+             Update it, for example to Debian 10, Ubuntu 20.04 or a later one."
         ))
     );
     assert_eq!(
         platform_of(&answer("x86_64", "64", "glibc 2.9", "", true, PLENTY)),
         Err(String::from(
-            "this computer has glibc 2.9; truST needs 2.28 or newer"
+            "This computer's Linux is too old: it has glibc 2.9, and truST needs 2.28 or newer. \
+             Update it, for example to Debian 10, Ubuntu 20.04 or a later one."
         ))
     );
     assert_eq!(
@@ -143,7 +146,8 @@ fn a_computer_without_glibc_is_refused() {
     assert_eq!(
         platform_of(&answer("x86_64", "64", "", "", true, PLENTY)),
         Err(String::from(
-            "this computer has no glibc; truST needs glibc 2.28 or newer"
+            "This computer's Linux has no glibc, which truST needs. Use a Linux that has it, such \
+             as Debian or Ubuntu."
         ))
     );
 }
@@ -153,7 +157,8 @@ fn a_computer_without_systemd_is_refused() {
     assert_eq!(
         platform_of(&answer("x86_64", "64", "glibc 2.36", "", false, PLENTY)),
         Err(String::from(
-            "this computer does not run systemd; truST's service needs it"
+            "This computer's Linux does not run systemd, which starts truST and keeps it running. \
+             Use a Linux with systemd, such as Debian or Ubuntu."
         ))
     );
 }
@@ -173,7 +178,8 @@ fn too_little_space_is_refused_with_the_folder_and_both_numbers() {
             [262_143, 819_200, 819_200]
         )),
         Err(String::from(
-            "this computer has 255 MiB free under /opt; truST needs 256 MiB there"
+            "This computer has 255 MiB free under /opt, and truST needs 256 MiB there. \
+             Make room, then try again."
         ))
     );
     assert_eq!(
@@ -186,7 +192,8 @@ fn too_little_space_is_refused_with_the_folder_and_both_numbers() {
             [262_144, 63 * 1024, 819_200]
         )),
         Err(String::from(
-            "this computer has 63 MiB free under /var; truST needs 64 MiB there"
+            "This computer has 63 MiB free under /var, and truST needs 64 MiB there. \
+             Make room, then try again."
         ))
     );
     assert_eq!(
@@ -199,7 +206,8 @@ fn too_little_space_is_refused_with_the_folder_and_both_numbers() {
             [262_144, 64 * 1024, 127 * 1024]
         )),
         Err(String::from(
-            "this computer has 127 MiB free under /home/debian; truST needs 128 MiB there"
+            "This computer has 127 MiB free under /home/debian, and truST needs 128 MiB there. \
+             Make room, then try again."
         ))
     );
     assert_eq!(
@@ -229,14 +237,15 @@ fn the_first_reason_that_applies_is_given() {
             [0, 0, 0]
         )),
         Err(String::from(
-            "this computer's CPU has 16 double-precision registers; truST's ARMv7 runtime needs \
-             the 32 of VFPv3-D32"
+            "This computer's processor has 16 double-precision registers, and truST needs 32 \
+             (VFPv3-D32). Use a computer with a newer processor."
         ))
     );
     assert_eq!(
         platform_of(&answer("x86_64", "64", "glibc 2.24", "", false, [0, 0, 0])),
         Err(String::from(
-            "this computer has glibc 2.24; truST needs 2.28 or newer"
+            "This computer's Linux is too old: it has glibc 2.24, and truST needs 2.28 or newer. \
+             Update it, for example to Debian 10, Ubuntu 20.04 or a later one."
         ))
     );
 }
@@ -245,12 +254,52 @@ fn the_first_reason_that_applies_is_given() {
 fn an_answer_without_its_architecture_is_no_answer() {
     // An answer cut short says what is missing instead of judging a computer it did not read.
     assert_eq!(
-        Facts::parse("@bits\n64\n@end\n"),
-        Err(String::from("the computer did not answer its architecture"))
+        Facts::parse("@system\nLinux\n@bits\n64\n@end\n"),
+        Err(String::from(
+            "The computer did not say its architecture. Try again."
+        ))
+    );
+    assert_eq!(
+        Facts::parse("@arch\nx86_64\n@end\n"),
+        Err(String::from(
+            "The computer did not say its system. Try again."
+        ))
     );
     let without_free =
         answer("x86_64", "64", "glibc 2.36", "", true, PLENTY).replace("@free\n", "@free-gone\n");
     assert!(Facts::parse(&without_free).is_err());
+}
+
+#[test]
+fn a_computer_that_is_not_linux_is_refused_with_what_to_do_instead() {
+    // TARGET-11: a Windows or macOS computer is installed with the release's own installer, and is
+    // then added by its address. The user reads that, whatever else the computer answered, and not
+    // that a section is missing. Catches a check that judges the processor first, or a reason
+    // without a next step.
+    let on = |system: &str| Facts::parse(&format!("@system\n{system}\n@arch\narm64\n@end\n"));
+    for (system, computer) in [
+        ("Darwin", "a Mac"),
+        ("MINGW64_NT-10.0-22631", "a Windows computer"),
+        ("MSYS_NT-10.0", "a Windows computer"),
+        ("CYGWIN_NT-10.0", "a Windows computer"),
+        ("OpenSSH_for_Windows_9.5", "a Windows computer"),
+    ] {
+        assert_eq!(
+            on(system),
+            Err(format!(
+                "This is {computer}, and truST can install itself from here only on Linux. \
+                 Install truST on that computer itself and start your runtime there. Then add it \
+                 here by its address."
+            )),
+            "{system}"
+        );
+    }
+    assert_eq!(
+        on("FreeBSD"),
+        Err(String::from(
+            "This computer runs FreeBSD. truST runs on Linux, Windows and macOS, and on chips."
+        ))
+    );
 }
 
 #[test]

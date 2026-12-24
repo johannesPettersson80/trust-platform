@@ -15,27 +15,20 @@ to install.
   in the project's configuration files.
 - **Native execution.** Structured Text compiles through Rust into native code. The extension
   carries the compiler toolchain of its platform (`rustc`, `rust-lld`, the target libraries and the
-  PLC program library), and the first build installs it: no download and no Rust installation of
-  your own, offline too.
+  PLC program library) and installs it when you open a project: no download and no Rust installation
+  of your own, offline too.
 - **Run and debug.** Run on the built-in simulator or on a runtime, with breakpoints, stepping, call
   stack and variables on the compiled program. Values update beside the source while the PLC runs.
   Set a breakpoint with **F9** or a click in the gutter to inspect the paused frame. **Stop** ends
   the selected simulation. **Live Values** reads, writes and forces inputs, outputs and memory.
   The truST pane's **…** menu offers **Warm Restart** to keep retained values and **Cold Restart**
   to reset them. Both ask for confirmation.
-- **Install on a computer.** In **Devices & Connections**, choose **Search for devices**.
-  Existing runtimes appear automatically. Choose **Add host** to keep a discovered
-  computer. For manual setup, choose **Edit** and click **+** inside its empty
-  runtime slot. **Install a runtime** uses that computer’s SSH address. The plus
-  inside **This computer** creates a local program. For a board running truST,
-  choose **Connect…** on its preview and confirm the USB port.
-  Click **+** inside a program to see its supported connections. The menu names the
-  program and its computer. You can edit a stopped local program or test a connection
-  on a remote controller while another program stays selected for Run.
-  Control paths are labelled separately from Mesh and device connections.
-  You can update or remove the installation from VS Code.
+- **Install on a computer or a chip.** In **Devices & Connections**, choose **Search for devices**,
+  then **Install truST** on what it finds. The canvas shows each step, and the runtime
+  stands there when it is done. This works for Linux computers over SSH and for the ESP32-C6 on USB.
+  You can update or remove truST from VS Code too.
 - **Connect to a controller.** Use the plug beside **Target** or choose **Connect** in
-  the runtime inspector. Both views share one connection. **Live Values** works without
+  the runtime's panel. Both share one connection. **Live Values** works without
   a debugger. Choose **Debug** to attach and **End Debug** to keep monitoring.
   If the controller is empty, **Download** a program before pressing **Start**.
   On controllers that stay connected when stopped, either view can start or stop the
@@ -45,21 +38,23 @@ to install.
 - **HMI Builder.** Design operator screens with drag and drop, stored as TOML pages that diff and
   review like code. The runtime serves them at `/hmi`, with trends and alarms. The display fits a
   phone, and a link or a QR code on the machine opens a page or a piece of equipment directly.
-- **Devices & Connections.** Find and configure Modbus TCP, MQTT with Sparkplug B, OPC UA, Beckhoff
-  ADS, EtherCAT and GPIO devices, and the runtimes of a project.
-  On a discovered ADS device, **Choose tags** opens the picker. Selecting
-  the first tag on a port creates its connection. Use **Manage tags** to edit it.
+- **Devices & Connections.** One canvas shows your computers and chips, the runtimes on them and
+  their devices, and says in plain words what works and what to do when something does not. Search
+  finds equipment on the network and on USB. Add Modbus TCP, MQTT with Sparkplug B, OPC UA, Beckhoff
+  ADS, Siemens S7, EtherNet/IP, EtherCAT, CAN and GPIO devices, choose their variables, and change
+  every setting of the project without opening a file.
 - **Other PLCs and sockets.** The runtime talks to Siemens S7-300, S7-400, S7-1200 and S7-1500 CPUs
   over S7 communication and to Logix controllers over EtherNet/IP, both tested against simulated
   controllers so far. The program opens TCP and UDP connections of its own with `Comm.TcpClient`,
   `Comm.TcpServer` and `Comm.UdpSocket`, and Devices & Connections shows each TCP connection's
-  traffic and latest error with its cause.
+  traffic and latest error with its cause, and saves the traffic for Wireshark.
 - **Tests and interchange.** Structured Text tests in the Testing view and through CodeLens,
   PLCopen XML import and export, and visual editors for ladder, SFC, Blockly and statecharts that
   keep a Structured Text companion.
 - **Libraries and existing code.** OSCAT, PLCopen Motion and truST's control, plant, alarm, HMI and
   communication libraries from **truST: Open Libraries**, and vendor profiles that read the
-  Structured Text of CODESYS and TwinCAT, Siemens SCL and Mitsubishi GX Works3. CODESYS socket code
+  Structured Text of CODESYS and TwinCAT, Siemens SCL and Mitsubishi GX Works3. A library can also
+  bring Rust code for its blocks, which is compiled into the program that uses them. CODESYS socket code
   (`SysSocket`) with non-blocking sockets builds and runs unchanged, within the
   [limits of the library](https://johannespettersson80.github.io/trust-platform/develop/libraries/comm/#syssocket-codesys).
   The language server and simulator recognize mixed-case
@@ -76,13 +71,15 @@ to install.
 
 1. Run **truST: Create Project** from the Command Palette (`Ctrl+Shift+P`), or press **Start from
    example** in the truST side panel.
-2. Press **Start** on the Run card. The first build installs the compiler toolchain, then the
-   program runs on the simulator.
+2. Press **Start** on the Run card. The program runs on the simulator. The extension prepares its
+   compiler when the project opens, once for each version.
 3. Open **Live Values** to watch and force the I/O, set a breakpoint, and step through the scan.
 4. Open **Control Studio** to tune a loop, or run **truST: New HMI Screen** to design an operator
    screen.
 
 ![The debugger stepping through a compiled program, with its locals and call stack](https://raw.githubusercontent.com/johannesPettersson80/trust-platform/main/docs/public/assets/images/readme/debugger.png)
+
+![Devices & Connections: a computer with the Simulator and two running runtimes, each connected to a device of its own and both to one MQTT broker](https://raw.githubusercontent.com/johannesPettersson80/trust-platform/main/docs/public/assets/images/readme/devices-and-connections.png)
 
 ![An operator opens the LIC-101 faceplate of the hmi_equipment example at /hmi and raises its setpoint; the level follows](https://raw.githubusercontent.com/johannesPettersson80/trust-platform/main/docs/public/assets/images/readme/hmi-operation.gif)
 
@@ -96,7 +93,7 @@ to install.
 | **truST: Open Live Values** | Shows and forces the program's I/O and memory. |
 | **truST: Open Control Studio** | Identifies, tunes, validates and applies controllers. |
 | **truST: Open Devices & Connections** | Finds and configures devices, runtimes and connections. |
-| **truST: Install truST on a Computer over SSH…** | Installs truST on a Linux computer and adds its runtime to Devices & Connections. |
+| **truST: Install truST on a Computer over SSH…** | Opens Devices & Connections to install truST on a Linux computer. |
 | **truST: New HMI Screen** | Adds an operator screen to the project. |
 | **truST: Import PLCopen XML** / **truST: Export PLCopen XML** | Exchanges projects with other PLC tools. |
 | **truST: Run All Tests** | Runs the project's Structured Text tests. |

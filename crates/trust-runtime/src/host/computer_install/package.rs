@@ -34,13 +34,16 @@ pub fn packages_folder(data_folder: &Path, version: &str) -> PathBuf {
 /// A package whose sum differs from the release's, in TARGET-11's words.
 #[must_use]
 pub fn mismatch_message(package: &str, sum: &str, listed: &str) -> String {
-    format!("{package} has the SHA-256 {sum}; the release lists {listed}")
+    format!(
+        "The package {package} is not the one of the release: its SHA-256 is {sum}, and the \
+         release lists {listed}. Try again."
+    )
 }
 
 /// A release whose sums list no package for the platform, in TARGET-11's words.
 #[must_use]
 pub fn not_listed_message(version: &str, package: &str) -> String {
-    format!("the release v{version} lists no {package}")
+    format!("The release of truST {version} has no package {package} for this computer.")
 }
 
 /// The package that `--from` names: the one of `platform`, the platform of `computer`, which
@@ -62,7 +65,9 @@ pub fn from_file(
         .map(|file_name| file_name.to_string_lossy().into_owned())
         .unwrap_or_default();
     if file_name != name {
-        return Err(format!("{computer} needs {name}, not {file_name}"));
+        return Err(format!(
+            "{computer} needs the package {name}, not {file_name}."
+        ));
     }
     let sums_file = file.with_file_name(SUMS);
     let sums = std::fs::read_to_string(&sums_file)

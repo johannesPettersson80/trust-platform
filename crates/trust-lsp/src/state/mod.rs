@@ -154,7 +154,7 @@ pub struct ServerState {
     nested_projects: RwLock<FxHashMap<Url, Vec<Url>>>,
     /// Telemetry collector (opt-in).
     telemetry: TelemetryCollector,
-    /// The Devices & Connections panel engine (design §1.4.1): the five `trust-lsp.devices*`
+    /// The Devices & Connections panel engine: the five `trust-lsp.devices*`
     /// commands answer through it.
     pub devices: Arc<DevicesEngine>,
     /// Limits concurrency for background workspace scans.

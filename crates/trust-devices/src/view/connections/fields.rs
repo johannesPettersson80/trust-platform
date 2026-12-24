@@ -1,20 +1,22 @@
 //! The summary of a connection's settings (specification 25 §5.2, §5.4 and §5.9): one row for
 //! each field of the protocol's catalog entry that the protocol's summary shows and that its
-//! `visible_when` does not hide, under its product label, with lists, points and allowed clients
-//! in words. A secret field says only whether it is set, and a key that names a secret is left
-//! out of every list.
+//! `visible_when` does not hide, under the label of its form, with choices, lists, points and allowed
+//! clients in words. What the form keeps under `More settings` is told only when it is not as usual. A
+//! secret field says only whether it is set, and a key that names a secret is left out of every list.
 
 use serde_json::{Map, Value};
+use trust_runtime::bundle_builder::io_variables::{bus_channels, modbus_values};
+use trust_runtime::io::params_toml;
 
 use super::{row, servers};
 use crate::panes::forms::{self, CatalogField, CatalogProtocol};
 use crate::texts::connections as texts;
-use crate::texts::graph;
+use crate::topology::Endpoint;
+use crate::view::states;
 use crate::view::types::Row;
 
 /// The fields that the ADS server's summary shows (specification 25 §5.4).
-const ADS_SERVER_SUMMARY: [&str; 10] = [
-    "enabled",
+const ADS_SERVER_SUMMARY: [&str; 9] = [
     "listen",
     "ams_net_id",
     "ads_port",
@@ -27,8 +29,7 @@ const ADS_SERVER_SUMMARY: [&str; 10] = [
 ];
 
 /// The fields that the OPC UA server's summary shows.
-const OPCUA_SERVER_SUMMARY: [&str; 8] = [
-    "enabled",
+const OPCUA_SERVER_SUMMARY: [&str; 7] = [
     "listen",
     "endpoint_path",
     "namespace_uri",
@@ -49,17 +50,33 @@ fn value_of<'a>(field: &'a CatalogField, params: Option<&'a Value>) -> Option<&'
         .or(Some(&field.default))
 }
 
+/// Whether the program stops when the device fails, as its setting `on_error` says.
+pub(super) fn stops_the_program(endpoint: &Endpoint, schema: Option<&CatalogProtocol>) -> bool {
+    endpoint.health == "error"
+        && schema
+            .and_then(|schema| schema.field("on_error"))
+            .and_then(|field| value_of(field, endpoint.params.as_ref()))
+            .is_some_and(|policy| policy == "fault")
+}
+
 /// Whether the summary of `protocol` shows the field `field`: the servers show their allowlists,
-/// every other protocol all its fields.
+/// every other protocol all its fields. A connection that is turned off says so in its state.
 pub(super) fn summary_fields(protocol: &str, field: &str) -> bool {
     match protocol {
+        _ if field == "enabled" => false,
         "ads_server" => ADS_SERVER_SUMMARY.contains(&field),
         "opcua" => OPCUA_SERVER_SUMMARY.contains(&field),
         _ => true,
     }
 }
 
-/// The rows of the settings: each shown field with a value, under its product label.
+/// Whether the summary shows the field also while it is as usual, though the form keeps it under `More
+/// settings`: how many channels of a bus the program gets (specification 25 §5.4).
+fn always_told(protocol: &str, field: &str) -> bool {
+    (protocol, field) == ("ethercat", "selected_channels")
+}
+
+/// The rows of the settings: each shown field with a value, under the label of its form.
 pub(super) fn summary_rows(
     protocol: &str,
     schema: &CatalogProtocol,
@@ -71,114 +88,41 @@ pub(super) fn summary_rows(
         .fields
         .iter()
         .filter(|field| {
-            summary_fields(protocol, &field.id) && forms::visible(schema, field, values)
+            let usual = value_of(field, params) == Some(&field.default);
+            summary_fields(protocol, &field.id)
+                && (always_told(protocol, &field.id) || !(field.advanced && usual))
+                && forms::visible(schema, field, values)
         })
         .filter_map(|field| {
             let value = field_value(protocol, schema, field, params);
             if value.is_empty() {
                 return None;
             }
+            let (label, value) = with_unit(&field.label, value);
             let wide = value.contains('\n');
             Some(Row {
                 wide,
-                ..row(&field_label(protocol, field), value)
+                ..row(label, value)
             })
         })
         .collect()
 }
 
-/// The product label of a field (specification 25 §5.2 and §5.8): `Connections`, `Writes enabled`,
-/// the ADS server's `Exposed globals` and the OPC UA server's `Published variables`, `Enabled`,
-/// `Connection file` or `Config file`, `Polling`, and else the form's label without the
-/// `OPC UA client` or `OPC UA server` it starts with.
-pub(super) fn field_label(protocol: &str, field: &CatalogField) -> String {
-    let fixed = match (protocol, field.id.as_str()) {
-        (_, "connections") => Some(texts::LABEL_CONNECTIONS),
-        (_, "writes_enabled") => Some(texts::LABEL_WRITES_ENABLED),
-        ("ads_server", "expose") => Some(texts::LABEL_EXPOSED_GLOBALS),
-        ("opcua", "expose") => Some(texts::LABEL_PUBLISHED_VARIABLES),
-        _ => None,
-    };
-    if let Some(fixed) = fixed {
-        return fixed.to_owned();
+/// A number with the unit that its label holds in brackets: `Timeout (ms)` and `500` read `Timeout` and
+/// `500 ms`.
+fn with_unit(label: &str, value: String) -> (&str, String) {
+    let unit = label
+        .strip_suffix(')')
+        .and_then(|label| label.rsplit_once(" ("));
+    match unit {
+        Some((name, unit)) if value.parse::<f64>().is_ok() => (name, format!("{value} {unit}")),
+        _ => (label, value),
     }
-    let id = field.id.to_ascii_lowercase();
-    let label = field.label.to_ascii_lowercase();
-    if starts_with_enable(&id, is_separator) || starts_with_enable(&label, char::is_whitespace) {
-        return texts::LABEL_ENABLED.to_owned();
-    }
-    if names_config_path(&id) || label.contains("config path") {
-        let label = if protocol == "opcua_client" {
-            texts::LABEL_CONNECTION_FILE
-        } else {
-            texts::LABEL_CONFIG_FILE
-        };
-        return label.to_owned();
-    }
-    if names_poll_interval(&id) || label.contains("poll interval") {
-        return texts::LABEL_POLLING.to_owned();
-    }
-    let label = without_phrase(&field.label, "opc ua client");
-    let label = without_phrase(&label, "opc ua server");
-    graph::capitalized(&label.split_whitespace().collect::<Vec<_>>().join(" "))
-}
-
-fn is_separator(character: char) -> bool {
-    character == '_' || character == '-' || character.is_whitespace()
-}
-
-/// Whether `text` starts with `enable` and then a character that `separator` accepts.
-fn starts_with_enable(text: &str, separator: fn(char) -> bool) -> bool {
-    text.strip_prefix("enable")
-        .and_then(|rest| rest.chars().next())
-        .is_some_and(separator)
-}
-
-/// Whether a key ends with `config path`, with or without one separator between the words, as a
-/// word of its own.
-fn names_config_path(id: &str) -> bool {
-    let Some(rest) = id.strip_suffix("path") else {
-        return false;
-    };
-    let rest = rest.strip_suffix(is_separator).unwrap_or(rest);
-    rest.strip_suffix("config")
-        .is_some_and(|before| before.is_empty() || before.ends_with(is_separator))
-}
-
-/// Whether a key names a poll interval, with or without one separator between the words.
-fn names_poll_interval(id: &str) -> bool {
-    id.match_indices("poll").any(|(at, word)| {
-        let rest = &id[at + word.len()..];
-        rest.strip_prefix(is_separator)
-            .unwrap_or(rest)
-            .starts_with("interval")
-    })
-}
-
-/// `label` without the first `phrase` (in lower case) that starts a word and is followed by white
-/// space, and without that white space, ignoring case.
-fn without_phrase(label: &str, phrase: &str) -> String {
-    let lower = label.to_ascii_lowercase();
-    let mut from = 0;
-    while let Some(found) = lower[from..].find(phrase) {
-        let at = from + found;
-        let rest = &label[at + phrase.len()..];
-        let spaces = rest.len() - rest.trim_start().len();
-        let starts_word = label[..at]
-            .chars()
-            .next_back()
-            .is_none_or(|before| !(before.is_ascii_alphanumeric() || before == '_'));
-        if starts_word && spaces > 0 {
-            return format!("{}{}", &label[..at], &rest[spaces..]);
-        }
-        from = at + 1;
-    }
-    label.to_owned()
 }
 
 /// The summary value of a field of the protocol `schema`: lists, points and allowed clients in
-/// words, the OPC UA server's patterns with its `Max nodes`, the `EtherCAT` fields in their units,
-/// a secret only as set or not, a switch as `On` or `Off`, and an empty list as `None`.
+/// words, what the OPC UA server offers with its limit, a secret only as set or not, a switch as `On`
+/// or `Off`, a choice by its name, and an empty list as `None`.
 fn field_value(
     protocol: &str,
     schema: &CatalogProtocol,
@@ -187,12 +131,12 @@ fn field_value(
 ) -> String {
     let value = value_of(field, params);
     if field.secret {
-        return secret_value(value);
+        return secret_value(protocol, value);
     }
     match (protocol, field.id.as_str()) {
         (_, "connections") => connection_lines(value),
         ("ads_server", "clients") => servers::ads_server_clients(value, params),
-        ("ads_server", "expose") => servers::exposed_globals(value),
+        ("ads_server", "expose" | "writable") => servers::published_globals(value),
         ("opcua", "expose") => {
             let max_nodes = schema
                 .field("max_nodes")
@@ -200,8 +144,13 @@ fn field_value(
                 .unwrap_or_default();
             servers::published_variables(value, &max_nodes)
         }
-        ("ethercat", "modules") => ethercat_modules(value),
-        ("ethercat", "selected_channels") => ethercat_channels(value),
+        ("modbus_tcp", "input_points") => modbus_values_of(params, 0),
+        ("modbus_tcp", "output_points") => modbus_values_of(params, 1),
+        ("ethercat", "adapter") if states::is_made_up(protocol, params) => {
+            texts::WITHOUT_HARDWARE.to_owned()
+        }
+        ("ethercat", "modules") => ethercat_terminals(value),
+        ("ethercat", "selected_channels") => ethercat_channels(params),
         ("ethercat", "mock_inputs") => {
             let frames = array_of(value);
             if frames.is_empty() {
@@ -210,26 +159,59 @@ fn field_value(
                 texts::mock_frames(frames.len())
             }
         }
-        ("ethercat", "timeout_ms" | "cycle_warn_ms") => {
-            let text = text_of(value);
-            if text.is_empty() {
-                text
-            } else {
-                graph::milliseconds(&text)
-            }
-        }
-        ("ethercat", "on_error") => on_error(text_of(value)),
-        _ => plain_value(&field.field_type, value),
+        _ => plain_value(field, value),
     }
 }
 
-/// A value of no special field: an empty list is `None` and a switch `On` or `Off`.
-fn plain_value(kind: &str, value: Option<&Value>) -> String {
+/// A value of no special field: a list and a table entry by entry, a switch as `On` or `Off`, and a
+/// choice by its name.
+fn plain_value(field: &CatalogField, value: Option<&Value>) -> String {
     let text = text_of(value);
-    match kind {
-        "json_array" if text.trim().is_empty() || text.trim() == "[]" => texts::NONE.to_owned(),
+    match field.field_type.as_str() {
+        "json_array" => {
+            let entries = array_of(value);
+            if entries.iter().any(Value::is_object) {
+                texts::one_in_a_line(entries.iter().map(entry_line))
+            } else {
+                texts::listed(
+                    &entries
+                        .iter()
+                        .map(|entry| scalar(Some(entry)))
+                        .collect::<Vec<_>>(),
+                )
+            }
+        }
+        "json_object" => {
+            let entries = value.and_then(Value::as_object).into_iter().flatten();
+            let entries = entries.filter(|(key, _)| !names_secret(key));
+            let entries = entries.map(|(from, to)| texts::becomes(from, &scalar(Some(to))));
+            texts::listed(&entries.collect::<Vec<_>>())
+        }
         "boolean" | "bool" => switch(value).map_or(text, str::to_owned),
-        _ => text,
+        _ => field.option_labels.get(&text).cloned().unwrap_or(text),
+    }
+}
+
+/// An entry of a list, such as a pin, a line of a card or a message: what it is in the program and what it is on
+/// the device, as `%IX0.0: pin 17`. A message of a CAN bus is known by its ID.
+fn entry_line(entry: &Value) -> String {
+    let text = |key: &str| non_empty(scalar(entry.get(key)));
+    let id = || match count_of(entry.get("id")) {
+        Some(id) => Some(format!("0x{id:X}")),
+        None => text("id"),
+    };
+    let named = || ["var", "tag", "address", "name"].into_iter().find_map(text);
+    let line = text("line").or_else(|| text("pin"));
+    let device = line.map(|line| match line.parse::<u32>() {
+        Ok(_) => texts::pin(&line),
+        Err(_) => line,
+    });
+    let parts = [id(), named(), device.or_else(|| text("topic"))];
+    let parts: Vec<String> = parts.into_iter().flatten().collect();
+    if parts.is_empty() {
+        texts::UNNAMED.to_owned()
+    } else {
+        parts.join(": ")
     }
 }
 
@@ -244,25 +226,15 @@ fn switch(value: Option<&Value>) -> Option<&'static str> {
     Some(if on { texts::ON } else { texts::OFF })
 }
 
-/// A secret's value: never shown, only whether it is set (specification 25 §5.4).
-fn secret_value(value: Option<&Value>) -> String {
-    let shown = if text_of(value).is_empty() {
-        texts::SECRET_NOT_SET
-    } else {
-        texts::SECRET_SET
+/// A secret's value: never shown, only whether it is set (specification 25 §5.9). A runtime's report leaves
+/// the secret of its mesh out, set or not, so nothing is said of it then.
+fn secret_value(protocol: &str, value: Option<&Value>) -> String {
+    let shown = match (text_of(value).is_empty(), protocol) {
+        (false, _) => texts::SECRET_SET,
+        (true, "mesh") => "",
+        (true, _) => texts::SECRET_NOT_SET,
     };
     shown.to_owned()
-}
-
-/// What the `EtherCAT` `on_error` choice does.
-fn on_error(choice: String) -> String {
-    let word = match choice.as_str() {
-        "fault" => texts::ON_ERROR_FAULT,
-        "warn" => texts::ON_ERROR_WARN,
-        "ignore" => texts::ON_ERROR_IGNORE,
-        _ => return choice,
-    };
-    word.to_owned()
 }
 
 /// A value as the form shows it: nothing for a missing or null value, the text of a string, and
@@ -437,29 +409,40 @@ fn point_source(point: &Value) -> String {
     String::new()
 }
 
-/// The modules of an `EtherCAT` bus: model, slot and channels of each (`ethercat_rows`).
-fn ethercat_modules(value: Option<&Value>) -> String {
-    let modules = array_of(value);
-    if modules.is_empty() {
-        return texts::NONE.to_owned();
+/// What the program reads from a Modbus device (`way` 0) or writes there (1), a line for each value; a device
+/// whose file has no list exchanges all of it. Nothing where the settings have a mistake.
+fn modbus_values_of(params: Option<&Value>, way: usize) -> String {
+    let values = params
+        .and_then(params_toml)
+        .and_then(|params| modbus_values(&params));
+    match values.as_ref().map(|values| &values[way]) {
+        None => String::new(),
+        Some(None) => texts::EVERYTHING[way].to_owned(),
+        Some(Some(values)) if values.is_empty() => texts::NOTHING.to_owned(),
+        Some(Some(values)) => texts::values(
+            values
+                .iter()
+                .map(|value| (value.called.as_str(), value.register.as_str())),
+        ),
     }
-    modules
-        .iter()
-        .enumerate()
-        .map(|(index, module)| module_line(index, module))
-        .collect::<Vec<_>>()
-        .join("; ")
 }
 
-fn module_line(index: usize, module: &Value) -> String {
-    let fallback = || texts::numbered(texts::MODULE_NOUN, index + 1);
-    if !module.is_object() {
-        return fallback();
+/// The terminals of an `EtherCAT` bus in their order, a line for each: its name, its place on the bus,
+/// counted from 0, and its channels.
+fn ethercat_terminals(value: Option<&Value>) -> String {
+    let terminals = array_of(value);
+    if terminals.is_empty() {
+        return texts::NONE.to_owned();
     }
-    let mut parts = vec![non_empty(scalar(module.get("model"))).unwrap_or_else(fallback)];
-    parts.extend(non_empty(scalar(module.get("slot"))).map(|slot| texts::slot(&slot)));
-    parts.extend(count_of(module.get("channels")).map(texts::module_channels));
-    parts.join(" · ")
+    let lines = terminals.iter().enumerate().map(|(index, terminal)| {
+        let model = non_empty(scalar(terminal.get("model")))
+            .unwrap_or_else(|| texts::numbered(texts::TERMINAL_NOUN, index + 1));
+        let place = non_empty(scalar(terminal.get("slot"))).unwrap_or_else(|| index.to_string());
+        let channels = count_of(terminal.get("channels"));
+        let channels = channels.and_then(|channels| usize::try_from(channels).ok());
+        texts::terminal(&model, &place, channels)
+    });
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 /// A count, also when it is written as text.
@@ -471,16 +454,11 @@ pub(super) fn count_of(value: Option<&Value>) -> Option<u64> {
     }
 }
 
-/// The selected channels of an `EtherCAT` bus.
-fn ethercat_channels(value: Option<&Value>) -> String {
-    let names: Vec<String> = array_of(value)
-        .iter()
-        .map(|channel| scalar(Some(channel)))
-        .filter(|name| !name.is_empty())
-        .collect();
-    if names.is_empty() {
-        texts::NONE.to_owned()
-    } else {
-        texts::channels(&names)
-    }
+/// How many channels of an `EtherCAT` bus the program gets. Nothing where the settings have a mistake.
+fn ethercat_channels(params: Option<&Value>) -> String {
+    params
+        .and_then(params_toml)
+        .and_then(|params| bus_channels(&params))
+        .map(|(chosen, all)| texts::channels(chosen, all))
+        .unwrap_or_default()
 }

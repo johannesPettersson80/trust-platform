@@ -5,6 +5,7 @@
 use alloc::vec::Vec;
 
 use trust_runtime_core::error::RuntimeError;
+use trust_runtime_core::value::Duration;
 
 use crate::status::IoDriverStatus;
 
@@ -27,6 +28,15 @@ pub trait ProcessIo {
     /// The [`RuntimeError`] of an input that cannot be read. The scan fails without running the
     /// program, and the fault policy follows.
     fn read_inputs(&mut self, image: &mut [u8]) -> Result<(), RuntimeError>;
+
+    /// Samples the image at the PLC time of this scan (specification 11 §6.5).
+    /// Drivers without a sampling period use their ordinary input read.
+    ///
+    /// # Errors
+    /// An input failure aborts the scan as in [`Self::read_inputs`].
+    fn read_inputs_at(&mut self, image: &mut [u8], _now: Duration) -> Result<(), RuntimeError> {
+        self.read_inputs(image)
+    }
 
     /// Drives the outputs from `image`, the output image of a scan, after the program has run and
     /// the scan's deadline has been checked. A driver can take so long that the deadline passes

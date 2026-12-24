@@ -1,6 +1,7 @@
 //! Support that the workspace's tests share; no product uses it.
 
 pub mod doc_commands;
+pub mod fake_chip;
 pub mod stack;
 pub mod tls_control;
 

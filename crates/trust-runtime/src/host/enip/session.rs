@@ -71,6 +71,8 @@ pub struct Session {
     pub(super) exchanged: bool,
     buffer: Vec<u8>,
     opened: Instant,
+    /// When it last sent a request.
+    asked: Instant,
 }
 
 impl Session {
@@ -140,6 +142,7 @@ impl Session {
             exchanged: false,
             buffer: vec![0; REQUEST_BUFFER],
             opened: Instant::now(),
+            asked: Instant::now(),
         })
     }
 
@@ -159,6 +162,11 @@ impl Session {
     #[must_use]
     pub fn open_for(&self) -> Duration {
         self.opened.elapsed()
+    }
+
+    /// How long ago the session last sent something.
+    pub(super) fn quiet_for(&self) -> Duration {
+        self.asked.elapsed()
     }
 
     /// A turn without a request still notices a controller that closed the connection (§5 item 6).
@@ -251,6 +259,7 @@ impl Session {
     /// Writes the first `length` bytes of the buffer before `deadline`.
     fn send(&mut self, length: usize, deadline: Instant) -> Result<(), Failure> {
         self.update_timeout(deadline, TcpStream::set_write_timeout)?;
+        self.asked = Instant::now();
         self.stream
             .write_all(&self.buffer[..length])
             .map_err(|error| self.lost(&error))

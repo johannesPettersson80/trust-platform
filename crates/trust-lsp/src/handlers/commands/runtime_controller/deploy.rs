@@ -2,7 +2,9 @@
 //! §11.2 and §11.3). `controllerDeploy` checks the target as `controllerAct` does, builds the saved
 //! project with the extension's `trust-runtime` for the platform that the target's `status`
 //! reports, and reads the target again: only then does it install the build into the stopped
-//! program, or change the running program to it between two cycles. Each request is sent once.
+//! program, or change the running program to it between two cycles. Each request is sent once. A
+//! Download brings the project's clients and allowed addresses along, and its message names the
+//! devices that the runtime could not take.
 
 use std::path::Path;
 use std::process::Command;
@@ -11,8 +13,11 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use trust_devices::controller::{download, refused};
 use trust_devices::texts::controller as texts;
+use trust_runtime::deployment::clients::{self, ProjectClients};
 use trust_runtime::deployment::install;
+use trust_runtime::deployment::refusal::Refusal;
 use trust_runtime::native;
 use trust_runtime_client::{ControlClient, ControlEndpoint, RELOAD_REPLY_WAIT};
 
@@ -91,15 +96,24 @@ fn transfer(
     let super::Reach { endpoint, token } = super::reach(state, &args.target);
     let endpoint = endpoint.ok_or(texts::CHANGED)?;
     let failed = |error: String| texts::transfer_failed(control.label, &error);
+    let project = Path::new(&folder);
+    let name = args.target.name.trim();
+    // A chip has none of the clients (specification 34 §11.2).
+    let brought = if online || download::is_a_chip(&platform) {
+        ProjectClients::default()
+    } else {
+        clients::of_project(project).map_err(|error| failed(error.to_string()))?
+    };
     let mut client = connect(&endpoint, token.as_deref()).map_err(failed)?;
+    let refused = |error| {
+        let known = Refusal::of(&error).map(|refusal| refused::reason(name, project, &refusal));
+        failed(known.unwrap_or_else(|| format!("{error:#}")))
+    };
     if online {
         let kept = install::online_change(&mut client, &program, REPLY_WAIT, RELOAD_REPLY_WAIT)
-            .map_err(|error| failed(format!("{error:#}")))?;
+            .map_err(refused)?;
         let message = match kept {
-            install::ChangeKept::Installed {
-                sequence,
-                program_sha256,
-            } => texts::changed_online_installed(sequence, &program_sha256),
+            install::ChangeKept::Installed { .. } => texts::CHANGED_ONLINE_INSTALLED.to_owned(),
             install::ChangeKept::NotInstalled(reason) => {
                 texts::changed_online_not_installed(&reason)
             }
@@ -110,16 +124,20 @@ fn transfer(
     let installed = install::program(
         &mut client,
         &program,
+        &brought,
         false,
         REPLY_WAIT,
         install::INSTALL_REPLY_TIMEOUT,
     )
-    .map_err(|error| failed(format!("{error:#}")))?;
+    .map_err(refused)?;
     verify_installed(&mut client, &installed)?;
-    Ok(json!({
-        "ok": true,
-        "message": texts::downloaded(installed.sequence, &installed.program_sha256),
-    }))
+    let answered = installed.clients.is_some();
+    let left = download::left_behind(name, project, &endpoint, &platform, &brought, answered);
+    let message = left.map_or_else(
+        || texts::DOWNLOADED.to_owned(),
+        |left| format!("{} {left}", texts::DOWNLOADED),
+    );
+    Ok(json!({ "ok": true, "message": message }))
 }
 
 /// Builds the saved project in `folder` for `target` with the `trust-runtime` at `runtime`, and

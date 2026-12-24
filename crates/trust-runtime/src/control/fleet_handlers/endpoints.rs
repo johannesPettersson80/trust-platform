@@ -145,7 +145,8 @@ pub(super) fn service_endpoints(
             .as_ref()
             .map_or(0, |snapshot| snapshot.peers.len());
         let health = match inputs.mesh_evidence {
-            Some(evidence) if evidence.is_ready() => "connected",
+            Some(evidence) if evidence.is_ready() && peer_count > 0 => "connected",
+            Some(evidence) if evidence.is_ready() => "connecting",
             Some(_) => "degraded",
             None => "configured_policy",
         };

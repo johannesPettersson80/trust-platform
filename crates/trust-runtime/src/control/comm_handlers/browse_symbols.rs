@@ -28,6 +28,7 @@ use crate::ads::onboarding::{build_symbol_import_response, SymbolImportRequest};
 use crate::ads::onboarding::{OnboardingWireError, OnboardingWireErrorKind};
 use crate::bundle_builder::collect_project_source_files;
 use crate::harness::CompileSession;
+use crate::io::{ethercat_module_kind, EthercatModuleKind};
 
 use super::super::{ControlResponse, ControlState};
 
@@ -82,6 +83,9 @@ struct BrowseTarget {
     name: Option<String>,
     #[serde(default)]
     tc_version: Option<String>,
+    /// The node of an OPC UA server to browse from; its Objects folder without one.
+    #[serde(default)]
+    start_node_id: Option<String>,
 }
 
 pub(super) fn handle_comm_browse_symbols(
@@ -112,6 +116,12 @@ pub(super) fn browse_symbols_value(
             "invalid comm.browse_symbols payload: expected an object request and object target"
                 .to_string(),
         );
+    }
+    let mut params = params;
+    if canonical_protocol(params["protocol"].as_str().unwrap_or_default()) == "opcua_client"
+        && params["target"].is_object()
+    {
+        params["target"] = super::apply::with_stored_login(project_root, &params["target"]);
     }
     let mut request: BrowseSymbolsRequest = serde_json::from_value(params)
         .map_err(|error| format!("invalid comm.browse_symbols payload: {error}"))?;
@@ -154,23 +164,39 @@ fn browse_opcua_client_nodes(
     let security = target.opcua_security_profile()?;
     let auth = target.opcua_auth()?;
     let trust_server_certificate = target.trust_server_certificate.unwrap_or(false);
+    let pki_dir = crate::opcua::opcua_client_pki_dir(project_root);
     let result = match crate::opcua::browse_opcua_client_nodes(
-        &crate::opcua::opcua_client_pki_dir(project_root),
+        &pki_dir,
         endpoint_url.as_str(),
         security,
         auth,
         trust_server_certificate,
-        4,
-        512,
+        target.start_node_id.as_deref(),
     ) {
         Ok(result) => result,
         Err(error) => {
-            return response_tree_error_value(
+            let code = crate::opcua::classify_opcua_client_browse_error(&error);
+            let mut answer = response_tree_error_value(
                 request.protocol,
                 request.kind,
-                crate::opcua::classify_opcua_client_browse_error(&error).as_str(),
+                code.as_str(),
                 format!("OPC UA node browse failed: {error}"),
-            )
+            )?;
+            #[cfg(feature = "opcua-wire")]
+            match code {
+                // The user takes it to the server, whoever asked.
+                crate::opcua::OpcUaClientErrorCode::ClientCertRefused => {
+                    answer["error"]["client_certificate"] =
+                        serde_json::json!(crate::opcua::own_client_certificate(&pki_dir));
+                }
+                // The user compares it before truST trusts it.
+                crate::opcua::OpcUaClientErrorCode::CertUntrusted => {
+                    answer["error"]["server_certificate_sha256"] =
+                        serde_json::json!(crate::opcua::server_certificate_sha256(&endpoint_url));
+                }
+                _ => {}
+            }
+            return Ok(answer);
         }
     };
     let tree = result.nodes.into_iter().map(opcua_node_to_symbol).collect();
@@ -289,6 +315,7 @@ fn browse_local_project_symbols(
             data_type: None,
             size: None,
             writable: None,
+            unread: false,
             children: Vec::new(),
         })
         .collect::<Vec<_>>();
@@ -305,6 +332,7 @@ fn browse_local_project_symbols(
             data_type: None,
             size: None,
             writable: None,
+            unread: false,
             children,
         }],
         Vec::new(),
@@ -373,18 +401,22 @@ fn select_ethercat_driver<'a>(
 
 fn ethercat_module_channel_node(module: &crate::io::EthercatModuleInfo) -> SymbolTreeNode {
     let module_path = format!("ethercat.slot{}", module.slot);
-    let children = (0..module.channels)
+    let is_coupler = ethercat_module_kind(&module.model) == Some(EthercatModuleKind::Coupler);
+    let channels = if is_coupler { 0 } else { module.channels };
+    let children = (0..channels)
         .map(|channel| {
             let path = format!("{module_path}.channel{channel}");
             SymbolTreeNode {
                 id: format!("ethercat:channel:slot{}:{}", module.slot, channel),
-                name: format!("Channel {channel}"),
+                // A terminal counts its channels from 1.
+                name: format!("Channel {}", u32::from(channel) + 1),
                 path,
                 type_label: "BOOL".to_string(),
                 node_id: None,
                 data_type: None,
                 size: Some(1),
                 writable: None,
+                unread: false,
                 children: Vec::new(),
             }
         })
@@ -396,8 +428,9 @@ fn ethercat_module_channel_node(module: &crate::io::EthercatModuleInfo) -> Symbo
         type_label: "field_slave".to_string(),
         node_id: None,
         data_type: None,
-        size: Some(u32::from(module.channels)),
+        size: Some(u32::from(channels)),
         writable: None,
+        unread: false,
         children,
     }
 }
@@ -626,6 +659,7 @@ fn opcua_node_to_symbol(node: crate::opcua::OpcUaBrowseNode) -> SymbolTreeNode {
         data_type: Some(node.data_type),
         size: None,
         writable: Some(node.writable),
+        unread: node.unread,
         children: node
             .children
             .into_iter()

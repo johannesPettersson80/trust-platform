@@ -8,6 +8,11 @@ export interface WorkspaceProjectState {
   readonly issue?: string;
 }
 
+/** The manifest of a truST project in this window, whether or not it can be read. */
+export async function findProjectManifest(): Promise<vscode.Uri | undefined> {
+  return (await vscode.workspace.findFiles("**/trust-lsp.toml", "**/node_modules/**", 1))[0];
+}
+
 // "Project open" = a workspace folder is open AND it has a readable truST project manifest. Keep
 // "no folder", "non-truST folder", and "malformed manifest" distinct so UI surfaces can explain
 // exactly what happened instead of showing Run/Start for a project that cannot load. Whether the
@@ -19,15 +24,10 @@ export async function getWorkspaceProjectState(): Promise<WorkspaceProjectState>
   if (!folder) {
     return { kind: "none" };
   }
-  const found = await vscode.workspace.findFiles(
-    "**/trust-lsp.toml",
-    "**/node_modules/**",
-    1
-  );
-  if (found.length === 0) {
+  const manifest = await findProjectManifest();
+  if (manifest === undefined) {
     return { kind: "nonTrust", folder };
   }
-  const manifest = found[0];
   let text: string;
   try {
     const bytes = await vscode.workspace.fs.readFile(manifest);

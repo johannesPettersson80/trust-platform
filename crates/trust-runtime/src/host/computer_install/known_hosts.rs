@@ -89,8 +89,8 @@ pub fn changed_message(
     file: &Path,
 ) -> String {
     format!(
-        "{computer}'s host key is {}, not {} as truST knows it; check the computer, and if it was \
-         set up anew, remove its line from {}",
+        "{computer} identifies itself with the key {}, and truST knows it by {}. Check that it is \
+         the right computer. If it was set up anew, remove its line from {} and try again.",
         presented.fingerprint(),
         known.fingerprint(),
         file.display()

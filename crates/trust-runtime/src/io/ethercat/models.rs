@@ -40,10 +40,14 @@ struct EthercatModuleToml {
     channels: Option<u16>,
 }
 
+/// What a module of an `EtherCAT` bus is that truST can use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum EthercatModuleKind {
+pub enum EthercatModuleKind {
+    /// The coupler, to which the terminals are attached.
     Coupler,
+    /// A terminal with digital inputs.
     DigitalInput,
+    /// A terminal with digital outputs.
     DigitalOutput,
 }
 

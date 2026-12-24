@@ -9,7 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::{publish, publish_with, Change};
+use super::{publish, publish_with, replace_files, Change};
 
 static NEXT_FOLDER_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -320,4 +320,81 @@ fn a_replaced_or_restored_file_keeps_its_permissions() {
     assert_eq!(mode(&sidecar), 0o600);
     assert_eq!(folder.read("runtime.toml"), "[runtime]\nnew = true\n");
     assert_eq!(mode(&runtime), 0o600);
+}
+
+/// Specification 34 §11.2: the files of a folder without a store are replaced as one change, and a
+/// project's file arrives as the project holds it. Wrong behaviour caught: the computer's own comment
+/// and spacing kept in a file that the project brings, a program image read as a text, and a file that
+/// stays although the change takes it away.
+#[test]
+fn a_file_that_a_deployment_brings_takes_exactly_its_bytes() {
+    let folder = Folder::new("exact");
+    let client = folder.write(
+        "s7.toml",
+        "[[connections]]\nname = 'meter'  # of the computer\n",
+    );
+    let image = folder.path("program.tpi");
+    let gone = folder.write("enip.toml", "[[connections]]\n");
+    let brought = b"[[connections]]\nname=\"meter\"\n";
+    let program = [0xFF, 0x00, 0xFE, 0x0A];
+
+    replace_files(&[
+        (client.clone(), Some(brought)),
+        (image.clone(), Some(&program)),
+        (gone, None),
+    ])
+    .expect("every file changes");
+
+    assert_eq!(fs::read(&client).expect("s7.toml"), brought);
+    assert_eq!(fs::read(&image).expect("program.tpi"), program);
+    assert_eq!(folder.entries(), ["program.tpi", "s7.toml"]);
+}
+
+/// Wrong behaviour caught: exact bytes that stay when a later step of the same change fails.
+#[test]
+fn exact_bytes_go_back_with_the_rest_of_the_change() {
+    let folder = Folder::new("exact-undone");
+    let runtime = folder.write("runtime.toml", "[runtime]\nold = true\n");
+    let client = folder.write("s7.toml", "old = true\n");
+    let changes = [
+        Change::Put {
+            path: &client,
+            bytes: b"new = true\n",
+        },
+        Change::Put {
+            path: &runtime,
+            bytes: b"[runtime]\nnew = true\n",
+        },
+    ];
+
+    publish_with(&changes, rename_refusing(&runtime), sync_every_folder)
+        .expect_err("the rename of runtime.toml fails");
+
+    assert_eq!(folder.read("s7.toml"), "old = true\n");
+    assert_eq!(folder.read("runtime.toml"), "[runtime]\nold = true\n");
+    assert_eq!(folder.entries(), ["runtime.toml", "s7.toml"]);
+}
+
+#[test]
+fn sending_a_form_cannot_reformat_the_sidecar_or_unrelated_runtime_settings() {
+    // Specification 25 §5.9. A renderer may have printed a normalized TOML
+    // value. Only a genuine edit is allowed to change the operator's files.
+    let folder = Folder::new("canvas-layout");
+    let source = "# installation\r\n[runtime.web]\r\nport = 8000 # display";
+    let sidecar = "[[connections]]\r\nname = 'meter'  # untouched\n";
+    let runtime = folder.write("runtime.toml", source);
+    let client = folder.write("ads.toml", sidecar);
+    publish(&[
+        Change::Write {
+            path: &runtime,
+            text: "[runtime.web]\nport=8001\n",
+        },
+        Change::Write {
+            path: &client,
+            text: "[[connections]]\nname='meter'\n",
+        },
+    ])
+    .unwrap();
+    assert_eq!(folder.read("runtime.toml"), source.replace("8000", "8001"));
+    assert_eq!(folder.read("ads.toml"), sidecar);
 }

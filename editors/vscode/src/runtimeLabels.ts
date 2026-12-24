@@ -1,8 +1,8 @@
 import * as vscode from "vscode";
 
-// The names that the user gives runtimes in Devices & Connections (the name of `Connect existing runtime`, or of a runtime
-// that Discover found), saved for this workspace by control endpoint (specification 25 §5.1). The language server decides
-// each saved name and every label of the Target list; this module only keeps what it answered.
+// The names that the user gives runtimes in Devices & Connections, or under which the search found them, saved for
+// this workspace by control endpoint (specification 25 §5.1). The language server decides each saved name and every
+// label of the Target list; this module only keeps what it answered.
 
 const KEY = "trust.home.runtimeLabels";
 let store: vscode.Memento | undefined;

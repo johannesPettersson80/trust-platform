@@ -24,7 +24,7 @@ const MAX_EQUIPMENT: usize = 4096;
 const MAX_ENTRIES: usize = 64;
 
 /// The equipment design of a project.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PlantDesign {
     /// File format, 2.
@@ -35,7 +35,7 @@ pub struct PlantDesign {
 }
 
 /// One instance's choices.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DesignEntry {
     /// The function block type, with its namespace.

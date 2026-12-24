@@ -10,6 +10,7 @@
 use std::fs;
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::TcpStream;
+use std::path::Path;
 use std::sync::Arc;
 
 use rustls::pki_types::pem::PemObject;
@@ -19,7 +20,30 @@ use rustls::{ClientConfig, ClientConnection, RootCertStore};
 use trust_runtime_services::io_drivers::mqtt::MqttParams;
 
 use crate::error::RuntimeError;
+use crate::io::takes_tag_mappings;
 use crate::security::tls_crypto_provider;
+
+/// `params`, the parameters of the I/O driver `driver`, with each TLS file that an `mqtt` driver
+/// names by a relative path taken from `project`, the folder of the project's files (specification
+/// 32 §3), so that a project finds its certificates wherever it lies. The driver opens the files
+/// itself, and the process may run in another folder.
+#[must_use]
+pub fn params_in_project(driver: &str, params: &toml::Value, project: &Path) -> toml::Value {
+    let mut params = params.clone();
+    if !takes_tag_mappings(driver) {
+        return params;
+    }
+    for key in ["tls_ca_path", "tls_client_cert_path", "tls_client_key_path"] {
+        let Some(toml::Value::String(path)) = params.get_mut(key) else {
+            continue;
+        };
+        let named = path.trim();
+        if !named.is_empty() && Path::new(named).is_relative() {
+            *path = project.join(named).display().to_string();
+        }
+    }
+    params
+}
 
 /// The TLS client of a driver, which each of its connections uses.
 #[derive(Debug, Clone)]

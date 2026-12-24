@@ -961,7 +961,9 @@ fn a_sidecar_is_published_before_runtime_toml_and_removed_after_it() {
         sidecar_changes(action, runtime, "runtime", sidecar, sidecar_text)
             .iter()
             .map(|change| match change {
-                Change::Write { path, .. } => ("write", path.to_path_buf()),
+                Change::Write { path, .. } | Change::Put { path, .. } => {
+                    ("write", path.to_path_buf())
+                }
                 Change::Remove { path } => ("remove", path.to_path_buf()),
             })
             .collect()

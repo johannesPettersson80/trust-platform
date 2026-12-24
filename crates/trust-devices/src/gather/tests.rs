@@ -1,4 +1,4 @@
-//! The gather against scripted runtimes on local ports (design §1.5 and §3.3): parallel targets
+//! The gather against scripted runtimes on local ports: parallel targets
 //! within the deadline, the late answer kept for the next view, the target without an answer,
 //! the project's endpoint in simulate mode and when it is disabled, and the simulator's adoption.
 
@@ -56,6 +56,7 @@ fn with_simulator(mut host: HostFacts, endpoint: &str) -> HostFacts {
     host.simulator = Some(SimulatorFacts {
         endpoint: endpoint.to_string(),
         token: Some(Token::new("simulator-token")),
+        program: None,
     });
     host
 }
@@ -231,7 +232,7 @@ fn unanswered_target_is_status_unavailable_never_stopped() {
 fn simulate_mode_does_not_probe_the_primary() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local port");
     let endpoint = format!("tcp://{}", listener.local_addr().expect("local address"));
-    let host = host(RunMode::Simulate, &endpoint, &[endpoint.as_str()]);
+    let host = host(RunMode::Simulate, &endpoint, &[]);
 
     let gathered = gather(
         &view(host, GatherMode::Now),

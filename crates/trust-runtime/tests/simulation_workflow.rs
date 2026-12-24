@@ -7,7 +7,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use trust_runtime::error::RuntimeError;
 use trust_runtime::harness::TestHarness;
-use trust_runtime::io::IoAddress;
+use trust_runtime::io::{IoAddress, IoDriverRegistry};
 use trust_runtime::scheduler::{ResourceRunner, ResourceState, ScaledClock};
 use trust_runtime::simulation::{
     PhysicsBackend, PhysicsConfig, PhysicsJointConfig, PhysicsJointKind, SignalCouplingRule,
@@ -16,6 +16,33 @@ use trust_runtime::simulation::{
 use trust_runtime::value::{Duration, Value};
 use trust_runtime::watchdog::{WatchdogAction, WatchdogPolicy};
 use trust_runtime::CompiledRuntime;
+
+#[test]
+fn compiled_scans_sample_the_driver_on_plc_time() {
+    // Specifications 11 §6.5 and 44 §8.8. Timed reads must pass through
+    // ProcessIo and the real driver list. No sleep or wall clock is involved.
+    let mut plc = TestHarness::from_source(
+        "VAR_GLOBAL reading AT %IB0 : BYTE; result AT %QB0 : BYTE; END_VAR
+         PROGRAM Sampler result := reading; END_PROGRAM",
+    )
+    .expect("compiled copy program");
+    let params = toml::from_str("mode='counter'\nscan_period_ms=25\ninput_count=8").unwrap();
+    let driver = IoDriverRegistry::default_registry()
+        .build("simulated", &params)
+        .unwrap()
+        .unwrap();
+    plc.runtime_mut().add_io_driver("simulated", driver.driver);
+    for (time, expected) in [(0, 0), (24, 0), (25, 1), (25, 1), (80, 3), (6_400, 0)] {
+        plc.runtime_mut()
+            .set_current_time(Duration::from_millis(time));
+        plc.runtime_mut().execute_cycle().unwrap();
+        assert_eq!(
+            plc.get_direct_output("%QB0").unwrap(),
+            Value::Byte(expected),
+            "at {time} ms"
+        );
+    }
+}
 
 /// A program with two input and two output bytes, the images the simulation reads and writes; the
 /// program itself does nothing.

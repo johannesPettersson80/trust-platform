@@ -2515,17 +2515,25 @@ This is the installation of a program into a stopped runtime on every target. A 
 
 **The longest step on the ESP32-C6** is the erase of one 4 KiB unit, up to about 0.4 s with the machine interrupts masked (Appendix D.2). A program or a read-back step of one 256-byte page takes a few milliseconds, which the bound of specification 11 §6.8.1 counts as 5 ms until the bench measures it, and the pass that reads the request takes the time of the checks. The C6's hardware watchdog (MWDT0, stage 0 with an interval of 4,000 ms, Appendix D.2) is fed in every pass (STATE-08, TIME-04), so a step of at most 0.4 s never starves it; the pass that reads the request must also finish within that interval. A container takes one erase for each 4 KiB, so its commit takes about 0.4 s for each of them in the worst case, and the reply comes after it. The scriptable client of specification 11 §6.8.1 reads a reply for 750 ms at most, so a client that installs reads this reply with the bound of its own that §6.8.1 gives, which is worked out from the container's size with these times. An upload written into the store takes the erases and the program steps as it arrives instead (§5.1): `transfer.begin` one erase, and each part of 4,096 bytes one erase and sixteen program and sixteen read-back steps of 256 bytes, about 0.4 s + 32 × 5 ms = 0.56 s at worst, and the install of such an upload then takes the steps of the header and the magic alone.
 
-**The computer's program store.** A computer keeps each deployed project as a bundle, `bundles/<label>`. The link `current` names the bundle that runs and `previous` the one before it; both are symbolic links into `bundles`. A deployment copies the running bundle into a new `bundles/<label>`, writes its payload over the copy, and writes the record of the new program there. The copy includes the HMI that the runtime serves from the bundle, the active bundle in `hmi/` and the previous one in `.hmi-previous/` (specification 39 §16.2), so that a deployment or an install that brings no HMI leaves it as it is (specification 39 §16.4 item 6). The program is admitted before anything the runtime starts from changes: its record, its admission against the hosted device, and a dry-run preparation with the limits the record grants. A refused program leaves every bundle and link as it was. Each file is written through a temporary file that is synced, then renamed, and the folder is then synced, as the retain file is (specification 11 §6.7; G17). The commit is one rename of `current`; `previous` then takes the bundle that `current` named before, by a second rename. The renames of the links, and the creation of the new bundle's folder, are not yet followed by a sync of the folder that holds them, so after a power cut just after a deployment the previous program can come back, which is safe; the sync is a follow-up of slice S4-4. A stop before the commit leaves `current` on the bundle it named, and a stop after it runs the new bundle. A rollback changes the same two links in the same order, one rename each. A stop between its two renames leaves `current` on the bundle the rollback selected, which the next start runs; `previous` names that bundle too until the second rename, and no start reads it. A folder `bundles/<label>` that neither link names is an interrupted or refused stage: it blocks no label, and a deployment under that label removes it first. After a deployment every bundle except `current` and `previous` is removed. One deployment, install or rollback changes a project folder at a time, from whichever client, thread or process it comes: each takes the folder's deployment lock, a lock on the file `.deploy.lock` in the store folder, or in a project folder that has no store, before it reads a link, and holds it until its last write. One that finds the lock taken is refused with `another deployment, install or rollback is changing the project folder: try again when it has ended` and changes nothing. (Until 5 December 2026, checklist G400, two at once could each commit a bundle and then remove every bundle but the two it kept, so one could remove the bundle that the other had just made `current`, and two deployments in place could mix their files.) A bundle's install sequence is the decimal number in its `install-sequence` file, and a bundle without the file has sequence 0; a new bundle takes one more than the newer of the `current` and `previous` bundles. A project folder that is not a `current` link has no store. Its files are replaced in place, after its program is admitted, and `program.active` reports its own `program.stbc` as the active program, with sequence 0, its SHA-256 and length, and no previous program. If its deployment record, when it has one, does not admit that program, `program.active` reports no active program. A runtime started on the `current` link keeps its own files, its endpoint file, its project-local socket and its runtime ID, in the store folder and not in a bundle (specification 11 §6.8.0a), so that a deployment, an install or a rollback, which moves `current`, leaves them with the runtime and its clients find it through `current` afterwards. Its retain file lies there too when its path is relative (specification 11 §6.7), so the warm restart after an install starts the new program with the retained values that the install's retained-value check read, and so do its pairing file and its historian's files (specification 11 §6.8.0a).
+**The computer's program store.** A computer keeps each deployed project as a bundle, `bundles/<label>`. The link `current` names the bundle that runs and `previous` the one before it; both are symbolic links into `bundles`. A deployment copies the running bundle into a new `bundles/<label>`, writes its payload over the copy, and writes the record of the new program there. The copy includes the HMI that the runtime serves from the bundle, the active bundle in `hmi/` and the previous one in `.hmi-previous/` (specification 39 §16.2), so that a deployment or an install that brings no HMI leaves it as it is (specification 39 §16.4 item 6). The program is admitted before anything the runtime starts from changes: its record, its admission against the hosted device, and a dry-run preparation with the limits the record grants. A refused program leaves every bundle and link as it was. Each file is written through a temporary file that is synced, then renamed, and the folder is then synced, as the retain file is (specification 11 §6.7; G17). The commit is one rename of `current`; `previous` then takes the bundle that `current` named before, by a second rename. The renames of the links, and the creation of the new bundle's folder, are not yet followed by a sync of the folder that holds them, so after a power cut just after a deployment the previous program can come back, which is safe; the sync is a follow-up of slice S4-4. A stop before the commit leaves `current` on the bundle it named, and a stop after it runs the new bundle. A rollback changes the same two links in the same order, one rename each. A stop between its two renames leaves `current` on the bundle the rollback selected, which the next start runs; `previous` names that bundle too until the second rename, and no start reads it. A folder `bundles/<label>` that neither link names is an interrupted or refused stage: it blocks no label, and a deployment under that label removes it first. After a deployment every bundle except `current` and `previous` is removed. One deployment, install or rollback changes a project folder at a time, from whichever client, thread or process it comes: each takes the folder's deployment lock, a lock on the file `.deploy.lock` in the store folder, or in a project folder that has no store, before it reads a link, and holds it until its last write. One that finds the lock taken is refused with `another deployment, install or rollback is changing the project folder: try again when it has ended` and changes nothing. (Until 5 December 2026, checklist G400, two at once could each commit a bundle and then remove every bundle but the two it kept, so one could remove the bundle that the other had just made `current`, and two deployments in place could mix their files.) A bundle's install sequence is the decimal number in its `install-sequence` file, and a bundle without the file has sequence 0; a new bundle takes one more than the newer of the `current` and `previous` bundles. A project folder that is not a `current` link has no store. Its files are replaced in place, after its program is admitted, as one change: when one of them cannot be written, every file is as it was before (specification 11, "Communication apply mutation and security"). `program.active` reports its own `program.tpi` as the active program, with sequence 0, its SHA-256 and length, and no previous program. If its deployment record, when it has one, does not admit that program, `program.active` reports no active program. A runtime started on the `current` link keeps its own files, its endpoint file, its project-local socket and its runtime ID, in the store folder and not in a bundle (specification 11 §6.8.0a), so that a deployment, an install or a rollback, which moves `current`, leaves them with the runtime and its clients find it through `current` afterwards. Its retain file lies there too when its path is relative (specification 11 §6.7), so the warm restart after an install starts the new program with the retained values that the install's retained-value check read, and so do its pairing file and its historian's files (specification 11 §6.8.0a).
 
 **A computer takes the project's configuration** (16 December 2026, checklist G756; owner, 16 December 2026, on installing truST on a computer: "Do whats most professional and best for the user", and on its choices: "compare to TwinCAT/CODESYS, follow IEC; you decide"). A container's deployment record carries the project's configuration: section 7, with the drivers' parameters of section 8 and the flight recorder of section 10 (§5.1.1), the settings that a chip runs from (TARGET-01). IEC 61131-3 makes the resource and its tasks part of the program's configuration (IEC 61131-3:2013 §6.8.1), and CODESYS and TwinCAT download a controller's tasks and I/O configuration with its application while the controller keeps its own communication settings. `program.install` on a computer therefore takes the same configuration, so that a program downloaded to a computer, such as one that truST was installed on over SSH (TARGET-11), runs with the project's resource, tasks and I/O and not with the computer's:
 
 - `runtime.toml` of the project folder takes the record's value at each key that section 7 carries: `resource.name`, `resource.cycle_interval_ms`, `[[resource.tasks]]`, `runtime.control.debug_enabled`, `runtime.control.start_paused`, `runtime.control.mode`, `runtime.log.level`, `runtime.events.capacity`, `runtime.retain.mode`, `runtime.retain.save_interval_ms`, `runtime.watchdog.enabled`, `runtime.watchdog.timeout_ms`, `runtime.watchdog.action`, `runtime.watchdog.hang_action`, `runtime.fault.policy` and `runtime.trace.flight_recorder`. A value that section 7 holds as none, a record without task overrides or an event capacity of 0, removes its key, so that the default applies as it does on a chip.
 - `io.toml` holds the record's drivers, each with its parameters, in their order, and its safe state.
-- Every other setting stays as the computer has it, as a chip keeps its `device.toml` (TARGET-02): the control endpoint and its token, `[runtime.tls]`, `[runtime.web]`, `[runtime.discovery]`, `[runtime.mesh]`, the retain file's path, and the services that section 7 does not carry. The edit keeps the comments and the order of the computer's `runtime.toml`.
+- Every other setting stays as the computer has it, as a chip keeps its `device.toml` (TARGET-02): the control endpoint and its token, `[runtime.tls]`, `[runtime.web]`, `[runtime.discovery]`, `[runtime.mesh]`, the retain file's path, and the services that section 7 does not carry. So does its `simulation.toml`: a simulated plant belongs to the computer on which somebody tries the program (specification 47), and a controller never gets made-up values with a download. The edit keeps the comments and the order of the computer's `runtime.toml`.
 - A file whose settings already have the record's values is not written, so a runtime that runs from the project folder in which the program was built keeps that folder's files as they are. A key whose value differs is written, and `io.toml` is written whole when a driver or the safe state differs.
 - The files are part of the install. The deployment of the store above writes them with the program, and they are read with the runtime's own loaders and admitted with the program, its record and its admission running against them, before anything that the runtime starts from changes. A configuration that the loaders refuse, or a value that `runtime.toml` cannot hold, such as a cycle interval that is not a whole millisecond, refuses the install with the key and the reason and changes nothing. A rollback brings back the files that the previous program ran with.
 - They take effect at the next `restart`, which loads the project's files with the program (specification 11 §6.8; STATE-08), as a chip takes the settings of the record of the program it loads: the resource and its tasks, the I/O, the control mode and the debug surface, the log level, the event store's capacity, the retain, watchdog and fault settings and the flight recorder. A project downloaded with `mode = "debug"` can therefore be debugged from that `restart` on, also on a computer that truST was installed on in production mode (17 December 2026, review of #1247: the restart kept the control mode and the debug surface that the process had started with, until the service started again). `runtime.control.start_paused` takes effect at the next start of the runtime, since only the start of the runtime or of the device pauses (specification 11 §6.8). A driver that the computer cannot open fails that start with the driver's reason, as it fails any start.
 - A record whose section 7 was not filled, whose `resource.name` is empty, changes neither file.
+
+**A computer takes the project's clients** (23 December 2026). The clients of other controllers and servers, `s7`, `enip`, `ads` and `opcua_client`, keep their connections in a file each, and what they read and write are variables of the program: a program without them runs with values that never change. CODESYS and TwinCAT bring them with the application, and `program.install` does too. Its optional member `clients` holds, under these names, the text of the file of each client that the project turns on:
+
+- The runtime then has these clients and no others. The file of each is written at the path that `[runtime.<client>]` of the computer's `runtime.toml` names, else at the client's default, with `enabled = true` in that section, whose other settings stay the computer's. A client that runs there and that `clients` leaves out loses its section and its file. One that is turned off there stays as it is, and a file that already holds what the request brings is not written, so a runtime that runs from the project's own folder keeps that folder's files. A path that leads out of the project folder refuses the install, as it refuses a deployment. A request without the member changes none of them.
+- The files are part of the install, like the configuration above: they are read with the runtime's own loaders and admitted against the program before anything changes, the same commit writes them, a rollback brings the earlier ones back, and the next `restart` uses them. A refusal names the client and the reason and changes nothing. The files of all four clients go along when a deployment copies the running bundle (until 23 December 2026 those of `s7` and `enip` did not, so the next start missed them).
+- **What the program may reach** comes with it: the member `sockets` holds the lists `connect` and `listen` of the project's `[runtime.sockets]` (specification 49 §3), which the S7 client needs too (specification 51 §3), and the computer's `runtime.toml` takes both as they are. Changing them needs the Admin role, as an install does. A request without the member leaves them.
+- **Passwords** come in these files as the project holds them, as those of an I/O driver come in the record. A tool that would send one to another computer without encryption asks the user first (specification 25 §6.1).
+- The reply lists the clients that the runtime took (`clients`). A runtime that does not know the member replies without the list. A chip has none of these clients, so a tool leaves both members out for it; one that sends them gets an empty list.
 
 **The deployment hold (`deployment.hold`).** A deployment is a sequence of requests, a stop, an install and a start, and on every runtime one client at a time runs one: the client takes the runtime's deployment hold, and while it holds it no other client installs a program, rolls one back or starts one (5 December 2026, checklist G400, as CODESYS lets one engineering instance at a time log in to an application of a controller from V3.5 SP17, CODESYS help, "Command: Login"). `deployment.hold` (Admin), without parameters, gives the hold to the client that asks when no other client holds it, and replies `{"hold": "<id>"}`: the runtime numbers the holds it gives from 1 since it started, the holds that requests take for themselves (below) among them, and a hold's id is its number in decimal. While another client holds it, the request is refused with the stable code `deployment_held` and the message `another client is deploying to this runtime: try again when its deployment has ended`. While a hold lasts, `program.install`, `firmware.install`, `restart`, `device.reset`, whose boot starts the program (TARGET-02), `bytecode.reload`, which changes the running program and on a computer installs it (§11.3), and the web interface's deployment and rollback (`POST /api/deploy` and `POST /api/rollback`, specification 11 §6.8.2) are accepted only when their `hold` member names it. Any other is refused with that code and message once its parameters are read, before the state of the resource is checked, so that it takes and writes nothing. `shutdown` is never refused for a hold: every client with the access may stop the program at any time. An install (`program.install` or `firmware.install`, and an online change on a computer, which installs its program), a deployment or a rollback that names no hold while no hold lasts holds the runtime itself until it has been answered, so that no client is given the hold in the middle of it and then sees its own install overwritten before its start: the request takes a hold as `deployment.hold` would, a deployment or a rollback names that hold in its `restart`, and until the request has been answered every other client is answered as while a client holds the runtime. The hold ends:
 
@@ -2639,7 +2647,8 @@ connection, the first time over USB, from `trust-runtime` and from the hardware 
 access rights of the control connection. Runtimes on Linux, macOS
 and Windows use it only for the keys whose signatures they trust (specification 44 §5.11), in
 truST's configuration folder of the user that runs them; the operating system holds their other
-settings.
+settings. A chip's control connection over the network is not encrypted, so the canvas sends a new
+Wi-Fi password or control token over USB only and says to connect the cable (specification 25 §5.9).
 
 The file. `device.toml` has the sections `[device]` (`name`, a DNS label of 1 to 32 letters,
 digits and hyphens, neither first nor last a hyphen), `[network.wifi]` (`ssid` of 1 to 32 bytes;
@@ -2689,7 +2698,7 @@ firmware finds the newest record: a later firmware adds a setting as a new field
 `control.token` a text.
 `device.get` (Engineer) reports the stored settings with their sequence, the Wi-Fi password
 replaced by `password_set` and the control token by `token_set`; neither leaves the chip. `device.set {settings}` (Admin)
-checks the settings and stores them while the resource is Stopped, because the erase of a sector
+takes those two marks back as "keep the stored one" (specification 11, the device settings contract), checks the settings and stores them while the resource is Stopped, because the erase of a sector
 masks the interrupts (D.2); they apply at the chip's next boot. `device.reset` (Admin) resets the
 chip once its reply is sent, while the resource is Stopped and, while a client holds the deployment
 hold, only when its `hold` member names it (§11.2), and the chip boots with its stored settings,
@@ -2711,14 +2720,16 @@ network links. Everything above the adapter is shared (ARCH-11). Appendix H defi
 
 **TARGET-04 — Installing truST on a device.** `trust-runtime` and the hardware canvas install the
 truST firmware on a supported chip, over the chip's own USB boot loader or a debug probe, and
-update it later over the control connection. After that, a project is deployed to the board as to
+update it later over the control connection. The canvas updates a chip that it knows over the USB
+cable, and first asks the chip there for its identity: a chip that is another one, or that does not
+say which one it is, is not written. With several chips on USB the user chooses. After that, a project is deployed to the board as to
 any trust-runtime. A chip on USB is found by the USB source of the one search of specification 11:
 a passive listing that reads USB descriptors and never resets or writes a board (owner, 15 October
 2026). A chip that already runs truST is listed as a truST runtime, reachable over USB and, when it
 has a network, found on the network like any runtime (ARCH-12).
 
-The first install. `trust-runtime firmware install --chip <chip> [--port <port>] <folder>` writes
-the release's firmware folder of the chip (`bootloader.bin`, `partitions.bin`, `firmware.bin`)
+The first install. `trust-runtime firmware install --chip <chip> [--port <port>] [<folder>]` writes
+the firmware folder of the chip (`bootloader.bin`, `partitions.bin`, `firmware.bin`)
 through the chip's own boot loader, each file where the chip file's layout places it: on the
 ESP32-C6 through its ROM's download mode over USB-Serial/JTAG (the library of espflash), the boot
 loader at 0x0, the partition table at 0x8000 and the firmware into the first firmware slot at
@@ -2780,7 +2791,7 @@ updated to the newer. Versions compare as release versions, `major.minor.patch`,
 and the tools that open a device's link (`trust-dev test --device`, `trust-runtime conformance
 --device`) write the update to their error output and then carry out the request, for example
 `warning: the runtime runs truST 0.30.9 and these tools are truST 0.31.0: update the runtime to
-truST 0.31.0`, or `...: update these tools to truST 0.31.1` for a newer runtime. The Devices panel
+truST 0.31.0`, or `...: update these tools to truST 0.31.1` for a newer runtime. The Devices & Connections panel
 names the update in the runtime's inspector and offers `Update truST` only to a runtime that is to
 be updated, never an older truST to a newer runtime (specification 25).
 
@@ -2848,7 +2859,12 @@ example one whose memory the chip lacks, would otherwise reset the chip at every
 
 **TARGET-09 — Releases.** Each truST release includes the firmware for every supported chip, built
 from the same version as trust-runtime, with SHA-256 sums (owner, 16 October 2026:
-"the whole point was to release builds for stm32 and esp32").
+"the whole point was to release builds for stm32 and esp32"). The Release workflow builds the firmware
+of each chip that TARGET-04 can install, once, in a job of its own, and puts it beside `trust-runtime`
+as `firmware/<chip>` in every runtime package and in every VS Code extension, so that nobody has to
+find or download it. `trust-runtime firmware install` and Devices & Connections take it from there. The
+packages' own checks refuse a package without it. Today that is the ESP32-C6: the STM32U5A9 joins with
+its first installation from the tools.
 
 **TARGET-10 — No read-out protection.** The owner wants to see the code on a device: "we dont
 want read out protection, i want to be able to see the code" (16 October 2026). truST does not
@@ -2861,7 +2877,7 @@ computer is set up the way a chip is (TARGET-04), from the tools and without a t
 16 December 2026: "Shall we not fix the installation over ssh thru vscode?"). The computers source of
 the one search finds the computer (specification 11, "Computers"); an address is typed only for a
 computer that the search does not find. Rust performs every step; the panel starts it and shows each
-step's progress and result (specification 25 §5.12).
+step's progress and result (specification 25 §5.2).
 
 - **Computers.** Linux with systemd and an SSH server, on x86-64 (`linux-x64`), 64-bit ARM
   (`linux-arm64`) or 32-bit ARMv7 with the 32 double-precision registers of VFPv3-D32 (`linux-armhf`,
@@ -2874,28 +2890,34 @@ step's progress and result (specification 25 §5.12).
   64-bit ARM CPU has the 32 registers of VFPv3-D32, and so does `armv8l`; `armv7l` takes
   `linux-armhf` when its CPU features name `vfpd32`. The install refuses a computer outside these
   with the first of these reasons that applies:
-  - `this computer's CPU is <architecture>; truST runs on x86-64, 64-bit ARM and 32-bit ARMv7`, with
-    the architecture as `uname -m` prints it, or `x86_64 with 32-bit programs`;
-  - `this computer's CPU has 16 double-precision registers; truST's ARMv7 runtime needs the 32 of
-    VFPv3-D32`;
-  - `this computer has no glibc; truST needs glibc 2.28 or newer`, or `this computer has glibc
-    <version>; truST needs 2.28 or newer`;
-  - `this computer does not run systemd; truST's service needs it`;
-  - `this computer has <free> MiB free under <folder>; truST needs <needed> MiB there`, with 256 MiB
-    under `/opt`, 64 MiB under `/var` and 128 MiB under the home folder, which the reason names by its
-    path; the free space is rounded down, and a folder that does not exist yet is measured at its
-    nearest existing parent.
+  - its system is not Linux (`uname -s`): `This is a Windows computer, and truST can install itself
+    from here only on Linux. Install truST on that computer itself and start your runtime there. Then
+    add it here by its address.`, the same with `a Mac`, or `This computer runs <system>. truST runs on
+    Linux, Windows and macOS, and on chips.`;
+  - its processor, with the architecture as `uname -m` prints it, or `x86_64 with 32-bit programs`;
+  - an ARMv7 processor with 16 double-precision registers instead of the 32 of VFPv3-D32;
+  - a Linux without glibc, or with one older than 2.28, which the reason names;
+  - a Linux that does not run systemd;
+  - less than 256 MiB free under `/opt`, 64 MiB under `/var` or 128 MiB under the home folder, which the
+    reason names by its path, with what is free and what is needed; the free space is rounded down, and a
+    folder that does not exist yet is measured at its nearest existing parent.
 
-  A Windows or macOS computer is installed with the release's own installer.
+  Each reason is a sentence of its own that says what is wrong and what the user does next, such as
+  `This computer's Linux is too old: it has glibc 2.24, and truST needs 2.28 or newer. Update it, for
+  example to Debian 10, Ubuntu 20.04 or a later one.` (owner, 23 December 2026: "if you choose a
+  unsupported device a clear message needs to appear and tell whats wrong and how to fix it or give
+  info"). So does every other sentence of this section. A Windows computer whose SSH server knows no
+  `uname` says so by `cmd /c ver`. On a Windows or macOS computer truST is installed on that computer
+  itself, and its runtime is then added by its address.
 - **Signing in.** SSH with a user name and a password, or with a key that the computer already
   accepts: truST's own key (below), a key of the user's SSH agent on Linux and macOS, or a key file
   that `--key` names. At the first connection the tools show the computer's host-key fingerprint as
   `ssh` prints it, `SHA256:` and the unpadded base64 of the SHA-256 of the key, and the user confirms
   it; truST keeps the confirmed key in its own known-hosts file, `ssh/known_hosts` in truST's data
   folder (specification 44 §4.6), in OpenSSH's format. A later connection whose key differs is
-  refused, never accepted silently: `<computer>'s host key is <fingerprint>, not <known fingerprint>
-  as truST knows it; check the computer, and if it was set up anew, remove its line from
-  <known-hosts file>`. After a sign-in with the password, the install adds truST's key to that user's
+  refused, never accepted silently: the reason names both fingerprints and says that the user checks
+  the computer and, if it was set up anew, removes its line from the known-hosts file, which it
+  names. After a sign-in with the password, the install adds truST's key to that user's
   `~/.ssh/authorized_keys` with the comment `truST <name of this computer>`, so that an update and a
   removal sign in without the password; `sudo` still asks for it where the user's `sudo` needs one
   (Root rights; 17 December 2026, checklist G769). An update signed in with the password adds the
@@ -2903,27 +2925,29 @@ step's progress and result (specification 25 §5.12).
   made at its first use and readable by its user alone. The password serves the sign-in and `sudo`
   during this one operation; it is never stored, never written to a log or a file, never put on a
   command line, and never sent anywhere else. A host key that the user does not confirm ends the
-  operation with `the host key of <computer> was not confirmed, so truST did not sign in`; a password
-  that is not given ends it with `no password was given for <user> on <computer>`, and one that the
-  computer refuses with `<computer> refused the password of <user>`. The tools' SSH client checks
+  operation before the sign-in; so does a password that is not given, and one that the computer refuses
+  ends it with `<computer> did not take the password of <user>. Check the user name and the password.`
+  The tools' SSH client checks
   the computer's Ed25519 host key, the one that OpenSSH makes by default, and signs in with Ed25519
   keys; a key file or an agent key of another type is passed over, so that the password is asked
-  for. A computer that does not answer within 10 seconds is refused with `<computer> does not
-  answer on port <port>`, and a command on the computer that has not ended after 10 minutes ends
-  its step with `<computer> did not finish <command> within 10 minutes` (17 December 2026, G747b).
+  for. A name that this computer cannot turn into an address is refused with `No computer called <name>
+  is known in this network. Check the name, or enter its IP address.` A computer that does not answer
+  within 10 seconds is refused with `<computer> does not answer on port <port>. Is it switched on, in
+  this network, and is SSH turned on there?`, and a command on the computer that has not ended after 10
+  minutes ends its step, which the reason names (17 December 2026, G747b).
 - **Root rights.** The software, the service user and the service need root: the install uses
   `sudo`, with the same password where `sudo` asks for one, or the root account when the user signs in
-  as root. A user whom `sudo` refuses, or a computer without `sudo`, is refused with `sudo on <computer> refused <user>; sign in as a
-  user who may use sudo, or as root`.
+  as root. A user whom `sudo` refuses, or a computer without `sudo`, is refused with `<user> may not
+  install software on <computer>. Sign in as a user who may use sudo, or as root.`
 - **What is installed.** The runtime package of the tools' own release (TARGET-05),
   `trust-runtime-<platform>.tar.gz`, downloaded from that release into `packages/v<version>/` of
   truST's data folder, or taken from a file that `--from` names, for a computer or a tools' computer
   without the internet; the release's `SHA256SUMS` then lies beside that file. Its SHA-256 sum is
   checked against the release's `SHA256SUMS` before it is sent and again on the computer after it
-  arrived; a sum that differs stops the install before anything is unpacked, with `<package> has the
-  SHA-256 <sum>; the release lists <sum>`. A release whose `SHA256SUMS` lists no package for the
-  computer's platform stops it with `the release v<version> lists no <package>`, and a file of
-  `--from` that is the package of another platform with `<computer> needs <package>, not <file>`. The
+  arrived; a sum that differs stops the install before anything is unpacked, and the reason names both
+  sums. A release whose `SHA256SUMS` lists no package for the computer's platform stops it with `The
+  release of truST <version> has no package <package> for this computer.`, and a file of `--from` that
+  is the package of another platform with `<computer> needs the package <package>, not <file>.` The
   package is unpacked into `/opt/trust/releases/<version>/`, and `/usr/local/bin/trust-runtime` is a
   link to its `trust-runtime`. A release belongs to root, whoever packed the package: the install
   makes `/opt/trust` and `/opt/trust/releases` root's, with mode `0755`, also where they were made by
@@ -2932,13 +2956,13 @@ step's progress and result (specification 25 §5.12).
   that the services run (17 December 2026, checklist G767: the release workflow packs the package
   as its runner's user, whose number another user can have on the computer). Before the release is
   put in place there, its `trust-runtime --version` must print `trust-runtime <version>`, the tools'
-  release, or the install stops with `<package> holds <what it printed>, not trust-runtime
-  <version>`. A computer whose `/usr/local/bin/trust-runtime` is
+  release, or the install stops with `The package <package> holds <what it printed>, not truST
+  <version>.` A computer whose `/usr/local/bin/trust-runtime` is
   anything but the link to a release in `/opt/trust/releases`, such as a `trust-runtime` installed by
   hand (`docs/public/operate/install-on-target.md`) or a link to another place, is refused at the check,
-  before anything is written, by the install and by the update, with `<computer> has a trust-runtime
-  that these tools did not install (/usr/local/bin/trust-runtime); stop its service and remove it, then
-  try again`: a link put over it would make that runtime's own service run another release at its next
+  before anything is written, by the install and by the update, with `<computer> has a truST that was
+  installed by hand (/usr/local/bin/trust-runtime). Stop its service and remove it, then try again.`: a
+  link put over it would make that runtime's own service run another release at its next
   start, unasked, as rustup refuses to install over a Rust that it did not install. The removal leaves
   such a file alone (17 December 2026, checklist G766; owner, 16 December 2026, on installing truST on a
   computer: "Do whats most professional and best for the user"). No compiler is installed: the tools build a program for the computer's CPU
@@ -2953,10 +2977,10 @@ step's progress and result (specification 25 §5.12).
   `plc` when none is given; it names the instance, the project folder and the resource, until the first
   program downloaded to it gives the resource the project's name (§11.2, "A computer takes the project's
   configuration"). A name that a
-  runtime of the computer has is refused with `a runtime named <name> is installed on <computer>;
-  choose another name, or update truST there`. A further runtime runs the computer's release, so a
-  computer that has another release than the tools' refuses it with `<computer> runs truST <its
-  version>, and these tools install <version>; update truST on <computer> first`. The unit
+  runtime of the computer has is refused with `<computer> has a runtime called <name> already. Choose
+  another name, or add that one by its address.` A further runtime runs the computer's release, so a
+  computer that has another release than the tools' refuses it with `<computer> has truST <its version>,
+  and this is truST <version>. Update truST there first.` The unit
   grants what truST's I/O drivers need and no more: real-time priority and locked memory
   (`CAP_SYS_NICE`, `CAP_IPC_LOCK`), raw Ethernet for EtherCAT (`CAP_NET_RAW`) and server ports below
   1024, such as Modbus TCP's 502 (`CAP_NET_BIND_SERVICE`); `trust` joins the groups of the computer's
@@ -2986,15 +3010,16 @@ step's progress and result (specification 25 §5.12).
   one, as a chip does (§9, §11.2). The install hands the certificate's SHA-256 sum and the token to the
   tools: the panel keeps the token in VS Code's secret storage (specification 25 §5.2) and trusts that
   certificate for that runtime alone, so the first connection has no certificate warning. The install
-  changes no firewall; a port that does not answer is reported as `<computer> does not answer on port
-  <port>; a firewall on it may block the port`.
+  changes no firewall; a port that does not answer is reported as `truST runs on <computer>, but port
+  <port> does not answer. A firewall there may block it: open the port, then add the runtime by its
+  address.`
 - **Ready.** The install starts the service and waits at most 30 seconds until the runtime answers
   `status` over its network endpoint with the token, then reports the runtime's version and its
   control endpoint, and the tools add the runtime to the fleet. A service that does not start is
-  reported with the last 20 lines of its journal: `the runtime <name> did not start on <computer>; its
-  journal ends:` and the lines. A runtime that answers `status` on the computer, asked as the user
-  `trust` through its endpoint file, but not over the network, is reported as not answering on its
-  port (above).
+  reported with the last 20 lines of its journal: `truST is installed on <computer>, but the runtime
+  <name> did not start. Its log ends:` and the lines. A runtime that answers `status` on the computer,
+  asked as the user `trust` through its endpoint file, but not over the network, is reported as not
+  answering on its port (above).
 - **Update** (TARGET-05). A computer that runs the tools' release already is left as it is, and the
   update ends with `updated` and that version: no runtime is stopped. Otherwise the tools' release is
   unpacked into its own folder beside the running one.
@@ -3003,11 +3028,11 @@ step's progress and result (specification 25 §5.12).
   runtimes answers `status` on the computer, asked as the user `trust` through its project's endpoint file (specification 11 §6.8.0a);
   a service started after the switch runs the new release. When a runtime does not answer, the install
   points back to the previous release, starts the services again and fails with both versions and the
-  runtime's journal, `the runtime <name> did not answer on truST <new version>, so <computer> runs truST
-  <previous version> again; its journal ends:` and the lines, the computer's counterpart of a chip's
+  runtime's journal, `The runtime <name> did not start with truST <new version>, so <computer> runs truST
+  <previous version> again. The log of <name> ends:` and the lines, the computer's counterpart of a chip's
   two firmware slots (TARGET-04). A switch that fails, such as a service that `systemctl` does not
-  start, goes back the same way and fails with `switch ended with status <status> on <computer>: <its
-  error output>; <computer> runs truST <previous version> again`, so that an update never leaves the
+  start, goes back the same way and fails with what the computer said and `The update did not work, so
+  <computer> runs truST <previous version> again.`, so that an update never leaves the
   runtimes stopped on the new release (16 December 2026, review of #1243); when the way back fails too,
   the failure names both. The newest release and the one before it are kept. The
   projects and their retained values stay as they are. Each release has a program library of its
@@ -4024,7 +4049,7 @@ Additional modernization and Rust design sources consulted on 9 October 2026:
 | 0.63 | 25 October 2026 | The device settings on a chip (the portability checklist's T2; the owner's TARGET-02, 16 October 2026, and "do whats professional", 25 October 2026). TARGET-02: `device.toml`'s sections and keys with their checks, a key for hardware the chip lacks refused with the reason (ARCH-13); a chip keeps the file in two sectors with a sequence and a CRC-32, the newer whole record winning; `device.get` (Engineer) without the Wi-Fi password, `device.set` (Admin) while Stopped, applying at the next boot, and `device.reset` (Admin) after its reply; a computer refuses the three. |
 | 0.62 | 25 October 2026 | Installing and updating truST on a chip (the portability checklist's T4; the owner, 25 October 2026, on the five open questions: "do whats professional, compare to twin at and codesys and it must follow iec standard. so you deside"). TARGET-04: the first install, `trust-runtime firmware install`, writes the release's firmware folder through the chip's boot loader where the chip file places each part and erases the boot loader's selection; updates go over the control connection into the firmware slot that does not run, with `transfer.begin {"for": "firmware"}` and `firmware.install`, the image checked where it lies, its first bytes and the selection committed last, the chip reset after the reply, the new firmware on trial until its boot is done and rolled back by the boot loader otherwise, as ESP-IDF and embedded CODESYS and TwinCAT devices update; `capabilities` reports `firmware`, and `ctl firmware` runs the update and waits for the chip to run it. D.2: the ESP32-C6's boot loader is ESP-IDF v5.5.1's with rollback; `otadata`, `device_a`/`device_b`, `ota_0`/`ota_1` of 1,984 KiB, and the program store at 0x3F0000 of 4,128 KiB in two slots of 2,064 KiB, which supersedes decision O7 (a compiled program runs from at most 192 KiB of RAM, so no program loses room). H.2: the layout keys `firmware_b`, `firmware_select`, `device_a` and `device_b`. |
 | 0.61 | 25 October 2026 | Merged from the USB lane of 19 October 2026 (its 0.36). §7.4 (PORT-05): the rules of the client, the host side of the byte-stream link (checklist L1a, USB as a way to reach a runtime). Opening a serial port sets DTR on, then RTS off, and nothing else, so the open does not reset the chip; a request longer than the 8,192-byte frame is refused before it is sent, with the chip's own text; text on the port is skipped, 65,536 bytes of it at most; a wait is 5 seconds, and 120 seconds for the reply to `program.install`; a reply head is read whole with `transfer.get`, checked against its CRC-32 and SHA-256, and aborted with `transfer.abort` on any failure; a port that went away (a reset or a power cycle enumerates it again) is reported plainly. Specification 11 §6.8.1 names the `serial://` endpoint and `ctl install`. |
-| 0.60 | 25 October 2026 | The version rule (the portability checklist's T5; the owner's TARGET-05, 16 October 2026). TARGET-05: the tools and runtimes of one release belong together; the older of the two is to be updated to the newer, by release-version order; `trust-runtime ctl` and the tools that open a device's link say so on their error output and carry on; the Devices panel names the update in the inspector and offers `Update truST` only to an older runtime, never a downgrade. Before, nothing compared the versions, and the panel's tray would have offered `Update truST`, this tool's older firmware, to any runtime whose version differed. |
+| 0.60 | 25 October 2026 | The version rule (the portability checklist's T5; the owner's TARGET-05, 16 October 2026). TARGET-05: the tools and runtimes of one release belong together; the older of the two is to be updated to the newer, by release-version order; `trust-runtime ctl` and the tools that open a device's link say so on their error output and carry on; the Devices & Connections panel names the update in the inspector and offers `Update truST` only to an older runtime, never a downgrade. Before, nothing compared the versions, and the panel's tray would have offered `Update truST`, this tool's older firmware, to any runtime whose version differed. |
 | 0.59 | 25 October 2026 | `config.get` and `config.set` on a chip (the portability checklist's T7; a chip works exactly like trust-runtime, the owner, 16 October 2026). TARGET-07: a chip answers both from its installed program's deployment record with the keys every runtime has, in trust-runtime's spellings, by the same shared rules; it commits before the reply, its program takes the watchdog, the fault policy and the retain save interval at its next boundary, a program that has ended takes none, its hardware watchdog's interval follows a new cycle watchdog timeout, and a control token it is given is required from then on (specification 11, the runtime configuration contract). Before, a chip answered both with `unsupported request`, and the record's log level was read by nothing. Found with it on the computer: `config.set` took any text as `log.level`, and the computer's log kept the level it started with; both now follow the contract. |
 | 0.58 | 25 October 2026 | A program that a reset ended stays faulted after the boot (the portability checklist's T8; a chip works exactly like trust-runtime, the owner, 16 October 2026). TARGET-08: the boot starts the program and, before its first scan, faults it with `WatchdogTimeout` after a reset of the hardware watchdog when `runtime.watchdog.hang_action` is `fault`, as trust-runtime's supervisor faults a scan that did not return, and runs it with `abort`, as trust-runtime's service manager starts its process again; after a panic it faults with `ResourcePanic` and the panic's location, as trust-runtime faults a scan's panic, which no policy restarts. The safe outputs follow the watchdog's action after a hang and `[runtime.fault]` after a panic. Before, the chip ran its program again after either reset, so a hung or panicking program ran into the same fault in a loop of resets without saying so. |
 | 0.57 | 25 October 2026 | A time source for a device without a battery-held clock (the owner, 25 October 2026, "add a time source"; specification 44 checklist N15): TARGET-06 adds the computer at the other end of the control connection as a time source beside the time server of `device.toml`, its tools giving the device their clock with `clock.set` each time they open the connection; a device's clock that nobody set counts from `DT#1970-01-01-00:00:00` at power-up and `CURRENT_DT` reads it, as a computer's clock that nobody set does. Appendix D.2: the ESP32-C6's wall clock, SYSTIMER from the crystal while it runs and, over a reset, the time with the LP timer's ticks in RTC fast memory, whose 128 bytes now take 64 bytes from the heap's LP SRAM region (16,256 bytes); the C6's heap, and its reply capacity, is 180,160 bytes, its main heap's 64 KiB that the deleted engine's RAM code took now counted (the capacity left them out), and its descriptor offers the wall clock. |
@@ -4098,6 +4123,7 @@ Additional modernization and Rust design sources consulted on 9 October 2026:
 | 0.95 | 23 December 2026 | Appendix D.2: the C6's RAM code names the functions of the resource loop's supervision that a scan runs, not its module: a stop, a start, a restart and a fault's report run from flash. |
 | 0.96 | 23 December 2026 | The components as the runtimes hold them (specification 52 RC-41 to RC-44, step 2). H.3: a runtime claims no component of which it has only a part, and the runtimes of macOS and Windows lack `analog`, `counter` and `pwm`, whose drivers refuse the start there since they exist, and Windows' lacks `openot`; the text had said that they run every component. §5.1.1: a run of `trust-runtime simulate` needs no board I/O, and a build for a computer target checks against every component that has landed. |
 | 0.97 | 23 December 2026 | ARCH-14, Appendix H: a chip file limits each part of its firmware in `[firmware.sizes]`, the most that the part may take of the flash and of the RAM (specification 52 RC-60). STATE-02: a program starts, and an online change is taken, only when its outputs can take every value of the safe state; until then a value for an address that no output has was left out without a word. TARGET-08, §10: after a hang and after a panic the action and the policy `restart` drive the safe outputs, since no restart follows there. §11.3: after an online change a line of the chip that the new program no longer has goes on with its level. |
+| 0.98 | 23 December 2026 | §11.2, "A computer takes the project's clients": `program.install` takes the files of the S7, EtherNet/IP, ADS and OPC UA clients with the program, and a deployment keeps the files of all four. |
 
 Version 0.8 divides aggregate Scope A into A1–A4, with one final batch per explicitly
 bounded scope, and adds the implementation checklist/current-checkpoint pointer.

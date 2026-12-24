@@ -66,9 +66,9 @@ fn a_changed_key_is_refused_with_both_fingerprints_and_the_way_on() {
     assert_eq!(
         changed_message("192.168.7.2", &other(), &probe(), file),
         format!(
-            "192.168.7.2's host key is {}, not {PROBE_FINGERPRINT} as truST knows it; check the \
-             computer, and if it was set up anew, remove its line from \
-             /home/user/.local/share/trust/ssh/known_hosts",
+            "192.168.7.2 identifies itself with the key {}, and truST knows it by \
+             {PROBE_FINGERPRINT}. Check that it is the right computer. If it was set up anew, \
+             remove its line from /home/user/.local/share/trust/ssh/known_hosts and try again.",
             other().fingerprint()
         )
     );

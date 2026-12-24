@@ -402,3 +402,35 @@ fn a_udp_sockets_failures_are_worded_as_the_table_words_them() {
         assert_eq!((failure.cause(), failure.text()), (cause, text));
     }
 }
+
+/// §3 and §7: a refusal names the entry that it lacks, so that who reads it can add just that one.
+/// Catches an entry with the protocol's name of a well-known port in it, one of the other list, and
+/// one that is read from a refusal of another kind or from a text whose end was cut.
+#[test]
+fn a_refusal_names_the_entry_that_is_missing() {
+    let long = "a".repeat(100);
+    for (failure, missing) in [
+        (
+            Failure::not_in_connect("10.0.1.9", 2000),
+            Some(("connect", "10.0.1.9:2000")),
+        ),
+        (
+            Failure::not_in_connect("press.plant.local", 102),
+            Some(("connect", "press.plant.local:102")),
+        ),
+        (Failure::not_in_listen("", 2222), Some(("listen", "2222"))),
+        (
+            Failure::not_in_listen("192.168.10.5", 102),
+            Some(("listen", "192.168.10.5:102")),
+        ),
+        (Failure::not_local("plc.local"), None),
+        (Failure::port_in_use(502), None),
+        (Failure::not_in_connect(&long, 2000), None),
+    ] {
+        assert_eq!(
+            Failure::missing_entry(failure.text()),
+            missing,
+            "{failure:?}"
+        );
+    }
+}

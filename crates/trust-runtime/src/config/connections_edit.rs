@@ -13,7 +13,7 @@ use crate::error::RuntimeError;
 /// binds. A new list, such as the points of a new connection, gets a header for each entry.
 const CONNECTIONS: Layout = Layout {
     names: &["name", "var"],
-    list_headers: true,
+    headers: true,
 };
 
 /// `text`, an `ads.toml` or an `opcua_client.toml`, or the empty text of a new one, with its

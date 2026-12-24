@@ -168,6 +168,10 @@ impl ChipDriver for ModbusDriver {
         self.exchange.output_health()
     }
 
+    fn is_idle(&self) -> bool {
+        self.exchange.is_idle()
+    }
+
     fn on_error(&self) -> OnError {
         self.exchange.params().on_error
     }

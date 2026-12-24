@@ -11,6 +11,8 @@ use crate::control::comm_handlers::apply::{
 mod authority;
 #[path = "contract_tests/instance_projection.rs"]
 mod instance_projection;
+#[path = "contract_tests/mesh_form.rs"]
+mod mesh_form;
 #[path = "contract_tests/openot_ring.rs"]
 mod openot_ring;
 
@@ -170,7 +172,13 @@ fn configuration_homes_match_apply_ownership() {
         protocol(&protocols, "opcua_client").config_home,
         "opcua_client.toml"
     );
-    assert_eq!(protocol(&protocols, "ads").config_home, "ads.toml");
+    for (protocol_id, home) in [
+        ("ads", "ads.toml"),
+        ("s7", "s7.toml"),
+        ("enip", "enip.toml"),
+    ] {
+        assert_eq!(protocol(&protocols, protocol_id).config_home, home);
+    }
 }
 
 #[test]
@@ -233,6 +241,8 @@ fn runtime_file_route_registry_is_exact() {
                 | "mesh"
                 | "realtime_t0"
                 | "runtime_cloud"
+                | "s7"
+                | "enip"
         );
         assert_eq!(
             supports_runtime_file_protocol(protocol_id),
@@ -467,14 +477,16 @@ fn serialized_static_schema_contains_no_secret_value() {
 }
 
 #[test]
-fn enum_options_are_unique_nonempty_and_contain_default() {
+fn options_are_unique_nonempty_and_contain_default() {
     for protocol in protocols() {
         for field in protocol.fields {
-            if field.field_type == "enum" {
+            let is_choice = field.field_type == "enum"
+                || field.field_type == "number" && field.options.is_some();
+            if is_choice {
                 let options = field
                     .options
                     .as_ref()
-                    .unwrap_or_else(|| panic!("{}.{} enum has no options", protocol.id, field.id));
+                    .unwrap_or_else(|| panic!("{}.{} has no options", protocol.id, field.id));
                 let unique: BTreeSet<_> = options.iter().copied().collect();
                 assert!(
                     !options.is_empty(),
@@ -489,9 +501,12 @@ fn enum_options_are_unique_nonempty_and_contain_default() {
                     protocol.id,
                     field.id
                 );
-                let default = field.default.as_str().expect("enum default string");
+                let default = field
+                    .default
+                    .as_str()
+                    .map_or_else(|| field.default.to_string(), str::to_owned);
                 assert!(
-                    options.contains(&default),
+                    options.contains(&default.as_str()),
                     "{}.{} default {default} is not an option",
                     protocol.id,
                     field.id
@@ -499,7 +514,7 @@ fn enum_options_are_unique_nonempty_and_contain_default() {
             } else {
                 assert!(
                     field.options.is_none(),
-                    "{}.{} has options but is not an enum",
+                    "{}.{} has options but is neither an enum nor a number",
                     protocol.id,
                     field.id
                 );
@@ -618,8 +633,13 @@ fn visibility_predicates_reference_valid_controlling_fields_and_values() {
     }
 }
 
+/// The fields that depend on a choice (specification 11, `comm.schema`): the chip of a GPIO driver and the
+/// folder of an old Linux on the way to its pins, the made-up inputs of an EtherCAT bus on its running
+/// without hardware, and the files and names of the encryption of an MQTT broker on that. Catches a form
+/// that asks for the made-up inputs of a real bus, and one that takes a certificate which the driver
+/// refuses without encryption.
 #[test]
-fn gpio_visibility_predicates_are_the_exact_registered_set() {
+fn visibility_predicates_are_the_exact_registered_set() {
     let protocols = protocols();
     let gpio = protocol(&protocols, "gpio");
     assert_eq!(
@@ -630,12 +650,30 @@ fn gpio_visibility_predicates_are_the_exact_registered_set() {
         field_by_id(gpio, "sysfs_base").visible_when,
         Some(json!({ "field": "backend", "equals": "sysfs" }))
     );
+    assert_eq!(
+        field_by_id(protocol(&protocols, "ethercat"), "mock_inputs").visible_when,
+        Some(json!({ "field": "adapter", "equals": "mock" }))
+    );
+    let mqtt = protocol(&protocols, "mqtt");
+    for (field, advanced) in [
+        ("tls_ca_path", false),
+        ("tls_client_cert_path", true),
+        ("tls_client_key_path", true),
+        ("tls_alpn", true),
+    ] {
+        let field = field_by_id(mqtt, field);
+        assert_eq!(
+            field.visible_when,
+            Some(json!({ "field": "tls", "equals": true }))
+        );
+        assert_eq!(field.advanced, advanced, "{}", field.id);
+    }
     let visible_count = protocols
         .iter()
         .flat_map(|protocol| &protocol.fields)
         .filter(|field| field.visible_when.is_some())
         .count();
-    assert_eq!(visible_count, 2);
+    assert_eq!(visible_count, 7);
 }
 
 #[test]
@@ -709,12 +747,36 @@ fn multi_instance_metadata_matches_configuration_shape() {
     }
 }
 
+/// The runtime accepts every default as it is, with two exceptions (specification 11, communication
+/// schema): an OPC UA server answers nobody without a login until the user allows it, so its form needs
+/// a login or that permission first; and a new Modbus device needs a value that the program reads or
+/// writes. Wrong behaviour caught: a default that the runtime refuses, an OPC UA server that everybody
+/// may read because its form proposed so, and a new Modbus device that does nothing.
 #[test]
 fn directly_applicable_schema_defaults_pass_the_owning_validator() {
     for protocol in protocols().iter().filter(|protocol| {
         IO_PROTOCOL_IDS.contains(&protocol.id) || DIRECT_RUNTIME_PROTOCOL_IDS.contains(&protocol.id)
     }) {
-        let params = defaults_as_toml(protocol);
+        let mut params = defaults_as_toml(protocol);
+        if protocol.id == "opcua" {
+            let refused = validate_defaults(protocol, &params);
+            assert_eq!(refused.len(), 1, "{refused:?}");
+            assert!(errors_contain_field(&refused, "allow_anonymous"));
+            params.insert("username".to_owned(), "operator".into());
+            params.insert("password".to_owned(), "a password".into());
+        }
+        if protocol.id == "modbus_tcp" {
+            let refused = validate_defaults(protocol, &params);
+            assert_eq!(refused.len(), 1, "{refused:?}");
+            assert!(errors_contain_field(&refused, "input_points"));
+            let level = toml::toml! {
+                name = "Level"
+                function = "read_holding_registers"
+                address = 0
+                data_type = "i16"
+            };
+            params.insert("input_points".to_owned(), vec![level].into());
+        }
         let errors = validate_defaults(protocol, &params);
         assert!(
             errors.is_empty(),
@@ -921,63 +983,4 @@ fn object_shapes_are_enforced_by_the_owning_apply_validator() {
             );
         }
     }
-}
-
-/// The description that `runtime.toml`'s schema gives the mesh's setting `key`, which the hover
-/// shows (specification 14 §6.6.12): its lines joined into one text, as the hover joins them,
-/// without its code marks, which the form does not draw, and without its last sentence on the
-/// setting's absence, which the form shows as its default.
-fn mesh_setting_description(key: &str) -> String {
-    /// The first object in `value`, depth first, whose `properties` hold `key`.
-    fn holding<'a>(value: &'a JsonValue, key: &str) -> Option<&'a JsonValue> {
-        match value {
-            JsonValue::Object(object) => {
-                if object
-                    .get("properties")
-                    .is_some_and(|properties| properties.get(key).is_some())
-                {
-                    return Some(value);
-                }
-                object.values().find_map(|child| holding(child, key))
-            }
-            JsonValue::Array(items) => items.iter().find_map(|item| holding(item, key)),
-            _ => None,
-        }
-    }
-    let schema = crate::config::runtime_toml_schema();
-    let mesh = holding(&schema, "zenohd_version").expect("the mesh section of runtime.toml");
-    let description = mesh["properties"][key]["description"]
-        .as_str()
-        .unwrap_or_else(|| panic!("the description of runtime.mesh.{key}"))
-        .replace('`', "")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    description
-        .split(" Absent:")
-        .next()
-        .unwrap_or_default()
-        .to_owned()
-}
-
-/// The mesh's `publish` and `subscribe` name variables of the program, a global, a program
-/// instance's variable, a member or an array element (specification 25 §12.6; the `runtime.toml`
-/// reference), so the form calls them that, and its help is the settings' own description, which
-/// the hover shows. Catches the labels "Publish topics" and "Subscribe mappings" and the help
-/// "Topic patterns this runtime publishes.", which sent a user looking for topics and wildcards,
-/// and a help that drifts from the description of the setting that the form writes.
-#[test]
-fn the_mesh_form_calls_its_names_variables_with_the_settings_description() {
-    let protocols = protocols();
-    let mesh = protocol(&protocols, "mesh");
-    let publish = field_by_id(mesh, "publish");
-    assert_eq!(
-        (publish.label, publish.help.to_owned()),
-        ("Published variables", mesh_setting_description("publish"))
-    );
-    let subscribe = field_by_id(mesh, "subscribe");
-    assert_eq!(
-        (subscribe.label, subscribe.help.to_owned()),
-        ("Subscriptions", mesh_setting_description("subscribe"))
-    );
 }

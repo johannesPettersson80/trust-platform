@@ -23,7 +23,7 @@ trust-tcads-native = { workspace = true, optional = true }
 trust-ads-server = { workspace = true, optional = true }
 trust-s7 = { workspace = true, optional = true }
 trust-runtime-core = { workspace = true, default-features = false, features = ["std"] }
-trust-runtime-services = { workspace = true, optional = true }
+trust-runtime-services = { workspace = true, optional = true, features = ["schemars"] }
 # The critical section of a computer, which the compiled cycle's measured heap
 # (trust-platform-memory) takes: a library leaves the implementation to the program that links
 # it, and Windows' linker refuses a debug build without one.

@@ -41,6 +41,7 @@ fn production_evidence_builder_hashes_declared_inputs() {
             degraded_points: 0,
             last_good_value_ms: Some(1781234567000),
             symbol_version: Some(7),
+            points: Vec::new(),
             summary: "Connected.".to_string(),
         }],
         summary: "ADS connections healthy.".to_string(),

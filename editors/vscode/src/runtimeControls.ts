@@ -5,7 +5,7 @@ import {
   runtimeLifecycleService,
   type RuntimeLifecycleSnapshot,
 } from "./runtimeLifecycle";
-import { LatestRefreshCoordinator } from "./networkCanvas/refreshCoordinator";
+import { LatestRefreshCoordinator } from "./refreshCoordinator";
 import {
   SIMULATOR_RUNTIME_ID,
   type SelectedRuntime,

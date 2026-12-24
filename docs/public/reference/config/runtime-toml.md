@@ -440,8 +440,9 @@ policy refuses every point that it does not name.
 One table for each user. An `engineer` may do whatever an operator may and what needs an
 engineer, such as writing the points that only an engineer may write and changing settings.
 `password` holds the hash of the password, `pbkdf2-sha256:<iterations>:<salt>:<hash>`, which
-[`trust-runtime hmi-password`](../cli/trust-runtime.md#hmi-password) prints and the HMI
-Builder's **Add user…** writes. Never write the password itself.
+[`trust-runtime hmi-password`](../cli/trust-runtime.md#hmi-password) prints, and which the HMI
+Builder's **Add user…** and the runtime's **Settings** in Devices & Connections write. Never write the
+password itself into the file.
 
 <!-- settings: runtime.web.hmi.user[] -->
 

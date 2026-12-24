@@ -1,20 +1,21 @@
-// Specification 25 §5.2, "Install over SSH" (specification 34, TARGET-11): three commands run
-// `trust-runtime computer install|update|remove --json` and show what its JSON lines say, in VS Code's own dialogs; the
-// command decides everything. The command here is a stand-in script that answers as trust-runtime does (specification 34,
-// "Command line"): it plays the scenario that a test wrote beside it, and logs how it was called and what it read from
-// its standard input. The language server, the token store and the fleet setting are the extension's own.
+// Specification 25 §5.2, "Install over SSH" (specification 34, TARGET-04 and TARGET-11): the canvas installs truST on a
+// computer and on a chip, and two commands update and remove it. `trust-runtime` does the work and talks in JSON lines;
+// the extension shows what they say and answers their questions. The command here is a stand-in script that answers as
+// trust-runtime does (specification 34, "Command line"): it plays the scenario that a test wrote beside it, and logs how
+// it was called and what it read from its standard input. The token store is the extension's own.
 import * as assert from "assert";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
 
-import { getTrustConfiguration } from "../../configuration";
-import { DEVICES_CANVAS_ACT_COMMAND } from "../../networkCanvas/canvasCommands";
-import { DeviceSearch } from "../../networkCanvas/deviceSearch";
-import { addComputer, installHostRuntime, workspaceComputers } from "../../networkCanvas/computers";
-import { requestCanvasTopology } from "../../networkCanvas/canvasCommands";
-import { decodeCanvasMessage } from "../../networkCanvas/canvasMessageRouter";
+import {
+  forgetInstallation,
+  installations,
+  installOnChip,
+  installOnComputer,
+  onDidChangeInstallations,
+} from "../../computerInstall";
 import { getControlAuthToken, setControlAuthToken } from "../../runtimeAuth";
 
 /** The computer that the commands are given, and the control endpoint of the runtime that an install of it reports. */
@@ -22,12 +23,10 @@ const COMPUTER = "192.168.7.2:22";
 const ENDPOINT = "tls://192.168.7.2:9901";
 const OPEN_DEVICES_COMMAND = "trust-lsp.networkCanvas.open";
 const ADDRESS_PROMPT = "The computer's address, with :<port> when SSH listens on another port than 22";
-const RUNTIME_NAME_PROMPT = "The runtime's name; leave it empty for the default";
 const REMOVE_DETAIL =
   "Its runtimes stop and their services are removed. Their projects and retained values stay unless you choose Remove truST and its projects.";
 const HOST_KEY_TEXT =
   "The authenticity of 192.168.7.2 can't be established. Its SHA256 fingerprint is SHA256:abc123. Trust it and sign in?";
-const SSH_IDENTIFICATION = "SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u3";
 
 /**
  * The stand-in `trust-runtime`: it logs its arguments and every line it reads, then plays the scenario of the command it
@@ -98,10 +97,10 @@ interface Run {
   readonly exit?: number;
 }
 
-/** What the stand-in plays for `trust-runtime discover` and for `trust-runtime computer`. */
+/** What the stand-in plays for `trust-runtime computer` and for `trust-runtime firmware`. */
 interface Scenario {
-  readonly discover?: Run;
   readonly computer?: Run;
+  readonly firmware?: Run;
 }
 
 interface LogEntry {
@@ -138,58 +137,6 @@ interface Answers {
   readonly info?: (buttons: string[]) => string | undefined;
 }
 
-/** The quick pick that `vscode.window.createQuickPick` is replaced by: it records what the command does to it. */
-class FakeQuickPick {
-  readonly itemHistory: vscode.QuickPickItem[][] = [];
-  readonly busyHistory: boolean[] = [];
-  selectedItems: readonly vscode.QuickPickItem[] = [];
-  disposed = false;
-  private current: readonly vscode.QuickPickItem[] = [];
-  private shown = false;
-  private readonly accepted: Array<() => void> = [];
-  private readonly hidden: Array<() => void> = [];
-
-  get items(): readonly vscode.QuickPickItem[] {
-    return this.current;
-  }
-  set items(value: readonly vscode.QuickPickItem[]) {
-    this.current = value;
-    this.itemHistory.push([...value]);
-  }
-  get busy(): boolean {
-    return this.busyHistory[this.busyHistory.length - 1] ?? false;
-  }
-  set busy(value: boolean) {
-    this.busyHistory.push(value);
-  }
-  onDidAccept(listener: () => void): vscode.Disposable {
-    this.accepted.push(listener);
-    return new vscode.Disposable(() => undefined);
-  }
-  onDidHide(listener: () => void): vscode.Disposable {
-    this.hidden.push(listener);
-    return new vscode.Disposable(() => undefined);
-  }
-  show(): void {
-    this.shown = true;
-  }
-  hide(): void {
-    if (this.shown) {
-      this.shown = false;
-      this.hidden.forEach((listener) => listener());
-    }
-  }
-  dispose(): void {
-    this.disposed = true;
-    this.hide();
-  }
-  /** The user accepts `item`. */
-  accept(item: vscode.QuickPickItem): void {
-    this.selectedItems = [item];
-    this.accepted.forEach((listener) => listener());
-  }
-}
-
 /** Where the stand-in lives, set up for the suite. */
 const fake = { folder: "", executable: "", scenario: "", log: "" };
 
@@ -210,21 +157,6 @@ async function waitUntil(
     }
     await delay(50);
   }
-}
-
-/** Waits until a command has opened its quick pick, and answers it. */
-async function openedPick(picks: readonly FakeQuickPick[]): Promise<FakeQuickPick> {
-  await waitUntil("the pick", () => picks.length > 0);
-  return picks[0];
-}
-
-/** Waits until the language client has registered the server's canvas command, which an install's fleet step asks. */
-async function languageServerReady(): Promise<void> {
-  await waitUntil(
-    "the language server's canvas command",
-    async () => (await vscode.commands.getCommands(true)).includes(DEVICES_CANVAS_ACT_COMMAND),
-    30000
-  );
 }
 
 /** Writes what the stand-in plays from now on, and clears its log. */
@@ -263,29 +195,6 @@ function answersTo(command: string): string[] {
     }
   }
   return lines;
-}
-
-/** A `device` line of `trust-runtime discover --json` for a computer. */
-function computerDevice(
-  id: string,
-  identity: Record<string, string>,
-  ssh: string
-): Record<string, unknown> {
-  return {
-    event: "device",
-    id,
-    addresses: [identity.address],
-    finds: [
-      {
-        protocol: "computer",
-        source: "usb_network",
-        confidence: "confirmed",
-        simulated: false,
-        identity: { kind: "computer", ...identity },
-        params: { ssh },
-      },
-    ],
-  };
 }
 
 function stubDialogs(answers: Answers): Dialogs {
@@ -332,23 +241,6 @@ async function withDialogs<T>(answers: Answers, run: (dialogs: Dialogs) => Promi
   } finally {
     dialogs.restore();
   }
-}
-
-function stubQuickPick(): { readonly picks: FakeQuickPick[]; restore(): void } {
-  const windowLike = vscode.window as unknown as Record<string, unknown>;
-  const original = windowLike.createQuickPick;
-  const picks: FakeQuickPick[] = [];
-  windowLike.createQuickPick = () => {
-    const pick = new FakeQuickPick();
-    picks.push(pick);
-    return pick;
-  };
-  return {
-    picks,
-    restore: () => {
-      windowLike.createQuickPick = original;
-    },
-  };
 }
 
 type ProgressTask = (
@@ -417,6 +309,32 @@ function interceptCommand(command: string): { readonly runs: unknown[][]; restor
   };
 }
 
+/** What the extension's own context gives the installer: nobody signed in before. */
+const host = {
+  globalState: { get: () => undefined, update: async () => undefined },
+} as unknown as vscode.ExtensionContext;
+
+/** Follows what the canvas shows of an installation, and the runtimes that join it. */
+function watched() {
+  const steps: string[] = [];
+  const runtimes: unknown[][] = [];
+  const listener = onDidChangeInstallations(() => {
+    for (const { step, failure } of installations()) {
+      if (failure === undefined) {
+        steps.push(step);
+      }
+    }
+  });
+  return {
+    steps,
+    joined: { runtimes, add: async (...runtime: unknown[]) => void runtimes.push(runtime) },
+    stop: () => {
+      listener.dispose();
+      installations().forEach((left) => forgetInstallation(left.computer));
+    },
+  };
+}
+
 suite("Install over SSH", function () {
   this.timeout(30000);
   // Earlier suites name the built trust-runtime in the workspace's settings, which outrank the user's, so the stand-in
@@ -480,220 +398,62 @@ suite("Install over SSH", function () {
     }
   });
 
-  test("Search for devices previews without writing and Add runtime keeps its destination", async () => {
-    // The old flow went straight to sign-in. It could not draw an empty host, and
-    // opening installation from a node asked the user to select the computer again.
-    await languageServerReady();
-    const saved = new Map<string, unknown>();
-    const context = {
-      globalState: { get: () => undefined },
-      workspaceState: {
-        get: (key: string) => saved.get(key),
-        update: async (key: string, value: unknown) => { saved.set(key, value); },
-      },
-    } as unknown as vscode.ExtensionContext;
-    playScenario({
-      discover: { actions: [{ print: computerDevice("dev:ip:192.168.7.2",
-        { name: "BeagleBone", address: "192.168.7.2", via: "usb_network" }, COMPUTER) }] },
-    });
-    const picks = stubQuickPick();
-    try {
-      const search = new DeviceSearch();
-      type Update = {
-        running: boolean;
-        result?: { cards: Array<{ label: string; actions: Array<{label: string; ssh: string}> }> };
-      };
-      const updates: Update[] = [];
-      const start = () => search.start(context, () => ({
-        computers: workspaceComputers(context), endpoints: [], activeEndpoint: undefined,
-      }), message => updates.push(message as Update));
-      try {
-        start();
-        await waitUntil("the finished preview", () => updates.some(m => !m.running));
-        assert.deepStrictEqual(runsOf("discover"), [["discover", "--json"]], "one search, all sources");
-        const [card] = updates.at(-1)?.result?.cards ?? [];
-        assert.strictEqual(card?.label, "BeagleBone", "a stopped simulator must not invalidate discovery");
-        assert.strictEqual(card?.actions[0]?.label, "Add host");
-        search.dismiss();
-        assert.strictEqual(workspaceComputers(context).length, 0, "dismiss must not write");
-        updates.length = 0;
-        start();
-        await waitUntil("a fresh preview", () => updates.some(m => !m.running));
-        assert.strictEqual(workspaceComputers(context).length, 0);
-        await withDialogs({}, async dialogs => {
-          assert.ok(await addComputer(context, card.label, card.actions[0].ssh));
-          assert.strictEqual(dialogs.boxes.length, 0, "adding a host must not ask for credentials");
-          assert.strictEqual(workspaceComputers(context).length, 1);
-        });
-        search.refresh();
-        await waitUntil("a kept card without a second Add host", () =>
-          updates.at(-1)?.result?.cards[0]?.actions.length === 0);
-        assert.strictEqual(runsOf("discover").length, 2, "keeping a card never starts a search");
-      } finally {
-        search.dismiss();
-      }
-      assert.deepStrictEqual(runsOf("computer"), []);
-      const result = await requestCanvasTopology({
-        computers: workspaceComputers(context), peers: [], discovered: [], run_mode: "simulate", search_query: "",
-      });
-      const host = result.fleet?.hosts.find(h => h.computerAddress === "192.168.7.2");
-      assert.ok(host?.computerId);
-      assert.strictEqual(host.runtimeCount, 0);
-      assert.ok(result.fleet?.hosts.some(h => h.hostname === "This computer"));
-      const id = host.computerId;
-      await withDialogs({}, async dialogs => {
-        await installHostRuntime(context, id, {});
-        assert.deepStrictEqual(dialogs.boxes.map(b => b.prompt), ["The user who signs in on 192.168.7.2:22"]);
-        assert.strictEqual(picks.picks.length, 0);
-        assert.strictEqual(workspaceComputers(context).length, 1, "cancel keeps the host");
-        await installHostRuntime(context, "stale", {});
-        assert.strictEqual(dialogs.boxes.length, 1, "a stale selection never signs in");
-        assert.strictEqual(picks.picks.length, 0, "a missing host cannot fall back to another computer");
-      });
-    } finally {
-      picks.restore();
-    }
-  });
-
-  test("the pick lists the computers that the search finds", async () => {
-    // Catches a pick that lists devices that are no computers, lists an updated device twice, keeps a merged device,
-    // names a computer by something other than its name or address, hands on the address instead of the find's
-    // `params.ssh`, leaves its search running, or asks no user name after a computer was chosen.
-    playScenario({
-      discover: {
-        actions: [
-          { print: { event: "source", id: "usb_network", state: "running" } },
-          { print: computerDevice("dev:ip:192.168.7.2", { name: "beaglebone", address: "192.168.7.2", ssh: SSH_IDENTIFICATION, via: "usb_network" }, "192.168.7.2:22") },
-          { print: computerDevice("dev:ip:192.168.7.9", { address: "192.168.7.9", via: "probe" }, "192.168.7.9:2222") },
-          { print: computerDevice("dev:ip:192.168.7.2", { name: "beaglebone-2", address: "192.168.7.2", ssh: SSH_IDENTIFICATION, via: "usb_network" }, "192.168.7.2:22") },
-          { print: { event: "device", id: "dev:ip:192.168.7.30", addresses: ["192.168.7.30"], finds: [{ protocol: "modbus_tcp", identity: { kind: "modbus_tcp", name: "Pump" } }] } },
-          { print: { event: "merged", id: "dev:ip:192.168.7.9" } },
-          { print: computerDevice("dev:ip:10.0.0.4", { name: "pi", address: "10.0.0.4", ssh: "SSH-2.0-dropbear_2022.83", via: "mdns" }, "10.0.0.4:2222") },
-          { wait: 30000 },
-        ],
-      },
-    });
-    const picks = stubQuickPick();
+  test("installing starts on the canvas", async () => {
+    // Catches a second way to install, with questions of its own (owner, 19 December 2026: no steps in the palette).
+    playScenario({});
+    const opened = interceptCommand(OPEN_DEVICES_COMMAND);
     try {
       await withDialogs({}, async (dialogs) => {
-        const running = vscode.commands.executeCommand("trust-lsp.computer.install");
-        const pick = await openedPick(picks.picks);
-        // The lines are handled in order, so the last device's item shows that the earlier lines were handled.
-        await waitUntil("the last computer in the pick", () => pick.items.some((item) => item.label === "pi"));
-
-        assert.deepStrictEqual(runsOf("discover"), [["discover", "--only", "computer", "--json"]]);
-        assert.deepStrictEqual(
-          pick.items.map((item) => [item.label, item.description, item.detail]),
-          [
-            ["Enter an address…", undefined, undefined],
-            ["beaglebone-2", "192.168.7.2", SSH_IDENTIFICATION],
-            ["pi", "10.0.0.4", "SSH-2.0-dropbear_2022.83"],
-          ],
-          "the pick holds the address item first, then the computers: the updated one once, the merged one gone, no Modbus device"
-        );
-        assert.ok(
-          pick.itemHistory.some((items) =>
-            items.some(
-              (item) =>
-                item.label === "192.168.7.9" && item.description === "192.168.7.9" && item.detail === undefined
-            )
-          ),
-          "a computer without a name shows its address as the label, and no detail without an SSH identification"
-        );
-        assert.strictEqual(pick.busy, true, "the pick is busy while the search runs");
-
-        pick.accept(pick.items[2]);
-        await running;
-        assert.deepStrictEqual(
-          dialogs.boxes.map((box) => box.prompt),
-          ["The user who signs in on 10.0.0.4:2222"],
-          "the user is asked for the computer's `params.ssh`, and nothing else is asked before it is answered"
-        );
-        assert.deepStrictEqual(runsOf("computer"), [], "dismissing the user name runs nothing");
-        await waitUntil("the search to be stopped", () =>
-          logEntries().some((entry) => entry.signal === "SIGTERM" && entry.command === "discover")
-        );
-        assert.ok(pick.disposed, "the pick is closed once a computer is chosen");
+        await vscode.commands.executeCommand("trust-lsp.computer.install");
+        assert.deepStrictEqual(opened.runs, [[{ pane: "add" }]], "the canvas opens where something is added");
+        assert.deepStrictEqual(dialogs.boxes, []);
+        assert.deepStrictEqual(runsOf("computer"), []);
       });
     } finally {
-      picks.restore();
+      opened.restore();
     }
   });
 
-  test("Enter an address… asks for the address and uses it trimmed", async () => {
-    // Catches an address box that is not asked after Enter an address…, a typed address that keeps its spaces or is
-    // checked by the extension, an install that ignores the typed runtime name, and a pick that stays busy after its
-    // search ended on its own.
+  test("an update asks for the computer's address and uses it trimmed", async () => {
+    // Catches a typed address that keeps its spaces or that the extension checks, and an update that stops the programs
+    // of a computer without a question.
     playScenario({
-      discover: { actions: [] },
       computer: {
         actions: [{ print: { result: "failed", step: "connect", error: "The computer did not answer." } }],
         exit: 1,
       },
     });
-    const picks = stubQuickPick();
-    try {
-      await withDialogs(
-        {
-          box: (options) =>
-            options.prompt === ADDRESS_PROMPT ? "  10.0.0.9:2222 " : options.prompt?.startsWith("The user") ? "pi" : "plc2",
-        },
-        async (dialogs) => {
-          const running = vscode.commands.executeCommand("trust-lsp.computer.install");
-          const pick = await openedPick(picks.picks);
-          await waitUntil("the end of the search", () => pick.busyHistory.includes(true) && !pick.busy);
-          assert.deepStrictEqual(
-            pick.items.map((item) => item.label),
-            ["Enter an address…"],
-            "a search that finds nothing leaves the address item"
-          );
-          pick.accept(pick.items[0]);
-          await running;
-          assert.deepStrictEqual(dialogs.boxes.map((box) => box.prompt), [
-            ADDRESS_PROMPT,
-            "The user who signs in on 10.0.0.9:2222",
-            RUNTIME_NAME_PROMPT,
-          ]);
-          assert.deepStrictEqual(runsOf("computer"), [
-            ["computer", "install", "--ssh", "pi@10.0.0.9:2222", "--name", "plc2", "--json"],
-          ]);
-          assert.deepStrictEqual(dialogs.errors, ["The computer did not answer."]);
-        }
-      );
-    } finally {
-      picks.restore();
-    }
+    const box = (options: vscode.InputBoxOptions): string => (options.prompt === ADDRESS_PROMPT ? "  10.0.0.9:2222 " : "pi");
+    await withDialogs({ box, warning: () => undefined }, async (dialogs) => {
+      await vscode.commands.executeCommand("trust-lsp.computer.update");
+      assert.deepStrictEqual(runsOf("computer"), [], "without a yes nothing stops");
+      const [asked] = dialogs.warnings;
+      assert.strictEqual(asked?.message, "Update truST on 10.0.0.9:2222?");
+      assert.match(String(asked?.options?.detail), /^Every program that runs there stops\. Download each one again/);
+    });
+    await withDialogs(
+      { box, warning: () => "Update truST" },
+      async (dialogs) => {
+        await vscode.commands.executeCommand("trust-lsp.computer.update");
+        assert.deepStrictEqual(dialogs.boxes.map((box) => box.prompt), [
+          ADDRESS_PROMPT,
+          "The user who signs in on 10.0.0.9:2222",
+        ]);
+        assert.deepStrictEqual(runsOf("computer"), [["computer", "update", "--ssh", "pi@10.0.0.9:2222", "--json"]]);
+        assert.deepStrictEqual(dialogs.errors, ["The computer did not answer."]);
+      }
+    );
   });
 
-  test("a hidden pick stops the search and ends the command", async () => {
-    // Catches a search that keeps running after Escape (for the rest of its ten seconds, and its process with it), and
-    // a command that goes on to ask for a user after the pick was dismissed.
-    playScenario({
-      discover: {
-        actions: [
-          { print: computerDevice("dev:ip:10.0.0.4", { name: "pi", address: "10.0.0.4", via: "mdns" }, "10.0.0.4:22") },
-          { wait: 30000 },
-        ],
-      },
+  test("a dismissed address ends the command", async () => {
+    // Catches a command that goes on to ask for a user after its first question was dismissed.
+    playScenario({});
+    await withDialogs({}, async (dialogs) => {
+      await vscode.commands.executeCommand("trust-lsp.computer.remove");
+      assert.deepStrictEqual(dialogs.boxes.map((box) => box.prompt), [ADDRESS_PROMPT]);
+      assert.deepStrictEqual(dialogs.warnings, [], "no removal is confirmed");
+      assert.deepStrictEqual(runsOf("computer"), []);
     });
-    const picks = stubQuickPick();
-    try {
-      await withDialogs({}, async (dialogs) => {
-        const running = vscode.commands.executeCommand("trust-lsp.computer.remove");
-        const pick = await openedPick(picks.picks);
-        await waitUntil("the computer in the pick", () => pick.items.some((item) => item.label === "pi"));
-        pick.hide();
-        await running;
-        assert.deepStrictEqual(dialogs.boxes, [], "no question follows a dismissed pick");
-        assert.deepStrictEqual(dialogs.warnings, [], "no removal is confirmed after a dismissed pick");
-        assert.deepStrictEqual(runsOf("computer"), []);
-        await waitUntil("the search to be stopped", () =>
-          logEntries().some((entry) => entry.signal === "SIGTERM" && entry.command === "discover")
-        );
-      });
-    } finally {
-      picks.restore();
-    }
   });
 
   test("a removal asks whether the projects go too", async () => {
@@ -749,9 +509,9 @@ suite("Install over SSH", function () {
     });
   });
 
-  test("an update asks no pick and no runtime name, and shows its text", async () => {
-    // Catches an update that opens the computer pick although it was given the computer, one that asks for a runtime
-    // name, one that adds an install's or a removal's arguments, and one that shows other words than the result's text.
+  test("an update of a given computer asks only for the user, and shows its text", async () => {
+    // Catches an update that asks for the address although it was given the computer, one that adds a removal's
+    // arguments, and one that shows other words than the result's text.
     const updated = "The runtime plc runs truST 0.46.1 on 192.168.7.2.";
     playScenario({
       computer: {
@@ -761,12 +521,11 @@ suite("Install over SSH", function () {
         ],
       },
     });
-    const picks = stubQuickPick();
+    const title = "Updating truST on 192.168.7.2:22";
+    const progress = stubProgress(title);
     try {
       await withDialogs({ box: () => "debian" }, async (dialogs) => {
         await vscode.commands.executeCommand("trust-lsp.computer.update", { ssh: COMPUTER });
-        assert.strictEqual(picks.picks.length, 0, "a command given its computer shows no pick");
-        assert.deepStrictEqual(runsOf("discover"), [], "and does not search");
         assert.deepStrictEqual(runsOf("computer"), [
           ["computer", "update", "--ssh", "debian@192.168.7.2:22", "--json"],
         ]);
@@ -776,8 +535,11 @@ suite("Install over SSH", function () {
         );
         assert.deepStrictEqual(dialogs.infos, [{ message: updated, buttons: [] }]);
       });
+      const location = vscode.ProgressLocation.Notification;
+      assert.deepStrictEqual(progress.options, { location, title, cancellable: false }, "it cannot be cancelled");
+      assert.deepStrictEqual(progress.reports, ["Checking truST on 192.168.7.2"]);
     } finally {
-      picks.restore();
+      progress.restore();
     }
   });
 
@@ -807,23 +569,19 @@ suite("Install over SSH", function () {
     assert.strictEqual(proposed[2], "bob", "the third command proposes the second command's user");
   });
 
-  test("an install answers the questions and keeps the token", async () => {
+  test("an install shows how far it is, answers the questions and keeps the token", async () => {
     // Catches an install that answers a question without asking the user, that answers a dismissed host key or password
     // as accepted, that shows words of its own instead of the lines' `text`, that loses the token or never stores it for
-    // the endpoint, that does not join the fleet, or that shows the install's end without offering Devices & Connections.
-    await languageServerReady();
-    const scope = vscode.workspace.workspaceFolders?.[0]?.uri;
-    const fleetBefore = getTrustConfiguration(scope).inspect<string[]>("runtime.fleetEndpoints")?.workspaceValue;
+    // the endpoint, or that does not put the runtime on the canvas.
     const passwordText = "Password of debian on 192.168.7.2";
-    const installedText = "The runtime plc runs truST 0.46.0 on 192.168.7.2.";
     playScenario({
       computer: {
         actions: [
           { print: { step: "connect", state: "started", text: "Connecting to 192.168.7.2 on port 22" } },
           { print: { step: "connect", state: "done" } },
-          { print: { ask: "host_key", computer: "192.168.7.2:22", fingerprint: "SHA256:abc123", text: HOST_KEY_TEXT } },
+          { print: { ask: "host_key", computer: COMPUTER, fingerprint: "SHA256:abc123", text: HOST_KEY_TEXT } },
           { read: true },
-          { print: { ask: "password", user: "debian", computer: "192.168.7.2:22", text: passwordText } },
+          { print: { ask: "password", user: "debian", computer: COMPUTER, text: passwordText } },
           { read: true },
           { print: { step: "sign_in", state: "started", text: "Signing in as debian" } },
           { print: "this line is not JSON" },
@@ -831,35 +589,18 @@ suite("Install over SSH", function () {
           { print: { step: "package", bytes: 2, total: 3 } },
           { print: { step: "send", state: "started", text: "Sending truST to 192.168.7.2" } },
           { print: { step: "send", bytes: 7, total: null } },
-          {
-            print: {
-              result: "installed",
-              runtime: "plc",
-              endpoint: ENDPOINT,
-              cert_sha256: "ab12cd34",
-              token: "tok-123",
-              version: "0.46.0",
-              text: installedText,
-            },
-          },
+          { print: { result: "installed", runtime: "plc", endpoint: ENDPOINT, token: "tok-123", version: "0.46.0" } },
         ],
       },
     });
-    const progress = stubProgress("Installing truST on 192.168.7.2:22");
-    const opened = interceptCommand(OPEN_DEVICES_COMMAND);
+    const { steps, joined, stop } = watched();
     try {
       await withDialogs(
-        {
-          box: (options) =>
-            options.password ? "s3cret" : options.prompt?.startsWith("The user") ? "debian" : "",
-          warning: () => "Trust and sign in",
-          info: (buttons) => buttons[0],
-        },
+        { box: (options) => (options.password ? "s3cret" : ""), warning: () => "Trust and sign in" },
         async (dialogs) => {
-          await vscode.commands.executeCommand("trust-lsp.computer.install", { ssh: COMPUTER });
-
+          await installOnComputer(host, { computer: "192.168.7.2", ssh: `debian@${COMPUTER}`, name: "plc" }, joined.add);
           assert.deepStrictEqual(runsOf("computer"), [
-            ["computer", "install", "--ssh", "debian@192.168.7.2:22", "--json"],
+            ["computer", "install", "--ssh", "debian@192.168.7.2:22", "--name", "plc", "--json"],
           ]);
           assert.deepStrictEqual(
             answersTo("computer"),
@@ -871,104 +612,119 @@ suite("Install over SSH", function () {
             [{ message: HOST_KEY_TEXT, options: { modal: true }, buttons: ["Trust and sign in"] }],
             "the host key question is the line's text in a modal dialog with Trust and sign in"
           );
-          assert.deepStrictEqual(dialogs.boxes.map((box) => box.prompt), [
-            "The user who signs in on 192.168.7.2:22",
-            RUNTIME_NAME_PROMPT,
-            passwordText,
-          ]);
           assert.deepStrictEqual(
-            dialogs.boxes[2],
-            { password: true, prompt: passwordText, ignoreFocusOut: true },
+            dialogs.boxes,
+            [{ password: true, prompt: passwordText, ignoreFocusOut: true }],
             "the password is asked in a masked box that a click elsewhere does not close"
           );
           assert.deepStrictEqual(
-            progress.options,
-            {
-              location: vscode.ProgressLocation.Notification,
-              title: "Installing truST on 192.168.7.2:22",
-              cancellable: false,
-            },
-            "the notification cannot be cancelled"
-          );
-          assert.deepStrictEqual(
-            progress.reports,
+            steps,
             [
+              "",
               "Connecting to 192.168.7.2 on port 22",
               "Signing in as debian",
               "Packaging truST 0.46.0",
               "Packaging truST 0.46.0 (66 %)",
               "Sending truST to 192.168.7.2",
             ],
-            "each started step's text, and the share of the package that is done (2 of 3 is 66 %); no share without a total"
+            "each started step's text, and the share that is done (2 of 3 is 66 %); no share without a total"
           );
           assert.deepStrictEqual(dialogs.errors, []);
-          assert.deepStrictEqual(dialogs.infos, [
-            { message: installedText, buttons: ["Show in Devices & Connections"] },
-          ]);
-          assert.deepStrictEqual(opened.runs, [[]], "Show in Devices & Connections opens Devices & Connections");
         }
       );
-      assert.strictEqual(
-        await getControlAuthToken(ENDPOINT),
-        "tok-123",
-        "the token is stored for the runtime's control endpoint"
-      );
-      assert.ok(
-        getTrustConfiguration(scope).get<string[]>("runtime.fleetEndpoints", [])?.includes(ENDPOINT),
-        "the runtime's tls:// endpoint joined the fleet"
-      );
+      assert.deepStrictEqual(joined.runtimes, [["192.168.7.2", ENDPOINT]], "the runtime joins the canvas on its computer");
+      assert.deepStrictEqual(installations(), [], "and the installation is no longer shown");
+      assert.strictEqual(await getControlAuthToken(ENDPOINT), "tok-123", "the token is kept for its control endpoint");
     } finally {
-      progress.restore();
-      opened.restore();
+      stop();
       await setControlAuthToken(ENDPOINT, "");
-      await getTrustConfiguration(scope).update(
-        "runtime.fleetEndpoints",
-        fleetBefore,
-        vscode.ConfigurationTarget.Workspace
-      );
     }
   });
 
-  test("a refused host key answers false and shows the failure", async () => {
+  test("an install on a chip hands over what the form asked, and keeps its token for the cable and the network", async () => {
+    // Specification 34 TARGET-04. Catches a Wi-Fi password among the arguments, which every program of the computer may
+    // read, or asked for again; a token that only the network's endpoint has; and a name or a note that gets lost.
+    const usb = "serial:///dev/ttyACM7";
+    playScenario({
+      firmware: {
+        actions: [
+          { print: { step: "write", state: "started", text: "Writing truST" } },
+          { print: { ask: "password", text: "Password of the Wi-Fi network plant" } },
+          { read: true },
+          { print: { result: "installed", chip: "esp32c6", usb, endpoint: ENDPOINT, token: "tok-chip", note: "Join it." } },
+        ],
+      },
+    });
+    const { steps, joined, stop } = watched();
+    try {
+      await withDialogs({}, async (dialogs) => {
+        await installOnChip(
+          host,
+          {
+            computer: "esp32c6@/dev/ttyACM7",
+            chip: { chip: "esp32c6", port: "/dev/ttyACM7", name: "Mixer", wifi: "plant", reset: true, folder: "/tmp/build" },
+          },
+          "s3cret-wifi",
+          joined.add
+        );
+        assert.deepStrictEqual(runsOf("firmware"), [
+          [
+            "firmware", "install", "--json", "--chip", "esp32c6", "--port", "/dev/ttyACM7", "--name", "Mixer",
+            "--wifi", "plant", "--reset-settings", "--", "/tmp/build",
+          ],
+        ]);
+        assert.deepStrictEqual(answersTo("firmware"), ['{"password":"s3cret-wifi"}']);
+        assert.deepStrictEqual(dialogs.boxes, [], "what the form asked is not asked again");
+      });
+      assert.deepStrictEqual(steps, ["", "Writing truST"]);
+      assert.deepStrictEqual(joined.runtimes, [["", ENDPOINT, { label: "Mixer", note: "Join it." }]]);
+      assert.strictEqual(await getControlAuthToken(ENDPOINT), "tok-chip");
+      assert.strictEqual(await getControlAuthToken(usb), "tok-chip");
+    } finally {
+      stop();
+      await setControlAuthToken(ENDPOINT, "");
+      await setControlAuthToken(usb, "");
+    }
+  });
+
+  test("a refused host key answers false, and the canvas keeps the failure", async () => {
     // Catches a dismissed host key question that is answered as trusted (or not answered, which hangs the install), and
     // a failure that is not shown, or shown in other words than the result's `error`.
     const failed = "The host key of 192.168.7.2 was not trusted, so nothing was changed.";
     playScenario({
       computer: {
         actions: [
-          { print: { step: "connect", state: "started", text: "Connecting to 192.168.7.2 on port 22" } },
-          { print: { ask: "host_key", computer: "192.168.7.2:22", fingerprint: "SHA256:abc123", text: HOST_KEY_TEXT } },
+          { print: { ask: "host_key", computer: COMPUTER, fingerprint: "SHA256:abc123", text: HOST_KEY_TEXT } },
           { read: true },
           { print: { result: "failed", step: "connect", error: failed } },
         ],
         exit: 1,
       },
     });
-    await withDialogs(
-      {
-        box: (options) => (options.prompt?.startsWith("The user") ? "debian" : ""),
-        warning: () => undefined,
-      },
-      async (dialogs) => {
-        await vscode.commands.executeCommand("trust-lsp.computer.install", { ssh: COMPUTER });
-        assert.deepStrictEqual(answersTo("computer"), ['{"host_key":false}']);
-        assert.deepStrictEqual(dialogs.errors, [failed]);
-        assert.deepStrictEqual(dialogs.infos, [], "a failed install shows no result");
-        assert.strictEqual(await getControlAuthToken(ENDPOINT), undefined, "a failed install stores no token");
-      }
-    );
+    const { joined, stop } = watched();
+    try {
+      await withDialogs({ warning: () => undefined }, async () => {
+        await installOnComputer(host, { computer: "192.168.7.2", ssh: `debian@${COMPUTER}`, name: "plc" }, joined.add);
+      });
+      assert.deepStrictEqual(answersTo("computer"), ['{"host_key":false}']);
+      assert.deepStrictEqual(installations(), [{ computer: "192.168.7.2", step: "", failure: failed }]);
+      assert.deepStrictEqual(joined.runtimes, []);
+      assert.strictEqual(await getControlAuthToken(ENDPOINT), undefined, "a failed install stores no token");
+    } finally {
+      stop();
+    }
   });
 
   test("a computer command that ends without a result shows its error output", async () => {
-    // Catches an install that ends silently when trust-runtime refuses its arguments (exit status 1, its reason on
+    // Catches an update that ends silently when trust-runtime refuses its arguments (exit status 1, its reason on
     // standard error, no JSON line), and one that shows other words than the reason.
     playScenario({ computer: { stderr: "the address 192.168.7.2:99999 is not valid\n", exit: 1 } });
     await withDialogs(
       { box: (options) => (options.prompt?.startsWith("The user") ? "debian" : "") },
       async (dialogs) => {
-        await vscode.commands.executeCommand("trust-lsp.computer.install", { ssh: "192.168.7.2:99999" });
+        await vscode.commands.executeCommand("trust-lsp.computer.update", { ssh: "192.168.7.2:99999" });
         assert.deepStrictEqual(runsOf("computer"), [
-          ["computer", "install", "--ssh", "debian@192.168.7.2:99999", "--json"],
+          ["computer", "update", "--ssh", "debian@192.168.7.2:99999", "--json"],
         ]);
         assert.deepStrictEqual(dialogs.errors, ["the address 192.168.7.2:99999 is not valid"]);
         assert.deepStrictEqual(dialogs.infos, []);
@@ -1004,50 +760,4 @@ suite("Install over SSH", function () {
     }
   });
 
-  test("the new search and contextual actions reach the host without old toolbar shortcuts", () => {
-    for (const type of ["searchDevices", "dismissSearch", "addComputer", "installHostRuntime", "installChip"]) {
-      const message = { type };
-      assert.strictEqual(decodeCanvasMessage(message), message);
-    }
-    for (const type of ["installOverSsh", "searchHosts"]) assert.strictEqual(decodeCanvasMessage({ type }), undefined);
-  });
-
-  test("automatic inventory listens for runtimes only and never adds targets or starts a full scan", async () => {
-    const context = { globalState: { get: () => undefined } } as unknown as vscode.ExtensionContext;
-    const search = new DeviceSearch();
-    const line = { event: "device", id: "runtime:Mixer", finds: [
-      { protocol: "trust_runtime", identity: { name: "Mixer", control: "tcp://192.0.2.12:9901" } },
-    ] };
-    playScenario({ discover: { actions: [{ print: line }] } });
-    let draws = 0;
-    try {
-      search.observe(context, () => { draws++; });
-      search.observe(context, () => { draws++; });
-      await waitUntil("the automatic inventory", () => draws === 1);
-      assert.deepStrictEqual(runsOf("discover"), [["discover", "--only", "trust_runtime", "--deadline-ms", "3000", "--json"]]);
-      assert.deepStrictEqual(search.inventory, [JSON.stringify(line)]);
-      assert.deepStrictEqual(runsOf("computer"), []);
-    } finally {
-      search.dispose();
-    }
-    assert.deepStrictEqual(search.inventory, []);
-  });
-
-  test("cancel stops an active device search and ignores late replies", async () => {
-    await languageServerReady();
-    playScenario({ discover: { actions: [{ print: { event: "source", id: "usb", state: "searching" } }, { wait: 15000 }] } });
-    const search = new DeviceSearch();
-    const updates: unknown[] = [];
-    const context = { globalState: { get: () => undefined } } as unknown as vscode.ExtensionContext;
-    try {
-      search.start(context, () => ({ computers: [], endpoints: [] }), data => updates.push(data));
-      await waitUntil("a live result before completion", () => updates.length > 0);
-      search.dismiss();
-      await waitUntil("the child to stop", () => logEntries().some(line => line.signal === "SIGTERM"));
-      assert.strictEqual(updates.length, 1, "the dismissed preview must stay closed");
-      assert.deepStrictEqual(runsOf("computer"), []);
-    } finally {
-      search.dismiss();
-    }
-  });
 });

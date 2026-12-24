@@ -4,9 +4,13 @@
 //! The items of a list that the catalog describes are checked as the runtime's configuration
 //! parser reads them (specification 11).
 
+use std::collections::BTreeMap;
+use std::net::{IpAddr, SocketAddr};
+
 use serde_json::{Map, Value};
 
 use super::catalog::{value_text, CatalogField, CatalogProtocol, ItemField, ListTexts};
+use super::table;
 use crate::texts::forms as texts;
 use crate::view::types::FieldError;
 
@@ -36,12 +40,26 @@ pub fn visible(
 /// # Errors
 ///
 /// Every value that does not fit its field's type, as a field error of that field: text in a
-/// number field, a value that is not one of a choice's options, a list or an object that is not
-/// valid JSON, and the first item of a described list that its description refuses. Such a value
-/// is never sent as text.
+/// number field, a value that is not one of a choice's options, a list that is none, each property of
+/// an item that the description of the list refuses, as `points[0].address`, and a name that stands in
+/// a table twice. Such a value is never sent as text.
 pub fn coerce_submission(
     protocol: &CatalogProtocol,
     values: &Map<String, Value>,
+) -> Result<Map<String, Value>, Vec<FieldError>> {
+    coerce_change(protocol, values, &Map::new())
+}
+
+/// [`coerce_submission`] of a form that changes the connection `stored`: an entry of a list that the user left as
+/// it is stays so, also when a new one would need more, such as a name (specification 25 §5.14).
+///
+/// # Errors
+///
+/// As [`coerce_submission`].
+pub fn coerce_change(
+    protocol: &CatalogProtocol,
+    values: &Map<String, Value>,
+    stored: &Map<String, Value>,
 ) -> Result<Map<String, Value>, Vec<FieldError>> {
     let mut params = Map::new();
     let mut errors = Vec::new();
@@ -52,15 +70,14 @@ pub fn coerce_submission(
         if !visible(protocol, field, values) {
             continue;
         }
-        match coerce(protocol, field, value, values) {
+        let stored = stored.get(&field.id).and_then(Value::as_array);
+        let stored = stored.map_or(&[][..], Vec::as_slice);
+        match coerce(protocol, field, value, values, stored) {
             Ok(Some(converted)) => {
                 params.insert(field.id.clone(), converted);
             }
             Ok(None) => {}
-            Err(message) => errors.push(FieldError {
-                field: field.id.clone(),
-                message,
-            }),
+            Err(refused) => errors.extend(refused),
         }
     }
     if errors.is_empty() {
@@ -70,14 +87,21 @@ pub fn coerce_submission(
     }
 }
 
-/// `value` of `field` converted to its type; `None` for a value left out.
+/// `value` of `field` converted to its type; `None` for a value left out. `stored` is what a list holds already.
 fn coerce(
     protocol: &CatalogProtocol,
     field: &CatalogField,
     value: &Value,
     values: &Map<String, Value>,
-) -> Result<Option<Value>, String> {
-    match field.field_type.as_str() {
+    stored: &[Value],
+) -> Result<Option<Value>, Vec<FieldError>> {
+    let one = |message: String| refused(&field.id, message);
+    let converted = match field.field_type.as_str() {
+        "number" if !field.options.is_empty() => whole_number(value)
+            .ok()
+            .filter(|number| field.options.contains(&number.to_string()))
+            .map(Some)
+            .ok_or_else(|| texts::CHOOSE_LISTED_VALUE.to_owned()),
         "number" => whole_number(value).map(Some).map_err(str::to_owned),
         "boolean" => on_off(value).map(Some).map_err(str::to_owned),
         "enum" => value
@@ -86,25 +110,69 @@ fn coerce(
             .filter(|text| field.options.iter().any(|option| option == text))
             .map(|text| Some(Value::String(text.to_owned())))
             .ok_or_else(|| texts::CHOOSE_LISTED_VALUE.to_owned()),
+        // The connection has no such list, and nobody has started one.
+        "json_array" if value.is_null() => Ok(None),
         "json_array" => {
             let items = parsed(value, Value::Array(Vec::new()))
                 .and_then(|value| match value {
                     Value::Array(items) => Some(items),
                     _ => None,
                 })
-                .ok_or_else(|| texts::ENTER_JSON_ARRAY.to_owned())?;
-            list_items(protocol, field, &items, values).map(|items| Some(Value::Array(items)))
+                .ok_or_else(|| one(texts::ENTER_JSON_ARRAY.to_owned()))?;
+            return list_items(protocol, field, &items, values, stored)
+                .map(|items| Some(Value::Array(items)));
         }
-        "json_object" => parsed(value, Value::Object(Map::new()))
-            .filter(Value::is_object)
-            .map(Some)
-            .ok_or_else(|| texts::ENTER_JSON_OBJECT.to_owned()),
+        table::TABLE => {
+            let entries = value
+                .as_array()
+                .ok_or_else(|| one(texts::ENTER_JSON_ARRAY.to_owned()))?;
+            let words = table::words(field);
+            return described_items(protocol, &words, &field.id, entries, values, &[])
+                .and_then(|entries| table::from_entries(field, entries))
+                .map(Some);
+        }
         "string" | "secret" | "path" | "endpoint" => match value {
+            Value::String(text) if field.required && text.trim().is_empty() => {
+                Err(texts::enter(field.example.as_deref()))
+            }
+            Value::String(text) if field.default_port.is_some() => {
+                Ok(Some(Value::String(with_port(text, field.default_port))))
+            }
             Value::String(_) => Ok(Some(value.clone())),
             Value::Null => Ok(None),
             _ => Err(texts::ENTER_TEXT.to_owned()),
         },
         _ => Ok(Some(value.clone())),
+    };
+    converted.map_err(one)
+}
+
+/// The refusal of what the form calls `field`.
+fn refused(field: &str, message: String) -> Vec<FieldError> {
+    vec![FieldError {
+        field: field.to_owned(),
+        message,
+    }]
+}
+
+/// The address `text` with the port `port` when the user typed none: `192.168.0.10` is the whole
+/// answer to where a Modbus device is.
+fn with_port(text: &str, port: Option<u16>) -> String {
+    let text = text.trim();
+    let Some(port) = port else {
+        return text.to_owned();
+    };
+    if let Ok(ip) = text.parse::<IpAddr>() {
+        return SocketAddr::new(ip, port).to_string();
+    }
+    let whole = text.is_empty()
+        || text.contains("://")
+        || text.starts_with('[') && !text.ends_with(']')
+        || !text.starts_with('[') && text.contains(':');
+    if whole {
+        text.to_owned()
+    } else {
+        format!("{text}:{port}")
     }
 }
 
@@ -115,24 +183,66 @@ fn list_items(
     field: &CatalogField,
     items: &[Value],
     values: &Map<String, Value>,
-) -> Result<Vec<Value>, String> {
+    stored: &[Value],
+) -> Result<Vec<Value>, Vec<FieldError>> {
+    let whole = |message: String| refused(&field.id, message);
     match field.list.as_ref() {
         Some(words) if !words.item_fields.is_empty() => {
-            let is_on = |id: &str| switched_on(protocol, values, id);
-            items
-                .iter()
-                .map(|item| described_item(words, item, &is_on))
-                .collect()
+            described_items(protocol, words, &field.id, items, values, stored)
         }
-        Some(words) if words.item_type.is_some() => items.iter().map(unsigned).collect(),
+        Some(words) if words.item_type.is_some() => items
+            .iter()
+            .map(|item| unsigned(item).map_err(whole))
+            .collect(),
         _ => {
             let shape = item_shape(field);
             items
                 .iter()
-                .map(|item| coerce_item(&shape, item).map_err(str::to_owned))
+                .map(|item| coerce_item(&shape, item).map_err(|why| whole(why.to_owned())))
                 .collect()
         }
     }
+}
+
+/// The `items` of the list `field`, whose items `words` describes, each as [`described_item`] converts it, and one
+/// that is `stored` already as it is there.
+fn described_items(
+    protocol: &CatalogProtocol,
+    words: &ListTexts,
+    field: &str,
+    items: &[Value],
+    values: &Map<String, Value>,
+    stored: &[Value],
+) -> Result<Vec<Value>, Vec<FieldError>> {
+    let is_on = |id: &str| switched_on(protocol, values, id);
+    let mut converted = Vec::with_capacity(items.len());
+    let mut errors = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        if let Some(same) = stored.iter().find(|stored| holds_the_same(item, stored)) {
+            converted.push(same.clone());
+            continue;
+        }
+        match described_item(words, item, &format!("{field}[{index}]"), &is_on) {
+            Ok(item) => converted.push(item),
+            Err(refused) => errors.extend(refused),
+        }
+    }
+    if errors.is_empty() {
+        Ok(converted)
+    } else {
+        Err(errors)
+    }
+}
+
+/// Whether the submitted `item` is the `stored` one: the form sends an empty text for what is not set, and a number
+/// as the user sees it.
+fn holds_the_same(item: &Value, stored: &Value) -> bool {
+    let set = |item: &Value| -> Option<BTreeMap<String, String>> {
+        let given = item.as_object()?.iter();
+        let texts = given.map(|(key, value)| (key.clone(), value_text(value).trim().to_owned()));
+        Some(texts.filter(|(_, text)| !text.is_empty()).collect())
+    };
+    set(item).is_some_and(|given| set(stored) == Some(given))
 }
 
 /// Whether the boolean field `id` of the submitted form is on, or else its default.
@@ -143,31 +253,39 @@ fn switched_on(protocol: &CatalogProtocol, values: &Map<String, Value>, id: &str
         .is_some_and(|value| on_off(value) == Ok(Value::Bool(true)))
 }
 
-/// An item of a list of objects that the catalog describes: each described property converted
-/// to its type, an empty one left out unless it is required, and of each group exactly one set,
-/// unless the group's field is on. Any other property keeps its value.
+/// The item `path` of a list of objects that the catalog describes: each described property converted
+/// to its type, one that does not apply and an empty one left out unless it is required, and of each
+/// group exactly one set, unless the group's field is on. Any other property keeps its value.
 fn described_item(
     words: &ListTexts,
     item: &Value,
+    path: &str,
     switched_on: &dyn Fn(&str) -> bool,
-) -> Result<Value, String> {
+) -> Result<Value, Vec<FieldError>> {
     let Value::Object(given) = item else {
-        return Err(texts::ENTER_JSON_OBJECT.to_owned());
+        return Err(refused(path, texts::ENTER_JSON_OBJECT.to_owned()));
     };
     let mut converted = given.clone();
+    let mut errors = Vec::new();
+    let mut refuse = |id: &str, message: String| {
+        errors.push(FieldError {
+            field: format!("{path}.{id}"),
+            message,
+        });
+    };
     for property in &words.item_fields {
-        let value = match given.get(&property.id) {
-            Some(value) => described_value(property, value)?,
-            None => None,
-        };
-        match value {
-            Some(value) => {
+        let value = given.get(&property.id).filter(|_| applies(property, given));
+        match value.map_or(Ok(None), |value| described_value(property, value)) {
+            Ok(Some(value)) => {
                 converted.insert(property.id.clone(), value);
             }
-            None if property.required => return Err(texts::item_required(&property.label)),
-            None => {
+            Ok(None) if property.required && applies(property, given) => {
+                refuse(&property.id, texts::item_required(&property.label));
+            }
+            Ok(None) => {
                 converted.remove(&property.id);
             }
+            Err(message) => refuse(&property.id, message),
         }
     }
     for group in &words.item_one_of {
@@ -187,34 +305,65 @@ fn described_item(
                     .map_or(id.as_str(), |property| property.label.as_str())
             })
             .collect();
+        // The one that the item shows says it.
+        let shown = group.fields.iter().find(|id| given.contains_key(*id));
+        let shown = shown.or(group.fields.first()).map_or("", String::as_str);
         match set {
             1 => {}
             0 if group.unless.as_deref().is_some_and(switched_on) => {}
-            0 => return Err(texts::one_of_missing(&labels)),
-            _ => return Err(texts::one_of_both(&labels)),
+            0 => refuse(shown, texts::one_of_missing(&labels)),
+            _ => refuse(shown, texts::one_of_both(&labels)),
         }
     }
-    Ok(Value::Object(converted))
+    if errors.is_empty() {
+        Ok(Value::Object(converted))
+    } else {
+        Err(errors)
+    }
+}
+
+/// Whether an item with the properties `given` has `property`: one that depends on a choice has it only
+/// for some of its values.
+fn applies(property: &ItemField, given: &Map<String, Value>) -> bool {
+    property.visible_when.as_ref().is_none_or(|rule| {
+        let chosen = given.get(&rule.field).map(value_text);
+        rule.equals
+            .iter()
+            .any(|value| Some(value) == chosen.as_ref())
+    })
 }
 
 /// A described property's value converted to its type: `None` when it is empty, an `enum` only
-/// as one of its options.
+/// as one of its options, and a number also as the hexadecimal text `0x181`, which identifiers are
+/// written in.
 fn described_value(property: &ItemField, value: &Value) -> Result<Option<Value>, String> {
-    let text = match value {
-        Value::String(text) => text.trim(),
-        Value::Null => return Ok(None),
-        _ => return Err(texts::item_text(&property.label)),
-    };
-    if text.is_empty() {
+    let text = value.as_str().map(str::trim);
+    if value.is_null() || text == Some("") {
         return Ok(None);
     }
-    if property.field_type != "enum" {
-        return Ok(Some(value.clone()));
-    }
-    if property.options.iter().any(|option| option == text) {
-        Ok(Some(Value::String(text.to_owned())))
-    } else {
-        Err(texts::item_choice(&property.label))
+    match (property.field_type.as_str(), text) {
+        ("number", Some(text)) => text
+            .strip_prefix("0x")
+            .or_else(|| text.strip_prefix("0X"))
+            .map_or_else(
+                || text.parse().ok(),
+                |digits| i64::from_str_radix(digits, 16).ok(),
+            )
+            .map(|number| Some(Value::from(number)))
+            .ok_or_else(|| texts::item_number(&property.label)),
+        ("number", None) => value
+            .as_i64()
+            .map(|number| Some(Value::from(number)))
+            .ok_or_else(|| texts::item_number(&property.label)),
+        ("boolean", _) => on_off(value)
+            .map(Some)
+            .map_err(|_| texts::item_choice(&property.label)),
+        ("enum", Some(text)) if property.options.iter().any(|option| option == text) => {
+            Ok(Some(Value::String(text.to_owned())))
+        }
+        ("enum", _) => Err(texts::item_choice(&property.label)),
+        (_, Some(_)) => Ok(Some(value.clone())),
+        (_, None) => Err(texts::item_text(&property.label)),
     }
 }
 

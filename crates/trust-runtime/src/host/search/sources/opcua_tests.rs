@@ -129,6 +129,50 @@ fn opcua_endpoints_include_unsupported_ones_marked() {
     );
 }
 
+/// Specification 11 ("Sources"): the URL of an endpoint has the host that was asked, and keeps the port
+/// and the path that the server announced. Catches a connection to `0.0.0.0`, which a truST server in every
+/// network announced: on another computer it leads to that computer itself. It catches a computer's name too
+/// that the network does not know, although the user typed the address.
+#[test]
+fn an_endpoint_has_the_host_that_answered() {
+    let url_of = |announced: &str, asked: &str| {
+        let answer = OpcUaClientEndpointInfo {
+            endpoint_url: announced.to_string(),
+            ..endpoint(false)
+        };
+        let found = opcua_endpoint_finds(asked, Ok(vec![answer]), GET_ENDPOINTS_SOURCE)
+            .expect("the server answered");
+        found[0].params["endpoint_url"]
+            .as_str()
+            .expect("a URL")
+            .to_string()
+    };
+    for (announced, asked, expected) in [
+        (
+            "opc.tcp://0.0.0.0:4840",
+            "opc.tcp://192.168.10.20:4840",
+            "opc.tcp://192.168.10.20:4840",
+        ),
+        (
+            "opc.tcp://BOILER-PC:49320/plant",
+            "opc.tcp://192.168.10.20:4840",
+            "opc.tcp://192.168.10.20:49320/plant",
+        ),
+        (
+            "opc.tcp://[::]:4840/",
+            "opc.tcp://[fd00::20]:4840",
+            "opc.tcp://[fd00::20]:4840/",
+        ),
+        (
+            "opc.tcp://boiler",
+            "opc.tcp://boiler.plant:4840",
+            "opc.tcp://boiler.plant",
+        ),
+    ] {
+        assert_eq!(url_of(announced, asked), expected, "{announced}");
+    }
+}
+
 #[test]
 fn opcua_identity_has_uris_and_certificate_sha256() {
     let find = opcua_find(endpoint_candidate(&endpoint(false)), "10.0.0.5");

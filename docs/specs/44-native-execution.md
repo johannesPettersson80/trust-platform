@@ -375,9 +375,11 @@ CPU calling convention. It carries the same implementation of Structured Text an
 functions (IEC 61131-3 §6.6.2.5 and §7.3).
 
 **NX-08.** The tools carry the compiler. The VS Code extension carries the bundle of its platform
-in its package, beside its tools in `bin/`, and installs it on the first build that needs it,
-with no download (owner, 27 October 2026: "this complete toolchain must be shipped in our vs code
-extension. the user shall not have to install rust by himself"). `trust-runtime` installed on
+in its package, beside its tools in `bin/`, and installs it with no download (owner, 27 October
+2026: "this complete toolchain must be shipped in our vs code extension. the user shall not have to
+install rust by himself"): in the background as soon as a window with a truST project opens, so that
+the first Start need not wait for it (owner, 23 December 2026), and at the latest before the first
+build that needs it. `trust-runtime` installed on
 its own installs the same bundle, beside its tools or downloaded from truST's release server, on
 the first build that needs it once the person agrees, and never silently: in a terminal the build
 asks first, naming where the bundle comes from, its size and its folder; without a terminal, as
@@ -486,10 +488,14 @@ checks every file against the manifest (its size and SHA-256; no file missing, n
 path outside the folder) and the manifest against this release and platform, and only then moves
 the folder into place, so that a stopped or failed install leaves no toolchain the tools would
 use. `--from <file>` installs a bundle file in the same way, without the download and without
-`SHA256SUMS`. Two installs at once take turns on a lock file in `toolchains/`; an install that finds
-the bundle in place says so and does nothing. `--json` writes one JSON object per line for the
-extension: `{"event": "download", "bytes": <n>, "total": <n or null>}`, `{"event": "verify"}`,
-`{"event": "installed", "folder": <path>}` or `{"event": "failed", "error": <text>}`.
+`SHA256SUMS`. `--carried` installs only the bundle beside the tools: it downloads nothing, and does
+nothing when there is none, or when `TRUST_TOOLCHAIN` names a toolchain. Two installs at once take
+turns on a lock file in `toolchains/`; an install that finds the bundle in place says so and does
+nothing, and every install first removes what a stopped one left. `--json` writes one JSON object per
+line for the extension: `{"event": "download", "bytes": <n>, "total": <n or null>}`,
+`{"event": "unpack", "bytes": <n>, "total": <n>}` with the part of the archive that is unpacked, first
+0 and last all of it, `{"event": "verify"}`, `{"event": "installed", "folder": <path>}` or
+`{"event": "failed", "error": <text>}`.
 `trust-runtime toolchain status` names the toolchain the tools use, where it is and its version,
 or that none is installed (`--json`: `{"installed": <bool>, "folder": <path or null>, "source":
 "TRUST_TOOLCHAIN" or "installed" or null, "trust": <version or null>}`).
@@ -505,8 +511,11 @@ truST toolchain 0.44.1 is not installed: …``, and the build and `toolchain sta
 
 **When.** `trust-runtime build`, and every command that builds as it does (`play`, `run` of a
 project without a program, `fleet start`), installs the bundle when it finds none, saying so on
-the standard error; a build whose install fails fails with its reason. The extension, before a
-debug launch, asks `trust-runtime toolchain status` and, when no toolchain is installed, runs
+the standard error; a build whose install fails fails with its reason. The extension runs
+`trust-runtime toolchain install --carried --json` when a window with a truST project opens. Its
+progress stands in the status bar, and its failure is not reported there, since the next build tries
+again and says why. Before a debug launch, the extension waits for that installation when it is under
+way, asks `trust-runtime toolchain status` and, when no toolchain is installed, runs
 `trust-runtime toolchain install --json` with its progress shown; when the install fails, the
 launch goes on, its build fails with the reason (NX-16), and the extension offers "Install
 toolchain from file". A simulator Start's time limit for its launch counts from the end of this
@@ -3770,6 +3779,7 @@ call of library code by a misuse is reported as the runtime error `LibraryMisuse
 | 0.106 | 23 December 2026 | §12.2: the drivers' images of the inputs and outputs get no shorter by an online change. §13.3: one set of forces holds for a whole cycle, the one that held when it started, and a write at an output or a marker address is the value of its variables at once. |
 | 0.107 | 23 December 2026 | §8.11 NX-25, NX-26, NX-28, NX-33: a number that the member's type does not take, outside a subrange or not declared by an enumeration, is misuse and is not written; no form of a link or an event has a layout before step 3 of specification 52, and the SDK offers no call that stages one; the watchdog's action `restart` drives the safe outputs at a call that does not return, since no restart follows. |
 | 0.108 | 23 December 2026 | §5.6: the variables at one hierarchical address share its slot. §8.5: a program that starts or restarts without its scan thread, and one in a test, a bench or a conformance case, has a stack whose end is checked. §13.2: a write or a force at an address while a program is held reaches the variables bound there before the held statement runs. §13.3: a device without memory for the copy that undoes a tool's method call refuses the call. §8.11 NX-33: the log names the fault of a late Stop once. §5.11: the ESP32-C6's firmware hashes with SHA-2's compact rounds. |
+| 0.109 | 23 December 2026 | §4.6 NX-08: the extension installs the toolchain that it carries in the background as soon as a window with a truST project opens (`trust-runtime toolchain install --carried --json`), and a debug launch waits for an installation that is under way. `--json` reports the unpacking too, and every install first removes what a stopped one left. |
 | 0.110 | 24 December 2026 | §7.7 (new, NX-35): the variables whose addresses overlap hold one value in the bits that they share, so that a write of one is read in the others by the next statement; until now each kept its own until the end of the scan. §8.2: the kernel's sixth function `share` and interface version 12. §5.6: bit 7 of an I/O binding's flags says that the declaration gives an initial value. §6.6: a `FOR` loop's control variable at such an address is held in no local. §12.3, §13.2, §13.3: the same at an online change, at a hold, and for a tool's write or force. §13.2, §13.3: a write at an address gives a variable there the bits that it writes alone; until now it also put the image's other bits back into the variable, which the program or a tool had written by name since. §5.6, §5.7: a variable that a function block, a class, a structure or a union declares at an address has a record in every instance, until now only in one that a program or a block there declares by itself, with the variable's own symbol; and a variable of a call at an address is a global. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |

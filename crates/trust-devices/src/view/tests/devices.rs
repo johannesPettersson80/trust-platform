@@ -1,16 +1,14 @@
-//! The devices and systems at the other end of the connections, the links and the mesh bus
-//! (specification 25 §5.7 and §5.13), ported from `network-canvas.test.ts` with its texts.
+//! The devices and systems at the other end of the connections (specification 25 §5.7 and §5.13).
 
 use serde_json::{json, Value};
 
+use super::fixtures::runtime_named;
 use super::peers::{
-    connection, device, endpoint_of, external_of, link_of, link_with, pairs, peer_view, plain,
-    topology_of,
+    connections, device, endpoint_of, external_of, link_of, pairs, peer_view, plain, topology_of,
 };
 use crate::topology::tests::fixtures::fleet_topology;
-use crate::view::devices::link_arrow;
 use crate::view::health;
-use crate::view::types::{ArrowAt, DeviceKind, MeshBus, MeshDrop, Severity, Tone};
+use crate::view::types::{Card, Connection, DeviceKind, DevicesView, RuntimeIcon, Symbol, Tone};
 
 /// An endpoint of `Line runtime` with the role `role`.
 fn endpoint_with_role(id: &str, protocol: &str, role: &str) -> Value {
@@ -19,226 +17,83 @@ fn endpoint_with_role(id: &str, protocol: &str, role: &str) -> Value {
     endpoint
 }
 
-/// The one mesh bus of a view of `endpoints`.
-fn mesh_of(endpoints: Vec<Value>) -> MeshBus {
-    let view = peer_view(
-        topology_of(endpoints, Vec::new(), Vec::new()),
-        None,
-        plain(),
-    );
-    assert_eq!(view.mesh.len(), 1, "one mesh bus");
-    view.mesh[0].clone()
-}
-
-/// The drop of the item `item` of `bus`.
-fn drop_of<'a>(bus: &'a MeshBus, item: &crate::view::types::ItemId) -> &'a MeshDrop {
-    bus.drops
+/// The card of the device at `address`.
+fn card_at<'a>(view: &'a DevicesView, address: &str) -> &'a Card {
+    view.computers
         .iter()
-        .find(|member| &member.item == item)
-        .unwrap_or_else(|| panic!("a drop of {}", item.as_str()))
+        .flat_map(|computer| &computer.runtimes)
+        .flat_map(|runtime| &runtime.branches)
+        .flat_map(|branch| &branch.cards)
+        .find(|card| card.address.as_deref() == Some(address))
+        .unwrap_or_else(|| panic!("a card of {address}"))
 }
 
+/// A device says what its own link proves, and is otherwise in the state of the connection that
+/// reaches it. Catches a device that reads `Connected` because the status of its link is not known, and
+/// a fault that hides behind a connection that works.
 #[test]
-fn link_is_solid_only_for_connected_degraded_error() {
-    for (status, proven) in [
-        ("connected", true),
-        ("degraded", true),
-        ("error", true),
-        ("pending", false),
-        ("configured_policy", false),
-        ("not_configured", false),
-        ("disabled", false),
-        ("unknown", false),
-        ("", false),
+fn a_device_is_in_the_state_that_its_link_proves() {
+    for (link, reaching, word, tone) in [
+        ("connected", "error", "Connected", Tone::Ok),
+        ("degraded", "connected", "Warning", Tone::Warning),
+        ("error", "connected", "Fault", Tone::Error),
+        ("pending", "error", "No connection", Tone::Error),
+        ("configured_policy", "error", "No connection", Tone::Error),
+        ("future_status", "error", "No connection", Tone::Error),
+        ("", "error", "No connection", Tone::Error),
     ] {
-        assert_eq!(health::link_proven(status), proven, "{status:?}");
+        let server = "external:ads";
+        let client = "endpoint:runtime-a:ads";
+        let view = peer_view(
+            topology_of(
+                vec![endpoint_of(client, "ads", "ADS", reaching, "")],
+                vec![link_of("link:ads", client, server, "ads", "client", link)],
+                vec![external_of(server, "Press", "ads")],
+            ),
+            None,
+            plain(),
+        );
+        let state = device(&view, "Press").status.clone().expect("a state");
+        assert_eq!((state.word.as_str(), state.tone), (word, tone), "{link:?}");
     }
-    let statuses = [
-        "pending",
-        "connected",
-        "degraded",
-        "configured_policy",
-        "error",
-    ];
-    let links = statuses
-        .iter()
-        .map(|status| {
-            link_of(
-                &format!("link:{status}"),
-                "endpoint:runtime-a:ads",
-                "external:ads",
-                "ads",
-                "client",
-                status,
-            )
-        })
-        .collect();
-    let topology = topology_of(
-        vec![endpoint_of(
-            "endpoint:runtime-a:ads",
-            "ads",
-            "ADS",
-            "connected",
-            "",
-        )],
-        links,
-        vec![external_of("external:ads", "ads server", "ads")],
-    );
-    let view = peer_view(topology, None, plain());
-    for (word, proven, tone) in [
-        ("Pending", false, Tone::Neutral),
-        ("Connected", true, Tone::Ok),
-        ("Degraded", true, Tone::Warning),
-        ("Configured", false, Tone::Neutral),
-        ("Error", true, Tone::Error),
-    ] {
-        let link = link_with(&view, word);
-        assert_eq!((link.proven, link.tone), (proven, tone), "{word}");
+    for unknown in ["pending", "not_configured", "disabled", "future_status", ""] {
+        assert!(!health::link_proven(unknown), "{unknown:?}");
     }
 }
 
+/// Another runtime of the mesh hangs on the connection that reports it, and says when it does not
+/// answer. Catches a peer that no line reaches, and one that reads as well while it is silent.
 #[test]
-fn unknown_future_link_status_stays_dashed() {
-    assert!(!health::link_proven("future_status"));
-    let topology = topology_of(
-        vec![endpoint_of(
-            "endpoint:runtime-a:ads",
-            "ads",
-            "ADS",
-            "connected",
-            "",
-        )],
-        vec![link_of(
-            "link:future-status",
-            "endpoint:runtime-a:ads",
-            "external:ads",
-            "ads",
-            "client",
-            "future_status",
-        )],
-        vec![external_of("external:ads", "ads server", "ads")],
-    );
-    let view = peer_view(topology, None, plain());
-    let link = link_with(&view, "Future Status");
-    assert!(
-        !link.proven,
-        "an unrecognized status fails closed as unproven"
-    );
-    assert_eq!(link.tone, Tone::Neutral, "and is never green");
-    let bus = mesh_of(vec![endpoint_of(
-        "endpoint:mesh-future",
-        "mesh",
-        "Mesh (future status)",
-        "future_status",
-        "",
-    )]);
-    assert!(
-        bus.draft,
-        "a mesh peer of an unknown status keeps the bus a draft"
-    );
-    assert!(!bus.drops[0].proven);
-}
-
-#[test]
-fn mesh_draft_unless_every_peer_proven() {
-    let mixed = mesh_of(vec![
-        endpoint_of("endpoint:mesh-draft", "mesh", "Mesh (draft)", "pending", ""),
-        endpoint_of("endpoint:mesh-live", "mesh", "Mesh (live)", "connected", ""),
-        endpoint_of(
-            "endpoint:mesh-future",
-            "mesh",
-            "Mesh (future status)",
-            "future_status",
-            "",
-        ),
-    ]);
-    assert!(mixed.draft, "a mixed draft/live fabric stays a draft");
-    assert_eq!(mixed.drops.len(), 3);
-    for member in &mixed.drops {
-        assert!(!member.proven, "every drop of a draft fabric is dashed");
-        assert_eq!(member.tone, Tone::Muted, "a draft fabric is never green");
-    }
-
-    let proven_endpoints = vec![
-        endpoint_of(
-            "endpoint:mesh-degraded",
-            "mesh",
-            "Mesh (degraded)",
-            "degraded",
-            "Mesh peer latency is elevated.",
-        ),
-        endpoint_of(
-            "endpoint:mesh-error",
-            "mesh",
-            "Mesh (error)",
-            "error",
-            "Mesh peer authentication failed.",
-        ),
-    ];
-    let view = peer_view(
-        topology_of(proven_endpoints, Vec::new(), Vec::new()),
-        None,
-        plain(),
-    );
-    let bus = &view.mesh[0];
-    assert!(!bus.draft, "an all-proven degraded/error mesh is solid");
-    let degraded = drop_of(bus, &connection(&view, "Mesh (degraded)").id);
-    assert_eq!(
-        (
-            degraded.proven,
-            degraded.tone,
-            degraded.hover_text.as_deref()
-        ),
-        (
-            true,
-            Tone::Warning,
-            Some("Degraded — Mesh peer latency is elevated.")
-        )
-    );
-    let error = drop_of(bus, &connection(&view, "Mesh (error)").id);
-    assert_eq!(
-        (error.proven, error.tone, error.hover_text.as_deref()),
-        (
-            true,
-            Tone::Error,
-            Some("Error — Mesh peer authentication failed.")
-        )
-    );
-
+fn a_mesh_peer_hangs_on_its_runtime_and_says_that_it_is_silent() {
     let view = peer_view(fleet_topology(), None, plain());
-    let bus = &view.mesh[0];
-    assert!(!bus.draft);
-    let peer = drop_of(bus, &device(&view, "tcp/192.168.77.11:7447").id);
+    let peer = card_at(&view, "192.168.77.11:7447");
     assert_eq!(
-        (peer.proven, peer.tone, peer.hover_text.as_deref()),
-        (
-            true,
-            Tone::Warning,
-            Some("Degraded — tcp/192.168.77.11:7447")
-        ),
-        "the configured peer keeps its status and detail on the shared fabric"
+        (peer.protocol.as_str(), peer.name.as_str()),
+        ("mesh", "truST runtime")
     );
-}
-
-#[test]
-fn single_peer_mesh_has_no_label() {
-    let single = mesh_of(vec![endpoint_of(
-        "endpoint:mesh-draft",
-        "mesh",
-        "Mesh (draft)",
-        "pending",
-        "",
-    )]);
     assert_eq!(
-        single.label, None,
-        "a one-peer fabric has no redundant label"
+        peer.symbol,
+        Symbol::Runtime {
+            icon: RuntimeIcon::Computer
+        },
+        "it has the symbol of every truST runtime"
     );
-    assert_eq!(single.drops.len(), 1);
-    let several = mesh_of(vec![
-        endpoint_of("endpoint:mesh-a", "mesh", "Mesh A", "connected", ""),
-        endpoint_of("endpoint:mesh-b", "mesh", "Mesh B", "connected", ""),
-    ]);
-    assert_eq!(several.label.as_deref(), Some("Mesh fabric"));
+    let known = view
+        .devices
+        .iter()
+        .find(|device| device.id == peer.item)
+        .expect("the other runtime");
+    assert_eq!(
+        known
+            .status
+            .as_ref()
+            .map(|state| (state.word.as_str(), state.tone)),
+        Some(("No connection", Tone::Warning))
+    );
+    assert_eq!(
+        known.detail.as_deref(),
+        Some("The other runtime does not answer")
+    );
 }
 
 #[test]
@@ -314,129 +169,231 @@ fn external_counterparts_use_product_names() {
     );
 }
 
+/// The word on a line shows a lock when the way is encrypted. Catches a lock on a plain connection, and
+/// one on a line that several devices share while one of them is reached without encryption.
 #[test]
-fn link_arrow_follows_direction_and_lock_follows_secure() {
-    assert_eq!(link_arrow("outbound"), ArrowAt::To);
-    assert_eq!(link_arrow(" Inbound "), ArrowAt::From);
-    for direction in ["publish_subscribe", "observed", "policy", ""] {
-        assert_eq!(link_arrow(direction), ArrowAt::None, "{direction:?}");
-    }
-    let mut topology = fleet_topology();
-    topology["links"]
-        .as_array_mut()
-        .expect("links")
-        .push(json!({
-            "id": "link:modbus", "from": "endpoint:runtime-a:modbus_tcp",
-            "to": "external:modbus:10.0.0.9", "protocol": "modbus_tcp", "role": "client",
-            "direction": "outbound", "same_host": false, "status": "connected", "secure": true,
-            "detail": "10.0.0.9:502",
-        }));
-    topology["external"]
-        .as_array_mut()
-        .expect("external systems")
-        .push(json!({
-            "id": "external:modbus:10.0.0.9", "kind": "device", "name": "10.0.0.9:502",
-            "via_protocol": ["modbus_tcp"], "direction": "outbound",
-        }));
-    let view = peer_view(topology, None, plain());
-    let modbus = link_with(&view, "Connected");
-    assert_eq!(
-        (
-            modbus.arrow,
-            modbus.secure,
-            modbus.protocol_label.as_str(),
-            modbus.hover_text.as_deref()
-        ),
-        (
-            ArrowAt::To,
-            true,
-            "Modbus TCP",
-            Some("Connected — 10.0.0.9:502")
-        )
-    );
-    let mqtt = link_with(&view, "Configured");
-    assert_eq!(
-        (mqtt.arrow, mqtt.secure),
-        (ArrowAt::None, false),
-        "publish/subscribe traffic has no one direction"
-    );
+fn only_an_encrypted_way_has_a_lock() {
+    let links = |second: bool| {
+        let endpoint = |name: &str| {
+            let id = format!("endpoint:runtime-a:{name}");
+            endpoint_of(&id, "opcua_client", name, "connected", "")
+        };
+        let link = |name: &str, secure: bool| {
+            let from = format!("endpoint:runtime-a:{name}");
+            let to = format!("external:{name}");
+            let mut link = link_of(name, &from, &to, "opcua_client", "client", "connected");
+            link["secure"] = json!(secure);
+            link
+        };
+        let view = peer_view(
+            topology_of(
+                vec![endpoint("Press"), endpoint("Oven")],
+                vec![link("Press", true), link("Oven", second)],
+                vec![
+                    external_of("external:Press", "Press", "opcua_client"),
+                    external_of("external:Oven", "Oven", "opcua_client"),
+                ],
+            ),
+            None,
+            plain(),
+        );
+        let branch = &runtime_named(&view, "Line runtime").branches[0];
+        let cards = branch.cards.iter().map(|card| card.secure);
+        (branch.secure, cards.collect::<Vec<_>>())
+    };
+    assert_eq!(links(true), (true, vec![true, true]));
+    assert_eq!(links(false), (false, vec![true, false]));
 }
 
-#[test]
-fn subdevices_are_device_cards_of_their_bus() {
+/// A bus of `Line runtime` in the state `health`, with a coupler and a terminal as a runtime reports them:
+/// it knows how the bus is, and of a terminal only what the project says.
+fn bus_in(health: &str, detail: &str) -> DevicesView {
     let mut bus = endpoint_of(
         "endpoint:runtime-a:ethercat",
         "ethercat",
-        "EtherCAT bus",
-        "connected",
-        "Driver is healthy.",
+        "EtherCAT",
+        health,
+        detail,
     );
     bus["role"] = json!("master");
-    bus["children"] = json!([
-        { "id": "slave:1", "kind": "field_slave", "name": "EK1100", "slot": 1, "model": "EK1100",
-          "health": "connected", "detail": "Operational." },
-        { "id": "slave:2", "kind": "field_slave", "name": "Servo drive", "slot": 2,
-          "model": "A6-EC400", "channels": 8, "health": "degraded", "detail": "Following error." },
-    ]);
-    let view = peer_view(
+    let module = |slot: u16, model: &str, channels: u16| {
+        json!({
+            "id": format!("ethercat:slot:{slot}"), "kind": "field_slave",
+            "name": format!("{model} (slot {slot})"), "slot": slot, "model": model,
+            "channels": channels, "health": "configured_policy",
+            "detail": "Configured in io.toml; live EtherCAT discovery may enrich this row.",
+        })
+    };
+    bus["children"] = json!([module(0, "EK1100", 1), module(1, "EL1008", 8)]);
+    bus["params"] = json!({ "adapter": "eth1", "modules": [
+        { "model": "EK1100", "slot": 0 }, { "model": "EL1008", "slot": 1 },
+    ] });
+    peer_view(
         topology_of(vec![bus], Vec::new(), Vec::new()),
         None,
         plain(),
+    )
+}
+
+/// The bus of [`bus_in`].
+fn bus_of(view: &DevicesView) -> &Connection {
+    let buses = connections(view);
+    let mut buses = buses.into_iter();
+    buses
+        .find(|connection| connection.protocol == "ethercat")
+        .expect("the bus")
+}
+
+/// Specification 25 §5.13: a bus names the terminal that dropped out, and the terminals that it has when they
+/// are not the ones of the project. Catches `The device does not answer` with a check of the first cable
+/// while one terminal lost its power, a promise that it comes back by itself, and the byte counts of the
+/// driver as an explanation.
+#[test]
+fn a_bus_says_which_terminal_is_wrong() {
+    let told = |health: &str, detail: &str| {
+        let view = bus_in(health, detail);
+        let bus = bus_of(&view);
+        let problem = bus.inspector.problem.clone().expect("what is wrong");
+        assert_eq!(bus.detail.as_ref(), Some(&problem.title), "said once");
+        let fix: Vec<_> = problem.fix.iter().map(|action| action.id.clone()).collect();
+        (bus.state.word.clone(), problem.title, problem.text, fix)
+    };
+    let firmly =
+        "It is at place 1 of the bus. Check that it has power and that it sits firmly beside the \
+                  one before it. Then restart the runtime.";
+    assert_eq!(
+        told(
+            "error",
+            "Driver faulted: ethercat read: i/o driver error 'EL1008@1 does not answer'"
+        ),
+        (
+            "Fault".to_owned(),
+            "EL1008 does not answer".to_owned(),
+            Some(firmly.to_owned()),
+            vec![]
+        )
     );
-    let bus = connection(&view, "EtherCAT bus");
-    assert_eq!(bus.role_word, "MASTER");
-    let cards: Vec<_> = view
+    assert_eq!(
+        told(
+            "degraded",
+            "Driver is degraded: ethercat write: i/o driver error 'EL1008@1 is in the state SAFE-OP, not \
+             Operational'"
+        ),
+        (
+            "Warning".to_owned(),
+            "EL1008 exchanges no values any more".to_owned(),
+            Some(firmly.to_owned()),
+            vec![]
+        )
+    );
+    let (state, title, text, fix) = told(
+        "error",
+        "Driver faulted: ethercat discovered [EK1100@0, EL1018@1] on adapter 'eth1' (I=1B O=0B); config \
+         expects I=2B O=0B",
+    );
+    assert_eq!(
+        (state.as_str(), title.as_str(), fix),
+        (
+            "Fault",
+            "The terminals are not the ones of the project",
+            vec!["settings".to_owned()]
+        )
+    );
+    assert_eq!(
+        text.as_deref(),
+        Some(
+            "The bus has EK1100 and EL1018, and the project expects EK1100 and EL1008. Correct them in \
+             Settings, or connect the ones of the project. Then restart the runtime."
+        )
+    );
+}
+
+/// Specification 25 §5.13: a terminal is called by what it is, with its place and its channels, and leads to
+/// its bus, where its settings are. Catches its place said twice, as in `EL1008 (slot 1)` beside a 1, and
+/// a sentence for programmers in its panel.
+#[test]
+fn a_terminal_says_what_it_is_and_where() {
+    let view = bus_in("connected", "Driver is healthy.");
+    let bus = bus_of(&view);
+    let terminals: Vec<_> = view
         .devices
         .iter()
         .filter(|device| device.kind == DeviceKind::SubDevice)
         .collect();
     assert_eq!(
-        cards.iter().map(|card| &card.id).collect::<Vec<_>>(),
+        terminals.iter().map(|card| &card.id).collect::<Vec<_>>(),
         bus.subdevices.iter().collect::<Vec<_>>(),
         "the bus names its devices, in their order"
     );
-    for card in &cards {
-        assert_eq!(card.owner.as_ref(), Some(&bus.id), "{}", card.name);
-    }
-    let terminal = device(&view, "EK1100");
+    let [coupler, inputs] = terminals.as_slice() else {
+        panic!("two devices: {terminals:?}");
+    };
     assert_eq!(
-        (
-            terminal.presents.as_str(),
-            terminal.status.as_ref().map(|status| status.word.as_str())
-        ),
-        ("EK1100", Some("Connected"))
+        (coupler.name.as_str(), coupler.presents.as_str()),
+        ("EK1100", "Coupler")
     );
-    let drive = device(&view, "Servo drive");
-    assert_eq!(drive.presents, "A6-EC400");
+    assert_eq!(inputs.name, "EL1008");
+    let panel = &inputs.inspector;
     assert_eq!(
-        drive
-            .status
-            .as_ref()
-            .map(|status| (status.word.as_str(), status.tone)),
-        Some(("Degraded", Tone::Warning))
+        (panel.title.as_str(), panel.kind.as_str()),
+        ("EL1008", "EtherCAT device")
     );
+    assert_eq!(panel.health.as_ref(), Some(&bus.state));
+    assert_eq!(panel.problem, None);
     assert_eq!(
-        pairs(&drive.inspector.sections[0]),
+        pairs(&panel.sections[0]),
         [
-            ("Model", "A6-EC400"),
-            ("Slot", "2"),
-            ("Channels", "8"),
-            ("State", "Degraded"),
-            ("Detail", "Following error."),
-            ("Bus", "EtherCAT bus"),
+            ("Place", "1"),
+            ("Channels", "8 digital inputs"),
+            ("Bus", "EtherCAT bus")
         ]
     );
-    let issues: Vec<_> = view
+    assert_eq!(panel.sections[0].rows[2].link.as_ref(), Some(&bus.id));
+    let of_the_coupler = pairs(&coupler.inspector.sections[0]);
+    assert_eq!(of_the_coupler[..2], [("Place", "0"), ("Type", "Coupler")]);
+    let frame = &runtime_named(&view, "Line runtime").branches[0];
+    let cards: Vec<_> = frame
+        .cards
+        .iter()
+        .map(|card| (card.position, card.name.as_str(), card.address.as_deref()))
+        .collect();
+    assert_eq!(
+        cards,
+        [
+            (Some(0), "EK1100", Some("Coupler")),
+            (Some(1), "EL1008", Some("8 digital inputs")),
+        ]
+    );
+}
+
+/// "A terminal has the state of its bus, which its runtime reports as one: the head of the frame says it, and
+/// a lost bus is one problem, not one for each terminal." Catches three problems at the bottom for one
+/// loose cable, a head that counts terminals as broken, and a terminal that says nothing of it.
+#[test]
+fn a_bus_in_trouble_is_one_problem() {
+    let view = bus_in(
+        "error",
+        "Driver faulted: ethercat read: EL1008@1 does not answer",
+    );
+    let bus = bus_of(&view);
+    let problem = bus.inspector.problem.as_ref().expect("what is wrong");
+    assert_eq!(problem.tone, Tone::Error);
+    let terminal = device(&view, "EL1008");
+    assert_eq!(terminal.status.as_ref(), Some(&bus.state));
+    assert_eq!(terminal.inspector.problem.as_ref(), Some(problem));
+    let told: Vec<_> = view
         .issues
         .groups
         .iter()
-        .filter(|group| group.item.as_ref() == Some(&drive.id))
-        .flat_map(|group| &group.issues)
-        .map(|issue| (issue.text.as_str(), issue.severity))
+        .flat_map(|group| {
+            group
+                .issues
+                .iter()
+                .map(move |issue| (&group.item, &issue.text))
+        })
         .collect();
-    assert_eq!(
-        issues,
-        [("Servo drive: Following error.", Severity::Warning)],
-        "the device's warning is listed once, under it"
-    );
+    assert_eq!(told, [(&Some(bus.id.clone()), &problem.title)]);
+    let frame = &runtime_named(&view, "Line runtime").branches[0];
+    assert_eq!(frame.summary.word, bus.state.word);
+    assert_eq!(frame.summary.tone, Tone::Error);
 }

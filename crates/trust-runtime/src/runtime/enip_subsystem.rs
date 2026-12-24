@@ -7,10 +7,11 @@ use smol_str::SmolStr;
 use trust_runtime_core::native::variables::CompiledVariables;
 use trust_runtime_services::events::EnipRecord;
 
+use super::client_link::{self, ClientLink};
 use super::link_subsystem::{LinkReading, LinkState};
 use super::socket_subsystem::Written;
 use super::{GlobalPort, ProgramNames, UnfitVariable};
-use crate::enip::{Binding, Bridge, Link, Standing, Worker};
+use crate::enip::{Binding, Bridge, Link, Quality, Standing, Worker};
 use crate::error::RuntimeError;
 
 /// A configured connection: the scan's side and the worker.
@@ -146,11 +147,27 @@ impl EnipSubsystem {
             .collect()
     }
 
-    /// The same readings as `Comm.Link`, with each connection's configured destination.
-    pub(super) fn fleet_links(&self) -> impl Iterator<Item = (Option<String>, LinkReading)> + '_ {
+    /// Each connection as the fleet topology reports it. `value` reads a variable of the program,
+    /// which holds the value of each point that is good.
+    pub(super) fn fleet_links<'a>(
+        &'a self,
+        value: &'a dyn Fn(&str) -> Option<String>,
+    ) -> impl Iterator<Item = ClientLink> + 'a {
         self.connections.iter().map(|connection| {
             let bridge = &connection.bridge;
-            (Some(bridge.address()), reading(&bridge.link()))
+            let points = bridge
+                .points()
+                .into_iter()
+                .map(|(var, quality, problem)| (var, quality == Quality::Good, problem))
+                .collect();
+            let link = bridge.link();
+            ClientLink {
+                address: Some(bridge.address()),
+                reading: reading(&link),
+                cause: Some((link.cause.name(), link.cause.check())),
+                settings: Some(bridge.config().settings()),
+                points: client_link::points(points, value),
+            }
         })
     }
 

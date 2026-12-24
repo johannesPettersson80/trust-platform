@@ -98,6 +98,12 @@ pub trait ChipDriver {
         self.health()
     }
 
+    /// Whether the driver has nothing to read or write, so that it has not asked its device and its
+    /// health says nothing about it.
+    fn is_idle(&self) -> bool {
+        false
+    }
+
     /// What an error of the driver does to the resource; `fault` unless its parameters say
     /// otherwise.
     fn on_error(&self) -> OnError {
@@ -228,13 +234,10 @@ impl<P: GpioPins> ProcessIo for ProcessImage<P> {
     }
 
     fn driver_health(&self) -> Vec<IoDriverStatus> {
-        let mut statuses = vec![IoDriverStatus {
-            name: "gpio".into(),
-            health: IoDriverHealth::Ok,
-        }];
+        let mut statuses = vec![IoDriverStatus::new("gpio", IoDriverHealth::Ok)];
         statuses.extend(self.drivers.iter().map(|driver| IoDriverStatus {
-            name: driver.name().into(),
-            health: driver.health(),
+            idle: driver.is_idle(),
+            ..IoDriverStatus::new(driver.name(), driver.health())
         }));
         statuses
     }

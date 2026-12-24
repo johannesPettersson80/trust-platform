@@ -1,11 +1,11 @@
-//! The ten scenarios of the golden views (design §4.3, B4): each a gather and the extension's
+//! The scenarios of the golden views: each a gather and the extension's
 //! facts, as runtimes answer them, projected at `NOW_MS`.
 
 use serde_json::{json, Value};
 use trust_runtime_client::{AuthFailure, TargetProbe};
 
 use super::fixtures::{
-    answered, configured_project, endpoint, gathered, host, managed, no_project, probed, project,
+    answered, configured_project, endpoint, gathered, host, managed, open_project, probed, project,
     report, request, runtime, status, stopped_browsable_project, unanswered, with_simulator,
     CONFIGURED_CONTROL, NOW_MS, SIMULATOR,
 };
@@ -49,6 +49,28 @@ pub(super) fn all() -> Vec<(&'static str, DevicesView)> {
             "servers_and_ads_client",
             super::graph_scenarios::servers_and_ads_client(),
         ),
+        (
+            "computers_of_the_user",
+            super::plant_scenario::computers_of_the_user(),
+        ),
+        (
+            "computers_in_every_state",
+            super::frames::computers_in_every_state(),
+        ),
+        ("simulated_plants", super::plants::simulated_plants()),
+        (
+            "runtimes_that_share_and_talk",
+            super::shared::runtimes_that_share_and_talk(),
+        ),
+        ("shelf_by_itself", super::shelf_scenario::by_itself()),
+        (
+            "shelf_while_searching",
+            super::shelf_scenario::while_searching(),
+        ),
+        (
+            "shelf_after_a_search",
+            super::shelf_scenario::after_a_search(),
+        ),
     ]
 }
 
@@ -62,7 +84,7 @@ fn view(
 
 /// A workspace without a truST project: one stopped simulator on this computer.
 fn empty_project() -> DevicesView {
-    view(no_project(), Vec::new(), host(RunMode::Simulate, ""))
+    view(open_project(), Vec::new(), host(RunMode::Simulate, ""))
 }
 
 /// The project's runtime, configured and not running, in the simulator that is stopped.
@@ -187,7 +209,7 @@ fn runtimes_with_a_chip() -> DevicesView {
 /// A runtime on another computer refused the stored token.
 fn auth_failed_peer() -> DevicesView {
     view(
-        no_project(),
+        open_project(),
         vec![probed(
             TargetOrigin::Configured,
             "tcp://192.168.10.44:5680",
@@ -241,7 +263,7 @@ fn managed_runtimes() -> DevicesView {
 /// The ported `fleetTopology()`: a runtime with a mesh peer and a shared MQTT broker.
 fn mesh() -> DevicesView {
     view(
-        no_project(),
+        open_project(),
         vec![answered(
             TargetOrigin::Configured,
             "tcp://192.168.77.10:5680",
@@ -265,23 +287,30 @@ fn ads_server() -> DevicesView {
     peer_with(runtime("plc", "ADS gateway", "connected", vec![server]))
 }
 
-/// A runtime with an `EtherCAT` bus of two devices.
+/// A runtime with an `EtherCAT` bus of a coupler and two terminals, as a runtime reports it.
 fn ethercat() -> DevicesView {
-    let mut bus = endpoint("io", "ethercat", "EtherCAT bus", "connected");
+    let mut bus = endpoint("io", "ethercat", "EtherCAT", "connected");
     bus["role"] = json!("master");
+    let module = |slot: u16, model: &str, channels: u16| {
+        json!({
+            "id": format!("ethercat:slot:{slot}"), "kind": "field_slave",
+            "name": format!("{model} (slot {slot})"), "slot": slot, "model": model,
+            "channels": channels, "health": "configured_policy",
+            "detail": "Configured in io.toml; live EtherCAT discovery may enrich this row.",
+        })
+    };
     bus["children"] = json!([
-        { "id": "slave:1", "kind": "field_slave", "name": "EK1100", "slot": 1, "model": "EK1100",
-          "health": "connected", "detail": "Operational." },
-        { "id": "slave:2", "kind": "field_slave", "name": "Servo drive", "slot": 2,
-          "model": "A6-EC400", "channels": 8, "health": "degraded", "detail": "Following error." },
+        module(0, "EK1100", 1),
+        module(1, "EL1008", 8),
+        module(2, "EL2008", 8),
     ]);
-    peer_with(runtime("io", "Servo cell", "connected", vec![bus]))
+    peer_with(runtime("io", "Gluing", "connected", vec![bus]))
 }
 
 /// A configured runtime where nothing answers.
 fn unreachable_peer() -> DevicesView {
     view(
-        no_project(),
+        open_project(),
         vec![probed(
             TargetOrigin::Configured,
             "10.0.0.9:5510",
@@ -295,7 +324,7 @@ fn unreachable_peer() -> DevicesView {
 /// One runtime at `tcp://192.168.10.20:5680` on another computer.
 fn peer_with(runtime: Value) -> DevicesView {
     view(
-        no_project(),
+        open_project(),
         vec![answered(
             TargetOrigin::Configured,
             "tcp://192.168.10.20:5680",

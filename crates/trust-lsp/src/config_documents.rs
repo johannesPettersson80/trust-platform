@@ -19,6 +19,7 @@ mod program_patterns;
 #[cfg(test)]
 mod reference_tables;
 mod refusal;
+pub(crate) mod settings;
 mod settings_file;
 
 use std::sync::LazyLock;

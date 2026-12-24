@@ -107,13 +107,13 @@ pub fn settings_schema() -> Value {
             "input_start": {
                 "type": "integer",
                 "description": "The first coil, discrete input or register that the runtime \
-                    reads the input image from when `input_points` is empty, 0 to 65535. It reads \
+                    reads the input image from without `input_points`, 0 to 65535. It reads \
                     as many as the image holds, and they must end by address 65535. Absent: `0`."
             },
             "output_start": {
                 "type": "integer",
                 "description": "The first coil or register that the runtime writes the output \
-                    image to when `output_points` is empty, 0 to 65535. It writes as many as the \
+                    image to without `output_points`, 0 to 65535. It writes as many as the \
                     image holds, and they must end by address 65535; `write_single_coil` writes \
                     only the image's first bit, and `write_single_register` its first two bytes. \
                     Absent: `0`."
@@ -150,7 +150,7 @@ pub fn settings_schema() -> Value {
                     by one into the input image. Each has its own place in the image, type and \
                     scaling, and they take the place of reading the image whole from \
                     `input_start`. No two share an address of one Modbus table or a bit of the \
-                    image. Absent: none."
+                    image. Empty: nothing is read. Absent: the whole input image is read."
             },
             "output_points": {
                 "type": "array",
@@ -158,7 +158,8 @@ pub fn settings_schema() -> Value {
                 "description": "Coils or registers that the runtime writes one by one from the \
                     output image. Each has its own place in the image, type and scaling, and they \
                     take the place of writing the image whole from `output_start`. No two share an \
-                    address of one Modbus table or a bit of the image. Absent: none."
+                    address of one Modbus table or a bit of the image. Empty: nothing is written. \
+                    Absent: the whole output image is written."
             },
             "vendor_name": expected("vendor name"),
             "product_code": expected("product code"),
@@ -197,6 +198,12 @@ fn point(verb: &str, image: &str) -> Value {
         "type": "object",
         "required": ["address", "image_offset"],
         "properties": {
+            "name": {
+                "type": "string",
+                "description": "The program's variable that holds the value. Devices & Connections \
+                    declares it at the point's place in the image. Absent: the program reads the \
+                    place by its address."
+            },
             "address": {
                 "type": "integer",
                 "description": "The point's coil, discrete input or first register, 0 to \

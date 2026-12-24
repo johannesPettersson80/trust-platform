@@ -21,6 +21,8 @@ use super::scope::{authority_host_and_port, DiscoverScope};
 use super::SourceContext;
 
 const OPCUA_PORT: u16 = 4840;
+/// The scheme of an OPC UA endpoint.
+const OPC_TCP: &str = "opc.tcp://";
 /// How long one GetEndpoints call may take, even when the search deadline is farther away.
 const OPCUA_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(10);
 /// The label of an endpoint whose server has no application name.
@@ -70,10 +72,13 @@ pub(super) fn opcua_endpoints_answered(
             "No OPC UA endpoints were advertised by {endpoint_url}."
         )),
         Ok(endpoints) => Ok(endpoints
-            .iter()
-            .map(|endpoint| DiscoverCandidate {
-                source,
-                ..endpoint_candidate(endpoint)
+            .into_iter()
+            .map(|mut endpoint| {
+                endpoint.endpoint_url = at_the_host_asked(&endpoint.endpoint_url, endpoint_url);
+                DiscoverCandidate {
+                    source,
+                    ..endpoint_candidate(&endpoint)
+                }
             })
             .collect()),
         Err(error) => Err(format!("OPC UA discovery did not complete: {error}")),
@@ -101,10 +106,34 @@ pub(super) fn opcua_endpoint_finds(
 /// so that a server found by its announcement or by a discovery server is the device of its own
 /// address.
 pub(super) fn endpoint_host(endpoint_url: &str) -> Option<&str> {
-    let authority = endpoint_url.strip_prefix("opc.tcp://")?;
+    let authority = endpoint_url.strip_prefix(OPC_TCP)?;
     let authority = authority.split(['/', '?', '#']).next().unwrap_or(authority);
     let host = host_part(authority);
     (!host.is_empty()).then_some(host)
+}
+
+/// `announced`, the URL that a server gives one of its endpoints, with the host of `asked`, the URL that
+/// it just answered at (specification 11, "Sources"). A server that listens in every network calls itself
+/// `0.0.0.0`, and many a server gives its computer's name, which the network need not know. The OPC UA
+/// client goes by the host of its own URL in the same way.
+fn at_the_host_asked(announced: &str, asked: &str) -> String {
+    let after_host = |url: &str| {
+        let authority_and_path = url.strip_prefix(OPC_TCP)?;
+        let end = authority_and_path
+            .find(['/', '?', '#'])
+            .unwrap_or(authority_and_path.len());
+        let (authority, path) = authority_and_path.split_at(end);
+        let port = match authority.rsplit_once(']') {
+            Some((_, port)) => port,
+            None => authority.find(':').map_or("", |colon| &authority[colon..]),
+        };
+        Some(format!("{port}{path}"))
+    };
+    match (endpoint_host(asked), after_host(announced)) {
+        (Some(host), Some(rest)) if host.contains(':') => format!("{OPC_TCP}[{host}]{rest}"),
+        (Some(host), Some(rest)) => format!("{OPC_TCP}{host}{rest}"),
+        _ => announced.to_string(),
+    }
 }
 
 /// How long one GetEndpoints or FindServers call of a search may wait: the call's own timeout, cut

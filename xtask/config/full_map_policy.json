@@ -883,6 +883,14 @@
       "rationale": "tests take each test's own temporary path from the shared test support (specification 22, Native test and docs-capture lifecycle portability)"
     },
     {
+      "from": "trust-chips",
+      "to": "trust-test-support",
+      "kind": "dev",
+      "status": "allowed",
+      "owner": "verification",
+      "rationale": "tests take each test's own temporary path from the shared test support (specification 22, Native test and docs-capture lifecycle portability)"
+    },
+    {
       "from": "trust-devices",
       "to": "trust-test-support",
       "kind": "dev",
@@ -2629,12 +2637,12 @@
       },
       {
         "crate_name": "trust-devices",
-        "module_name": "canvas",
-        "path": "crates/trust-devices/src/canvas",
-        "owner": "devices/canvas",
-        "rationale": "the Network Canvas's rules moved from TypeScript into Rust (inventory rows D1-D12, 26 October 2026): fleet view, local items, ADS, OPC UA, plans and their tests; each file stays below 1000 lines",
-        "review_date": "2026-10-26",
-        "split_plan": "split canvas into canvas::fleet (view, controls) and canvas::comm (forms, ADS, OPC UA, plans) when either half grows"
+        "module_name": "topology",
+        "path": "crates/trust-devices/src/topology",
+        "owner": "VS Code Devices & Connections",
+        "rationale": "the one picture of a plant that Devices & Connections shows (specification 25 §5.6): who is whom across the project, the runtimes' reports and the finds, in focused child modules (wire, clients, computers, announced, identity, merge, synthetic), half of it their tests; each file stays below 1000 lines",
+        "review_date": "2026-12-23",
+        "split_plan": "move the decoding of what runtimes answer (wire, clients) to a module of its own when it grows"
       },
       {
         "crate_name": "trust-runtime-services",
@@ -2662,6 +2670,15 @@
         "rationale": "the configuration documents and their hover (specification 14 \u00a76.6.12, specification 25 \u00a712.2): the documents, the key at a position, the hover's layout, the settings of drivers and the settings file's schema, in focused child modules each below 1000 lines; most of its lines are the hover tests, one file per configuration file",
         "review_date": "2026-12-11",
         "split_plan": "move the hover tests of each configuration file into a config_documents::tests child module when a production file approaches 1000 lines"
+      },
+      {
+        "crate_name": "trust-devices",
+        "module_name": "texts",
+        "path": "crates/trust-devices/src/texts",
+        "owner": "trust-devices/texts",
+        "rationale": "Every word that Devices & Connections shows stands in this module (specification 25 section 5.5), so that one thing has one name on every screen. It holds constants and short sentence builders and no rules; the aggregate is the sum of the screens' words, not one implementation.",
+        "review_date": "2026-12-23",
+        "split_plan": "Keep one file for each part of the page: cards, chips, computers, connections, devices, forms, browsing, searching, settings, states, problems and the controller bar. Split a file that approaches 1000 lines by the screen that shows its words; a rule that decides which words are shown stays in the module that owns the decision."
       }
     ],
     "function_size_allowlist": [
@@ -2794,14 +2811,6 @@
         "split_plan": "Split per endpoint family while preserving the single fleet response contract."
       },
       {
-        "path": "crates/trust-runtime/src/control/comm_handlers/schema.rs",
-        "name": "schema_v4_exposes_categories_config_homes_and_ads_protocols_without_profiles",
-        "owner": "runtime/communication tests",
-        "rationale": "Schema v4 coverage locks protocol categories, config homes, and ADS exposure in one compatibility assertion",
-        "review_date": "2026-07-08",
-        "split_plan": "Split schema tests by category once protocol schema churn settles."
-      },
-      {
         "path": "crates/trust-runtime/src/host/ads/onboarding/doctor.rs",
         "name": "run_step",
         "owner": "runtime/ADS onboarding",
@@ -2840,14 +2849,6 @@
         "rationale": "OPC UA client apply currently owns validation, runtime.toml mutation, and point projection in one writeback path",
         "review_date": "2026-07-08",
         "split_plan": "Extract validation and TOML serialization helpers after protocol journey acceptance."
-      },
-      {
-        "path": "crates/trust-runtime/src/control/comm_handlers/apply/runtime_file.rs",
-        "name": "apply_ads_protocol",
-        "owner": "runtime/communication",
-        "rationale": "ADS apply currently owns route, point mapping, and runtime.toml writeback in one protocol-specific path",
-        "review_date": "2026-07-08",
-        "split_plan": "Extract ADS validation and writeback helpers after TwinCAT browse/use acceptance."
       },
       {
         "path": "crates/trust-runtime/src/web/aux_routes.rs",
@@ -3652,7 +3653,7 @@
       },
       {
         "path": "crates/trust-runtime/src/bin/trust-runtime/lifecycle.rs",
-        "line": 194,
+        "line": 269,
         "owner": "trust-runtime fleet lifecycle, Windows (a started runtime holds no handle of its caller)",
         "invariant": "On Windows only, before a managed runtime is started, the process clears the inherit flag of its own standard handles with windows-sys SetHandleInformation; the handles stay open and usable, the call changes no data, and a null or closed handle is refused without effect.",
         "test_evidence": "cargo test -p trust-runtime --test devices_engine (view_shows_a_started_project_runtime_with_its_connections reads the fleet start answer to its end on Windows); RUSTFLAGS=-Dwarnings cargo check -p trust-runtime --all-targets --target x86_64-pc-windows-gnu.",

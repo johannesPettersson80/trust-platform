@@ -112,6 +112,15 @@ impl Repeats for Timed {
     }
 }
 
+/// Where a block was switched on last, for a block that is switched off (specification 11 §6.8.1a).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LastUse {
+    /// Its `Host` and `Port`, or a server's `LocalHost` and `Port`.
+    pub target: (String, u16),
+    /// Whether its latest attempt there failed, so that it was switched off without a connection.
+    pub failed: bool,
+}
+
 /// The events of one block's link, between the scans: what it records, at the times the runtime
 /// gives in milliseconds from a clock of its own that only goes forward, and what the block's
 /// traffic keeps of them, at the times the runtime gives as the connection did them.
@@ -120,6 +129,8 @@ pub struct History {
     link: String,
     /// The block's `Host` and `Port` while it is enabled; a server's `LocalHost` and `Port`.
     target: Option<(String, u16)>,
+    /// Where it was enabled last, while it is switched off.
+    last_use: Option<LastUse>,
     /// Which block it is, as its last order said: to connect, to listen or to open a UDP socket
     /// (§4 to §6).
     kind: BlockKind,
@@ -150,6 +161,7 @@ impl History {
         Self {
             link,
             target: None,
+            last_use: None,
             kind: BlockKind::TcpClient,
             listening: false,
             open: None,
@@ -178,6 +190,12 @@ impl History {
             .map(|(host, port)| (host.as_str(), *port))
     }
 
+    /// Where the block was switched on last; none while it is switched on, and before its first use.
+    #[must_use]
+    pub fn last_use(&self) -> Option<&LastUse> {
+        self.last_use.as_ref()
+    }
+
     /// The open connection: the address and port it reached, a server's client, or where a UDP
     /// socket receives, and when it opened, in microseconds since 1970 (UTC), as the runtime noted
     /// its opening (§8 item 4).
@@ -200,6 +218,7 @@ impl History {
             | Order::Open { host, port } => {
                 self.close(now, time_us, carried);
                 self.target = Some((host.clone(), *port));
+                self.last_use = None;
                 self.kind = match order {
                     Order::Listen { .. } => BlockKind::TcpServer,
                     Order::Open { .. } => BlockKind::UdpSocket,
@@ -210,7 +229,12 @@ impl History {
             }
             Order::Close => {
                 self.close(now, time_us, carried);
-                self.target = None;
+                if let Some(target) = self.target.take() {
+                    self.last_use = Some(LastUse {
+                        target,
+                        failed: self.failed.is_some(),
+                    });
+                }
                 self.listening = false;
             }
         }

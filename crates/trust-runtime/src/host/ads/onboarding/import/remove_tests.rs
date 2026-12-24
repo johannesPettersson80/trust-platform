@@ -4,7 +4,7 @@ use trust_ads_core::{
 
 use super::*;
 
-/// The literal `ads.toml` of the VS Code test `ads-tag-config-mutation.test.ts` (lines 10-50).
+/// An `ads.toml` with two connections of port 301, one of port 851 and comments.
 const ADS_TOML_BEFORE: &str = r#"[[connections]]
 name = "line_301"
 target_net_id = "100.67.6.217.1.1"
@@ -47,8 +47,7 @@ type = "USINT"
 
 #[test]
 fn ads_tag_remove_rewrites_ads_toml_and_regenerates_st() {
-    // VS Code test `unchecking removes the tag from matching ADS connections only`
-    // (ads-tag-config-mutation.test.ts, lines 9-63) with its literal TOML (lines 10-50): only the
+    // Specification 25 §5.8: unticking a variable removes it from the matching connections only. The
     // port-301 connections lose `Task 4.Inputs.Var 1`; line_851 and its point stay.
     let device = AdsTagDevice {
         host: Some("192.168.77.11".to_string()),

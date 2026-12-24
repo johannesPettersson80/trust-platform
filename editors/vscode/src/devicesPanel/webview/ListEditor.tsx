@@ -1,300 +1,194 @@
-// One list field of a form, drawn from the Rust view model (design §4.5 "D3: forms and the Add
-// dialog", specification 25 §5.4 and §5.9). Rust decides an item's title and the number after it,
-// what shows while the list is empty, whether an item can be added, what one item holds, each
-// property's label, its choices, and the properties the item may set instead. This component draws
-// those and reports every change of the value through `onChange`; it decides no label and no rule.
+// The items of a list setting, such as the points of a Modbus device (specification 25 §5.9).
+// Rust gives the item's form, its words and the item that `Add` appends; the editor sends the
+// whole list back.
 
 import React from "react";
+import { Plus, X } from "lucide-react";
 
-import type {
-  FieldKind,
-  FormField,
-  ListEditor as ListEditorModel,
-  ListProperty,
-} from "./formTypes";
-import {
-  listAddStyle,
-  listEditorStyle,
-  listEmptyStyle,
-  listItemHeaderStyle,
-  listItemStyle,
-  listItemTitleStyle,
-  listPropertyGridStyle,
-  listPropertyInputStyle,
-  listPropertyLabelLineStyle,
-  listPropertyLabelStyle,
-  listPropertyRequiredStyle,
-  listPropertyRowStyle,
-  listPropertyStyle,
-  listRemoveStyle,
-} from "./styles";
+import { ValueInput } from "./Field";
+import type { ListEditor as ListForm, ListProperty } from "./formTypes";
 
-/** Whether `value` is a JSON object rather than a scalar or an array. */
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** A deep copy of a list item, so editing an item never changes the template it came from. */
-function cloneItem(item: unknown): unknown {
-  if (item === null || typeof item !== "object") {
-    return item;
+/** Whether an item shows `property`: what it holds, and what a new item would ask for. */
+function shows(property: ListProperty, item: Record<string, unknown>, fresh: unknown): boolean {
+  const set = (key: string) => key in item;
+  const rule = property.visible_when;
+  if (rule !== undefined && !rule.equals.includes(String(item[rule.field] ?? ""))) {
+    return false;
   }
-  return JSON.parse(JSON.stringify(item)) as unknown;
+  return (
+    set(property.key) ||
+    (isObject(fresh) && property.key in fresh && !property.alternatives.some(set))
+  );
 }
 
-/** A value as the text an input shows: an absent or null value is empty. */
-function textValue(value: unknown): string {
-  if (value === undefined || value === null) {
-    return "";
-  }
-  return String(value);
-}
-
-/**
- * One list field (specification 25 §5.4 and §5.9): each item under its numbered title, with one
- * input per property for an object item and the way to set an alternative beside it; the button
- * that appends `item_template`; a remove button on each item; and `empty_text` while there are no
- * items. Every change of the value is reported to `onChange`.
- */
 export function ListEditor({
-  field,
+  id,
+  editor,
+  value,
+  disabled = false,
+  refusalOf = () => undefined,
   onChange,
 }: {
-  /** The list field, as the view gives it. */
-  field: FormField;
-  /** Called with the new value whenever an item is added, changed or removed. */
+  id: string;
+  editor: ListForm;
+  value: unknown;
+  disabled?: boolean;
+  /** Why a property of an item was refused, such as that of `[0].address`. */
+  refusalOf?: (key: string) => string | undefined;
   onChange: (value: unknown) => void;
 }) {
-  const editor = field.list;
-  if (editor === undefined) {
-    return null;
-  }
-  const items: unknown[] = Array.isArray(field.value) ? field.value : [];
-  const replace = (index: number, item: unknown) => {
+  const items: unknown[] = Array.isArray(value) ? value : [];
+  const without = (value === null ? editor.absent_text : undefined) ?? editor.empty_text;
+  const replace = (index: number, item: unknown) =>
     onChange(items.map((current, at) => (at === index ? item : current)));
-  };
-  const remove = (index: number) => {
-    onChange(items.filter((_, at) => at !== index));
-  };
-  const add = () => {
-    onChange([...items, cloneItem(editor.item_template)]);
-  };
   return (
-    <div data-role="list-editor" data-field={field.id} style={listEditorStyle}>
-      {items.length === 0 ? (
-        <div data-role="list-empty" style={listEmptyStyle}>
-          {editor.empty_text}
-        </div>
-      ) : (
-        items.map((item, index) => (
-          <div key={index} data-role="list-item" style={listItemStyle}>
-            <div data-role="list-item-header" style={listItemHeaderStyle}>
-              <span data-role="list-item-title" style={listItemTitleStyle}>
-                {`${editor.item_title} ${index + 1}`}
-              </span>
-              <button
-                type="button"
-                data-role="list-remove"
-                aria-label="Remove item"
-                onClick={() => remove(index)}
-                style={listRemoveStyle}
-              >
-                ✕
-              </button>
+    <div className="items" id={id} role="group">
+      {items.length === 0 && <p className="field-help">{without}</p>}
+      {items.map((item, index) => {
+        const title = `${editor.item_title} ${index + editor.first_number}`;
+        const remove = (
+          <button
+            type="button"
+            className="quiet-icon item-remove"
+            aria-label={`Remove ${title}`}
+            title="Remove"
+            disabled={disabled}
+            onClick={() => onChange(items.filter((_, at) => at !== index))}
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        );
+        // One value is a line of its own; several that belong together have a frame.
+        return isObject(item) ? (
+          <fieldset key={index} className="item">
+            <legend>{title}</legend>
+            {remove}
+            <div className="item-grid">
+              {editor.properties
+                .filter((property) => shows(property, item, editor.item_template))
+                .map((property) => (
+                  <Property
+                    key={property.key}
+                    id={`${id}-${index}-${property.key}`}
+                    property={property}
+                    item={item}
+                    all={editor.properties}
+                    helped={index === 0}
+                    refused={refusalOf(`[${index}].${property.key}`)}
+                    disabled={disabled}
+                    onChange={(next) => replace(index, next)}
+                  />
+                ))}
             </div>
-            {isPlainObject(item) ? (
-              <ObjectItem item={item} editor={editor} onChange={(next) => replace(index, next)} />
-            ) : (
-              <ItemInput
-                kind={editor.item_kind}
-                value={item}
-                onChange={(next) => replace(index, next)}
-              />
-            )}
+          </fieldset>
+        ) : (
+          <div key={index} className="item-line">
+            <ValueInput
+              id={`${id}-${index}`}
+              kind={editor.item_kind}
+              name={title}
+              value={item}
+              options={[]}
+              disabled={disabled}
+              onChange={(next) => replace(index, next)}
+            />
+            {remove}
           </div>
-        ))
-      )}
+        );
+      })}
       <button
         type="button"
-        data-role="list-add"
-        disabled={!editor.can_add}
-        onClick={add}
-        style={listAddStyle(editor.can_add)}
+        className="button small"
+        disabled={disabled || !editor.can_add}
+        onClick={() => onChange([...items, structuredClone(editor.item_template)])}
       >
+        <Plus size={14} aria-hidden="true" />
         {editor.add_label}
       </button>
     </div>
   );
 }
 
-/** An object item: one input per property the item sets, with its alternatives beside it. */
-function ObjectItem({
-  item,
-  editor,
-  onChange,
-}: {
-  item: Record<string, unknown>;
-  editor: ListEditorModel;
-  onChange: (item: Record<string, unknown>) => void;
-}) {
-  const properties = editor.properties.filter((property) =>
-    Object.prototype.hasOwnProperty.call(item, property.key),
-  );
-  return (
-    <div data-role="list-item-properties" style={listPropertyGridStyle}>
-      {properties.map((property) => (
-        <PropertyField
-          key={property.key}
-          property={property}
-          item={item}
-          properties={editor.properties}
-          onChange={onChange}
-        />
-      ))}
-    </div>
-  );
-}
-
-/** One property of an object item and, when it has them, the way to set an alternative instead. */
-function PropertyField({
+/** One property of an item. An item sets one of several alternatives, such as a tag or a slice. */
+function Property({
+  id,
   property,
   item,
-  properties,
+  all,
+  helped,
+  refused,
+  disabled,
   onChange,
 }: {
+  id: string;
   property: ListProperty;
   item: Record<string, unknown>;
-  properties: ListProperty[];
+  all: ListProperty[];
+  /** The first item says what each property is; the others are the same. */
+  helped: boolean;
+  refused?: string;
+  disabled: boolean;
   onChange: (item: Record<string, unknown>) => void;
 }) {
   const choices = [property.key, ...property.alternatives]
-    .map((key) => properties.find((candidate) => candidate.key === key))
+    .map((key) => all.find((candidate) => candidate.key === key))
     .filter((candidate): candidate is ListProperty => candidate !== undefined);
+  const helps = helped && property.help !== "";
+  const described = helps || refused !== undefined ? `${id}-help` : undefined;
+  const swap = (chosen: string) => {
+    const { [property.key]: _, ...rest } = item;
+    onChange({ ...rest, [chosen]: "" });
+  };
   return (
-    <div data-role="list-property" data-property={property.key} style={listPropertyStyle}>
-      <div
-        data-role="list-property-label-line"
-        data-required={property.required ? "true" : "false"}
-        style={listPropertyLabelLineStyle}
-      >
-        <span data-role="list-property-label" style={listPropertyLabelStyle}>
+    <div className="property">
+      {choices.length > 1 ? (
+        <select
+          className="input small"
+          aria-label="What the item sets"
+          value={property.key}
+          disabled={disabled}
+          onChange={(event) => swap(event.target.value)}
+        >
+          {choices.map((choice) => (
+            <option key={choice.key} value={choice.key}>
+              {choice.label}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <label htmlFor={id}>
           {property.label}
-        </span>
-        {property.required ? (
-          <span data-role="list-property-required" style={listPropertyRequiredStyle}>
-            {" *"}
-          </span>
-        ) : null}
-      </div>
-      <div style={listPropertyRowStyle}>
-        <PropertyInput
-          property={property}
-          value={item[property.key]}
-          onChange={(next) => onChange({ ...item, [property.key]: next })}
-        />
-        {choices.length > 1 ? (
-          <select
-            data-role="list-alternative"
-            aria-label="Property the item sets"
-            value={property.key}
-            onChange={(event) => {
-              const chosen = event.target.value;
-              const next: Record<string, unknown> = { ...item };
-              delete next[property.key];
-              next[chosen] = "";
-              onChange(next);
-            }}
-            style={listPropertyInputStyle}
-          >
-            {choices.map((choice) => (
-              <option key={choice.key} value={choice.key}>
-                {choice.label}
-              </option>
-            ))}
-          </select>
-        ) : null}
-      </div>
+          {property.required && <span className="required"> *</span>}
+        </label>
+      )}
+      <ValueInput
+        id={id}
+        kind={property.kind}
+        narrow
+        name={choices.length > 1 ? property.label : undefined}
+        value={item[property.key]}
+        options={property.options}
+        placeholder={property.placeholder}
+        disabled={disabled}
+        described={described}
+        invalid={refused !== undefined}
+        onChange={(next) => onChange({ ...item, [property.key]: next })}
+      />
+      {refused !== undefined ? (
+        <p className="field-error" id={described} role="alert">
+          {refused}
+        </p>
+      ) : (
+        helps && (
+          <p className="field-help" id={described}>
+            {property.help}
+          </p>
+        )
+      )}
     </div>
-  );
-}
-
-/** The input of one property, drawn as its kind: a checkbox, a choice of its options or a field. */
-function PropertyInput({
-  property,
-  value,
-  onChange,
-}: {
-  property: ListProperty;
-  value: unknown;
-  onChange: (value: unknown) => void;
-}) {
-  if (property.kind === "boolean") {
-    return (
-      <input
-        type="checkbox"
-        data-role="list-property-input"
-        data-property={property.key}
-        checked={value === true}
-        onChange={(event) => onChange(event.target.checked)}
-      />
-    );
-  }
-  if (property.kind === "choice") {
-    return (
-      <select
-        data-role="list-property-input"
-        data-property={property.key}
-        value={textValue(value)}
-        onChange={(event) => onChange(event.target.value)}
-        style={listPropertyInputStyle}
-      >
-        {property.options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-    );
-  }
-  return (
-    <input
-      type={property.kind === "number" ? "number" : "text"}
-      data-role="list-property-input"
-      data-property={property.key}
-      value={textValue(value)}
-      onChange={(event) => onChange(event.target.value)}
-      style={listPropertyInputStyle}
-    />
-  );
-}
-
-/** The input of a scalar item, drawn as its kind. */
-function ItemInput({
-  kind,
-  value,
-  onChange,
-}: {
-  kind: FieldKind;
-  value: unknown;
-  onChange: (value: unknown) => void;
-}) {
-  if (kind === "boolean") {
-    return (
-      <input
-        type="checkbox"
-        data-role="list-item-input"
-        checked={value === true}
-        onChange={(event) => onChange(event.target.checked)}
-      />
-    );
-  }
-  return (
-    <input
-      type={kind === "number" ? "number" : "text"}
-      data-role="list-item-input"
-      value={textValue(value)}
-      onChange={(event) => onChange(event.target.value)}
-      style={listPropertyInputStyle}
-    />
   );
 }

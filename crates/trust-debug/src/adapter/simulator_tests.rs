@@ -12,6 +12,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::time::{Duration as WallDuration, Instant};
+use trust_runtime::control::ControlEndpoint;
 
 /// The project's types.
 const TYPES: &str = "TYPE Mode : (Idle, Run);\nEND_TYPE\n";
@@ -392,6 +393,43 @@ fn a_launch_on_a_busy_control_endpoint_fails() {
     assert!(adapter.remote_session.is_none());
 }
 
+/// Specification 25 §5.10: the reason why the Simulator did not start stands with the Simulator. A
+/// start that names itself therefore asks VS Code for no dialog, which would hold the start until
+/// somebody closes it; any other launch leaves the dialog to VS Code. Catches the reason said twice,
+/// and a card that says "Starting" for a minute behind a dialog.
+#[test]
+fn a_named_start_that_fails_asks_for_no_dialog() {
+    let refused = |arguments: Value| {
+        let mut adapter = DebugAdapter::new(crate::DebugSession::new());
+        adapter.dispatch_request(request(1, "initialize", json!({})));
+        let mut answers = adapter
+            .dispatch_request(request(2, "launch", arguments))
+            .responses;
+        answers.extend(
+            adapter
+                .dispatch_request(request(3, "configurationDone", json!({})))
+                .responses,
+        );
+        answers
+            .into_iter()
+            .find(|response| response["command"] == "launch")
+            .expect("the launch's answer")
+    };
+
+    let named = refused(json!({ "simulatorLaunchId": "start-7" }));
+    let reason = named["message"].as_str().expect("a reason");
+    assert_eq!(named["success"], false);
+    assert_eq!(named["body"]["error"]["format"], reason);
+    assert_eq!(named["body"]["error"]["showUser"], false);
+
+    let other = refused(json!({}));
+    assert_eq!(
+        (&other["success"], &other["message"]),
+        (&json!(false), &json!(reason))
+    );
+    assert_eq!(other["body"], Value::Null);
+}
+
 /// Specification 44 NX-16 with the control protocol's `comm.apply`: the simulator's control server
 /// edits the `io.toml` of the launch's project folder. The first Modbus driver creates the file, a
 /// second one is added beside the first, and each answer says that a restart is required. Catches a
@@ -458,4 +496,128 @@ fn the_simulator_applies_communication_settings_to_the_launch_project() {
         "{updated_text}"
     );
     succeeded(&adapter.dispatch_request(request(9, "disconnect", json!({}))));
+}
+
+/// The simulator is a computer's runtime (specification 44 NX-16; specification 13): it connects
+/// what the project connects, and Devices & Connections shows how each connection goes. A listener
+/// stands in for each device; ADS alone has a port of its own, which this test does not take.
+/// Catches a simulator that runs the `io.toml` drivers alone: its user adds a server, starts, and
+/// waits for ever for its values.
+#[test]
+fn the_simulator_connects_what_the_project_connects() {
+    trust_runtime::native::Toolchain::find()
+        .expect("TRUST_TOOLCHAIN names the toolchain of specification 44 §4.6");
+    let peers = ["EtherNet/IP", "OPC UA", "S7", "socket"].map(|name| {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a peer");
+        listener
+            .set_nonblocking(true)
+            .expect("a peer that is asked");
+        (name, listener)
+    });
+    let port = |name: &str| {
+        let (_, listener) = peers
+            .iter()
+            .find(|(peer, _)| *peer == name)
+            .expect("a peer");
+        listener.local_addr().expect("its address").port()
+    };
+    let project = Project::with_main(&format!(
+        "VAR_GLOBAL\n    Level : REAL;\n    Speed : REAL;\n    Heat : REAL;\n    Force : REAL;\nEND_VAR\n\
+         PROGRAM Main\nVAR\n    Scale : Comm.TcpClient;\n    Reply : ARRAY[0..7] OF BYTE;\n    \
+         Request : ARRAY[0..7] OF BYTE;\nEND_VAR\nScale(Enable := TRUE, Host := '127.0.0.1', \
+         Port := {}, RxBuffer := Reply, TxBuffer := Request);\nEND_PROGRAM\n",
+        port("socket")
+    ));
+    let write = |file: &str, text: String| {
+        std::fs::write(project.root.join(file), text).expect("a file of the project");
+    };
+    write(
+        "src/comm.st",
+        include_str!("../../../../libraries/comm/src/comm.st").to_owned(),
+    );
+    write(
+        "src/alarm.st",
+        include_str!("../../../../libraries/alarm/src/alarm.st").to_owned(),
+    );
+    write(
+        "runtime.toml",
+        format!(
+            "[bundle]\nversion = 1\n[resource]\nname = \"Line\"\ncycle_interval_ms = 10\n\
+             [runtime.control]\nmode = \"debug\"\nendpoint = \"unix:///tmp/unused.sock\"\n\
+             [runtime.log]\nlevel = \"info\"\n[runtime.retain]\nmode = \"none\"\n\
+             save_interval_ms = 1000\n[runtime.watchdog]\nenabled = false\ntimeout_ms = 5000\n\
+             action = \"halt\"\n[runtime.fault]\npolicy = \"halt\"\n[runtime.ads]\nenabled = true\n\
+             [runtime.enip]\nenabled = true\n[runtime.opcua_client]\nenabled = true\n\
+             [runtime.s7]\nenabled = true\n[runtime.sockets]\n\
+             connect = [\"127.0.0.1:{}\", \"127.0.0.1:{}\"]\n",
+            port("socket"),
+            port("S7")
+        ),
+    );
+    write(
+        "ads.toml",
+        "[[connections]]\nname = \"press\"\ntarget_net_id = \"127.0.0.1.1.1\"\n\
+         host = \"127.0.0.1\"\ntransport = \"plain\"\ninsecure_transport = true\n\
+         [[connections.points]]\nsymbol = \"Main.Level\"\nvar = \"Level\"\ntype = \"REAL\"\n"
+            .to_owned(),
+    );
+    write(
+        "enip.toml",
+        format!(
+            "[[connections]]\nname = \"motor\"\nhost = \"127.0.0.1\"\nport = {}\n\
+             [[connections.points]]\nvar = \"Speed\"\ntag = \"Speed\"\n",
+            port("EtherNet/IP")
+        ),
+    );
+    write(
+        "opcua_client.toml",
+        format!(
+            "[[connections]]\nname = \"boiler\"\nendpoint_url = \"opc.tcp://127.0.0.1:{}\"\n\
+             security_policy = \"none\"\nsecurity_mode = \"none\"\nauth = \"anonymous\"\n\
+             [[connections.points]]\nvar = \"Heat\"\nnode_id = \"ns=2;s=Heat\"\ntype = \"real\"\n",
+            port("OPC UA")
+        ),
+    );
+    write(
+        "s7.toml",
+        format!(
+            "[[connections]]\nname = \"kiln\"\nhost = \"127.0.0.1\"\nport = {}\nslot = 1\n\
+             [[connections.points]]\nvar = \"Force\"\naddress = \"DB1.DBD4\"\ntype = \"REAL\"\n",
+            port("S7")
+        ),
+    );
+
+    let mut adapter = launched(&project, "tcp://127.0.0.1:0", "line-token");
+    let mut waiting: Vec<_> = peers.iter().collect();
+    let deadline = Instant::now() + WallDuration::from_secs(20);
+    while !waiting.is_empty() && Instant::now() < deadline {
+        waiting.retain(|(_, listener)| listener.accept().is_err());
+        std::thread::sleep(WallDuration::from_millis(20));
+    }
+    let missed: Vec<&str> = waiting.iter().map(|(name, _)| *name).collect();
+    assert_eq!(missed, Vec::<&str>::new(), "nobody connected to these");
+
+    let simulator = adapter.simulator.as_ref().expect("the program runs");
+    let ControlEndpoint::Tcp(address) = simulator.control_server().endpoint() else {
+        panic!("a TCP endpoint");
+    };
+    let answer = send_control_request(
+        *address,
+        "line-token",
+        json!({"id": 9, "type": "fleet.topology"}),
+    );
+    let reported = control_result(&answer, "fleet.topology");
+    for protocol in ["ads", "enip", "opcua_client", "s7"] {
+        let endpoint = reported["hosts"][0]["runtimes"][0]["endpoints"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|endpoint| endpoint["protocol"] == protocol)
+            .unwrap_or_else(|| panic!("no {protocol} in {reported}"));
+        assert!(
+            endpoint["live"].is_object(),
+            "it says how its {protocol} client goes: {endpoint}"
+        );
+    }
+    adapter.dispatch_request(request(4, "disconnect", json!({})));
 }

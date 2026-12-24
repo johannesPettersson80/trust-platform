@@ -1,5 +1,13 @@
 //! The words of the sidebar's controller bar (specification 25 §6.1).
 
+use super::listed;
+use crate::controller::download::Devices;
+
+pub use super::buttons::{
+    COLD_RESTART, DEBUG, DOWNLOAD, END_DEBUG, ONLINE_CHANGE, RESTART, RESUME, START, STOP,
+    WARM_RESTART,
+};
+
 /// The state of a runtime that the extension holds no connection to.
 pub const NOT_CONNECTED: &str = "Not connected";
 /// A connected runtime that is stopped and has no installed program.
@@ -84,27 +92,6 @@ pub fn speed_changed(scale: u32) -> String {
     format!("The simulation runs at {scale}×.")
 }
 
-/// Start of a stopped program.
-pub const START: &str = "Start";
-/// Start's place while the program is paused.
-pub const RESUME: &str = "Resume";
-/// Stop of the program.
-pub const STOP: &str = "Stop";
-/// The menu of restarts.
-pub const RESTART: &str = "Restart";
-/// A warm restart.
-pub const WARM_RESTART: &str = "Warm restart";
-/// A cold restart.
-pub const COLD_RESTART: &str = "Cold restart";
-/// The install of the saved project's program.
-pub const DOWNLOAD: &str = "Download";
-/// The change of the running program.
-pub const ONLINE_CHANGE: &str = "Online Change";
-/// The attach of a debug session.
-pub const DEBUG: &str = "Debug";
-/// The end of the debug session.
-pub const END_DEBUG: &str = "End Debug";
-
 /// A control of a runtime that the extension is not connected to.
 pub const CONNECT_FIRST: &str = "Connect to the target first.";
 /// A control while the runtime's state is not known.
@@ -140,8 +127,7 @@ pub const DOWNLOAD_STOP_FIRST: &str =
 /// Online Change of a stopped program.
 pub const ONLINE_CHANGE_STOPPED: &str = "The program is stopped. Download installs a program.";
 /// The program controls of a runtime whose Stop ends its process.
-pub const PROCESS_RUNTIME: &str =
-    "This runtime ends its process at Stop, so nothing could start it again.";
+pub const PROCESS_RUNTIME: &str = "If it stops, nothing can start it again from here.";
 /// Download of a target whose every Start runs the newest build.
 pub const START_RUNS_SAVED: &str = "Start runs the saved project.";
 /// A control of the Simulator or a managed runtime that does not run.
@@ -199,15 +185,39 @@ pub fn confirm_cold_restart(target: &str) -> String {
     )
 }
 
-/// The confirmation of a Download: the saved project, built for the target, replaces the
-/// installed program, and the program stays stopped (specification 25 §6.1).
+/// The confirmation of a Download: the saved project, built for the target, replaces the installed
+/// `program` with its devices, else the `devices` that are set up there, and the program stays
+/// stopped (specification 25 §6.1). A target with neither loses nothing, so only files that the
+/// build leaves out and passwords that anybody can read on the way are worth a question there.
 #[must_use]
-pub fn confirm_download(target: &str, project: &str, unsaved: usize) -> String {
-    format!(
-        "Download project {project} to {target}? It replaces the installed program, and the \
-         program stays stopped.{}",
-        unsaved_note(unsaved)
-    )
+pub fn confirm_download(
+    target: &str,
+    project: &str,
+    program: bool,
+    devices: &Devices,
+    unsaved: usize,
+) -> Option<String> {
+    let replaces = if program {
+        " It replaces the installed program and its devices, and the program stays stopped."
+    } else if devices.set_up {
+        " It replaces the devices that are set up there."
+    } else {
+        ""
+    };
+    let passwords = match &devices.open_passwords[..] {
+        [] => String::new(),
+        devices => format!(
+            " The password of {} goes to {target} without encryption, and whoever can read the \
+             network can read it.",
+            names(devices)
+        ),
+    };
+    let says = format!("{replaces}{}{passwords}", unsaved_note(unsaved));
+    (!says.is_empty()).then(|| format!("Download project {project} to {target}?{says}"))
+}
+
+fn names(names: &[String]) -> String {
+    listed(&names.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
 /// The confirmation of an Online Change: the saved project, built for the target, replaces the
@@ -323,20 +333,11 @@ pub const NOT_STOPPED_AFTER_DOWNLOAD: &str =
     "The program was installed, but the runtime does not report it stopped.";
 /// An Online Change that the runtime applied and holds in memory only: a Start after a Stop runs
 /// the installed program (specification 34 §11.3).
-pub const CHANGED_ONLINE: &str = "Online Change applied. The changed program runs until the \
-     program stops; Start then runs the installed program.";
+pub const CHANGED_ONLINE: &str =
+    "The changed program runs. After a Stop, Start runs the program from before the change.";
 
-/// An Online Change that the runtime applied and installed: it is the installed program, by its
-/// install sequence and the first 12 hexadecimal digits of its SHA-256, as a Download names it
-/// (specification 34 §11.3).
-#[must_use]
-pub fn changed_online_installed(sequence: u64, sha256: &str) -> String {
-    let short = sha256.get(..12).unwrap_or(sha256);
-    format!(
-        "Online Change applied: installed program #{sequence} ({short}). A Start after a Stop runs \
-         it."
-    )
-}
+/// An Online Change that the runtime applied and installed.
+pub const CHANGED_ONLINE_INSTALLED: &str = "The changed program runs, and stays after a restart.";
 
 /// An Online Change that the runtime applied but whose program its store refused, for `reason`:
 /// the change runs, and a Start after a Stop runs the program installed before it (specification
@@ -344,8 +345,8 @@ pub fn changed_online_installed(sequence: u64, sha256: &str) -> String {
 #[must_use]
 pub fn changed_online_not_installed(reason: &str) -> String {
     format!(
-        "Online Change applied, but the runtime could not install it: {reason}. The changed \
-         program runs until the program stops; Start then runs the program installed before."
+        "The changed program runs, but the runtime could not keep it: {reason}. After a Stop, Start \
+         runs the program from before the change."
     )
 }
 
@@ -393,10 +394,121 @@ pub fn unverified(error: &str) -> String {
     format!("The runtime accepted the program, but it could not be checked: {error}")
 }
 
-/// A Download that installed the program, by its install sequence and the first 12 hexadecimal
-/// digits of its SHA-256.
+/// A Download that the runtime installed.
+pub const DOWNLOADED: &str = "Downloaded. Start runs it.";
+
+/// After a Download to a runtime of an older truST, which knows nothing of the devices `names`.
 #[must_use]
-pub fn downloaded(sequence: u64, sha256: &str) -> String {
-    let short = sha256.get(..12).unwrap_or(sha256);
-    format!("Downloaded: installed program #{sequence} ({short}). Start runs it.")
+pub fn devices_not_taken(target: &str, names: &[String]) -> String {
+    not_taken(target, &self::names(names))
 }
+
+/// After a Download to a runtime of an older truST, which knows nothing of the project's allowed addresses.
+#[must_use]
+pub fn addresses_not_taken(target: &str) -> String {
+    not_taken(target, "the addresses that its program may reach")
+}
+
+fn not_taken(target: &str, what: &str) -> String {
+    format!(
+        "{} runs an older truST, which did not take {what}. Update truST there, then download again.",
+        super::subject(target)
+    )
+}
+
+/// After a Download to a chip, whose truST has no client for the devices `names` of the kind `client`.
+#[must_use]
+pub fn not_on_a_chip(client: &str, names: &[String]) -> String {
+    let kind = match client {
+        "s7" => "Siemens S7 PLC",
+        "enip" => "Rockwell Logix PLC",
+        "ads" => "Beckhoff TwinCAT PLC",
+        _ => "OPC UA server",
+    };
+    format!(
+        "This chip reaches no {kind}, so the program runs without {}.",
+        self::names(names)
+    )
+}
+
+/// A Download or an Online Change to the runtime `target` of an older truST, which runs no program that
+/// this one builds.
+#[must_use]
+pub fn older_there(target: &str) -> String {
+    format!(
+        "{} runs an older truST, which cannot run a program of this version. Update truST there, then try \
+         again.",
+        super::subject(target)
+    )
+}
+
+/// A program that needs the part `component` of a runtime, which the one that it goes to does not have, or
+/// only in an `earlier` version.
+#[must_use]
+pub fn part_missing(component: &str, earlier: bool) -> String {
+    let device = "Turn that device off, or choose another runtime.";
+    let (has, lacks, helps) = match component {
+        "gpio" => ("uses the pins of a board", "cannot reach any", device),
+        "analog" => ("has analog inputs or outputs", "cannot reach any", device),
+        "counter" => ("has counters", "cannot read any", device),
+        "pwm" => ("has PWM outputs", "cannot drive any", device),
+        "debug" => (
+            "allows debugging",
+            "was built without it",
+            "Turn off Allow debugging in the settings of that runtime.",
+        ),
+        "traces" => (
+            "keeps cycles for a fault",
+            "was built without that",
+            "Set Cycles kept for a fault to 0 in the settings of that runtime.",
+        ),
+        other => {
+            return if earlier {
+                format!(
+                    "the program needs a newer {other} than the truST there has. Update truST there, then \
+                     try again."
+                )
+            } else {
+                format!(
+                    "the program needs {other}, which the truST there does not have. Choose another runtime."
+                )
+            };
+        }
+    };
+    if earlier {
+        return format!(
+            "this project {has}, for which the truST there is too old. Update truST there, then try again."
+        );
+    }
+    format!("this project {has}, and the truST there {lacks}. {helps}")
+}
+
+/// An Online Change to a program that has the variables of these `devices` no more, or with another type.
+#[must_use]
+pub fn devices_unfit(devices: &[(String, Vec<String>)]) -> String {
+    let named: Vec<String> = devices
+        .iter()
+        .map(|(device, variables)| format!("{device} ({})", self::names(variables)))
+        .collect();
+    let one = devices
+        .iter()
+        .map(|(_, variables)| variables.len())
+        .sum::<usize>()
+        == 1;
+    let (what, it) = if one {
+        ("this variable is gone or has", "it")
+    } else {
+        ("these variables are gone or have", "them")
+    };
+    format!(
+        "the changed program does not fit {} any more: {what} another type. Correct {it}, or stop the \
+         program and use Download, which brings the devices of the project along.",
+        self::names(&named)
+    )
+}
+
+/// A restart that started the program again.
+pub const RESTARTED: &str = "Restarted with the saved settings.";
+/// A restart whose program did not stop.
+pub const RESTART_DID_NOT_STOP: &str =
+    "The program has not stopped yet, so it was not started again. Start it once it is stopped.";

@@ -41,6 +41,8 @@ pub struct Computer {
     pub sudo_password: Option<String>,
     /// Whether a file arrives changed.
     pub corrupts: bool,
+    /// Whether it runs Windows, whose shell knows no `sh`.
+    pub windows: bool,
     /// The answers of root scripts that hold a word: the first answer of the queue, the last one
     /// again when it is the only one left.
     pub answers: Vec<(&'static str, VecDeque<Output>)>,
@@ -67,6 +69,7 @@ impl Computer {
             sudo_without_password: false,
             sudo_password: Some(String::from("temppwd")),
             corrupts: false,
+            windows: false,
             answers: vec![
                 (
                     "tls generate",
@@ -136,7 +139,7 @@ impl Computer {
 /// 2.36, systemd, 1 GiB free in each folder and the home folder `/home/debian`.
 pub fn facts(arch: &str, cpu: &str) -> String {
     format!(
-        "@arch\n{arch}\n@bits\n32\n@glibc\nglibc 2.36\n@cpu\n{cpu}\n@systemd\nyes\n@os\n\
+        "@system\nLinux\n@arch\n{arch}\n@bits\n32\n@glibc\nglibc 2.36\n@cpu\n{cpu}\n@systemd\nyes\n@os\n\
          PRETTY_NAME=\"Debian GNU/Linux 12 (bookworm)\"\n@uid\n1000\n@home\n/home/debian\n@free\n\
          /dev/mmcblk1p1 1000000 0 1048576 1% /\n/dev/mmcblk1p1 1000000 0 1048576 1% /\n\
          /dev/mmcblk1p1 1000000 0 1048576 1% /\n@end\n"
@@ -178,6 +181,16 @@ impl Remote for FakeRemote {
         computer.commands.push(command.to_string());
         if !input.is_empty() {
             computer.inputs.push((command.to_string(), input.to_vec()));
+        }
+        if computer.windows {
+            return Ok(if command == "cmd /c ver" {
+                ok("\r\nMicrosoft Windows [Version 10.0.22631.4602]\r\n")
+            } else {
+                failed(
+                    1,
+                    "'sh' is not recognized as an internal or external command",
+                )
+            });
         }
         if command == posix(FACTS_COMMAND) {
             return Ok(ok(&computer.facts));

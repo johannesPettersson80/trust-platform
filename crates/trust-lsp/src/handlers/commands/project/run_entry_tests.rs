@@ -406,6 +406,54 @@ fn without_runtime_toml_the_default_configuration_uses_res_and_ten_milliseconds(
     );
 }
 
+/// Specification 25 §11.6: the Simulator of a project runs that project's program. A runtime on this
+/// computer keeps its own project in a folder inside it, whose files come first by path. Catches the
+/// Simulator running the program of such a runtime, or of the project in the active editor, while
+/// Devices & Connections shows another one.
+#[test]
+fn a_start_of_one_project_sees_no_file_of_a_project_inside_it() {
+    let plant = Project::new();
+    let own = plant.write("src/config.st", CONFIG_ONLY);
+    let main = plant.write("src/main.st", "PROGRAM Main\nEND_PROGRAM\n");
+    plant.write("runtime.toml", "");
+    let line = plant.write("line1/src/config.st", CONFIG_ONLY);
+    plant.write("line1/src/line.st", "PROGRAM Line\nEND_PROGRAM\n");
+    plant.write("line1/runtime.toml", "");
+    let state = ServerState::new();
+    let chosen = |request: Value| {
+        let answer = answer(&state, request).expect("an answer");
+        (answer["chosen"].clone(), answer["configurations"].clone())
+    };
+    let own = own.display().to_string();
+    let line = line.display().to_string();
+
+    let project = &plant.0;
+    let ask = json!({
+        "action": "configurations", "folders": [project], "project": project,
+        "remembered": line, "active": line,
+    });
+    assert_eq!(chosen(ask), (json!(own), json!([own])));
+    let ask = json!({
+        "action": "configurations", "folders": [project], "project": project.join("line1"),
+    });
+    assert_eq!(chosen(ask), (json!(line), json!([line])));
+
+    // Without a CONFIGURATION of its own, the default one runs its own PROGRAM and goes into it.
+    std::fs::remove_file(&own).expect("the project's CONFIGURATION");
+    let ask = json!({
+        "action": "programs", "project": project, "active": line,
+        "options": { "runtimeIncludeGlobs": ["src/**/*.st"] },
+    });
+    let programs = answer(&state, ask).expect("an answer");
+    assert_eq!(
+        programs["chosen"],
+        json!({ "name": "Main", "path": main.display().to_string() })
+    );
+    let ask = json!({ "action": "folder", "project": project, "active": line, "folders": [] });
+    let folder = answer(&state, ask).expect("an answer");
+    assert_eq!(folder["folder"], json!(project));
+}
+
 #[test]
 fn the_default_configuration_goes_to_the_programs_folder_else_the_active_one_else_the_first() {
     // The extension's former `selectWorkspaceFolderPathForMode` cases: an interactive start lets the

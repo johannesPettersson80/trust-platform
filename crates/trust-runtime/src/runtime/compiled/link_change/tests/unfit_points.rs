@@ -87,13 +87,16 @@ fn refused(running: &str, params: &str, changed: &str) -> LinksUnfit {
     let mut running = declaring(running);
     running
         .runtime_mut()
-        .add_io_config(&IoConfig {
-            drivers: vec![
-                driver("simulated", ""),
-                driver("mqtt", &format!("broker = \"127.0.0.1:1\"\n{params}")),
-            ],
-            safe_state: IoSafeState::default(),
-        })
+        .add_io_config(
+            &IoConfig {
+                drivers: vec![
+                    driver("simulated", ""),
+                    driver("mqtt", &format!("broker = \"127.0.0.1:1\"\n{params}")),
+                ],
+                safe_state: IoSafeState::default(),
+            },
+            std::path::Path::new("."),
+        )
         .expect("the drivers start");
     let changed = declaring(changed);
     let refusal = running.runtime().links_in(&changed.runtime().names()).err();

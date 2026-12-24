@@ -19,6 +19,7 @@ mod sync;
 mod workspace;
 
 pub(crate) use commands::credentials;
+pub(crate) use commands::hmi_plant_project::PlantDesign;
 #[cfg(test)]
 pub(crate) use commands::namespace_move_workspace_edit;
 pub use commands::HMI_BUILDER_COMMANDS;

@@ -183,20 +183,26 @@ impl Declarations {
                     SymbolKind::Variable {
                         qualifier: VarQualifier::Global
                     } | SymbolKind::Constant
-                ) && symbol.parent.is_none_or(|parent| {
-                    result
-                        .symbols
-                        .get(parent)
-                        .is_some_and(|owner| matches!(owner.kind, SymbolKind::Namespace))
-                })
+                )
             })
-            .map(|symbol| {
-                (
-                    result.name(symbol.id),
+            .filter_map(|symbol| {
+                let owner = symbol.parent.map(|parent| result.symbols.get(parent));
+                let name = match owner {
+                    None => result.name(symbol.id),
+                    Some(owner) => match owner?.kind {
+                        SymbolKind::Namespace => result.name(symbol.id),
+                        // The program names the globals of a configuration and of a resource
+                        // without it.
+                        SymbolKind::Configuration | SymbolKind::Resource => symbol.name.to_string(),
+                        _ => return None,
+                    },
+                };
+                Some((
+                    name,
                     symbol.type_id,
                     symbol.is_constant || matches!(symbol.kind, SymbolKind::Constant),
                     symbol.modifiers.hidden,
-                )
+                ))
             })
             .collect();
         for (name, ty, constant, hidden) in globals {

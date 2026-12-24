@@ -57,14 +57,66 @@ fn only_the_matching_launch_can_take_ownership() {
     let read = step(&mut state, json!({"kind":"observe","launchId":"second"}));
     assert_eq!(read["operation"], "readIo");
     assert_eq!(read["sessionId"], "owned");
+    let running = step(&mut state, json!({"kind":"io","launchId":"second"}));
+    assert_eq!(running["operation"], "done");
     assert_eq!(
-        step(&mut state, json!({"kind":"io","launchId":"second"}))["operation"],
-        "stabilize"
-    );
-    let result = step(&mut state, json!({"kind":"stable","launchId":"second"}));
-    assert_eq!(
-        result["result"],
+        running["result"],
         json!({"ok":true,"message":"Simulator running."})
+    );
+}
+
+/// A Simulator that has answered: its Start is done, and its watch goes on.
+fn answered(state: &mut Value, launch_id: &str, session: &str) -> Value {
+    start(state, launch_id);
+    launch(state, session, Some(launch_id));
+    step(state, json!({"kind":"io","launchId":launch_id}))
+}
+
+/// Specification 25 §5.10: a Start is done with the first answer, and a Simulator whose session ends
+/// within 2.5 s of it did not start. Catches a Start that keeps the user waiting for the watch, one
+/// that ends in the watch and is told as a stop, and one that fails after the watch.
+#[test]
+fn a_simulator_runs_from_its_first_answer_on_and_is_watched() {
+    let mut state = json!({});
+    let running = answered(&mut state, "a", "first");
+    assert_eq!(running["result"]["ok"], true);
+    assert_eq!(running["watchMs"], 2_500);
+    let gone = step(&mut state, json!({"kind":"ended","sessionId":"first"}));
+    let failure = json!({
+        "kind":"failed_spawn","message":"The Simulator ended while it started. Its log says why."
+    });
+    assert_eq!(gone["result"], json!({"ok":false,"failure":failure}));
+    assert_eq!(state["failure"], failure);
+    // The end of the watch comes too late to change anything.
+    step(&mut state, json!({"kind":"stable","launchId":"a"}));
+    assert_eq!(state["failure"], failure);
+
+    answered(&mut state, "b", "second");
+    assert!(state["failure"].is_null(), "the next Start begins anew");
+    assert_eq!(
+        step(&mut state, json!({"kind":"stable","launchId":"b"}))["operation"],
+        "none"
+    );
+    step(&mut state, json!({"kind":"ended","sessionId":"second"}));
+    assert!(state["failure"].is_null(), "it ran, and then it ended");
+}
+
+/// Specification 25 §5.10: a Simulator that the user stops during its watch has not failed, and the
+/// watch of a Start says nothing about the next one.
+#[test]
+fn a_stop_during_the_watch_is_no_failure() {
+    let mut state = json!({});
+    answered(&mut state, "a", "first");
+    assert_eq!(stop(&mut state, "first", true, true)["operation"], "stop");
+    step(&mut state, json!({"kind":"ended","sessionId":"first"}));
+    assert!(state["failure"].is_null());
+
+    answered(&mut state, "b", "second");
+    step(&mut state, json!({"kind":"stable","launchId":"a"}));
+    step(&mut state, json!({"kind":"ended","sessionId":"second"}));
+    assert_eq!(
+        state["failure"]["kind"], "failed_spawn",
+        "b is still watched"
     );
 }
 
@@ -138,7 +190,10 @@ fn the_first_toolchain_install_does_not_count_as_a_launch_timeout() {
         &mut state,
         json!({"kind":"observe","launchId":"a","timedOut":true}),
     );
-    assert_eq!(late["result"]["failure"]["kind"], "stale_runtime");
+    assert_eq!(
+        late["result"]["failure"]["message"],
+        "The Simulator did not start in time."
+    );
     launch(&mut state, "late", Some("a"));
     assert!(state["simulatorSessionId"].is_null());
     start(&mut state, "b");
@@ -146,7 +201,10 @@ fn the_first_toolchain_install_does_not_count_as_a_launch_timeout() {
         &mut state,
         json!({"kind":"observe","launchId":"b","command":"failed"}),
     );
-    assert_eq!(refused["result"]["failure"]["kind"], "failed_spawn");
+    assert_eq!(
+        refused["result"]["failure"]["message"],
+        "VS Code did not start the Simulator's debug session."
+    );
 }
 
 #[test]
@@ -161,11 +219,11 @@ fn losing_a_session_during_start_differs_from_a_transient_io_failure() {
         state["simulatorSessionId"].is_null(),
         "a late event cannot revive the lost launch"
     );
-    let lost = step(&mut state, json!({"kind":"stable","launchId":"a"}));
+    let lost = step(&mut state, json!({"kind":"io","launchId":"a"}));
     assert_eq!(
         lost["result"]["failure"],
         json!({
-            "kind":"failed_spawn","message":"Simulator stopped during startup. Check the runtime port or target settings."
+            "kind":"failed_spawn","message":"The Simulator ended while it started. Its log says why."
         })
     );
     start(&mut state, "b");

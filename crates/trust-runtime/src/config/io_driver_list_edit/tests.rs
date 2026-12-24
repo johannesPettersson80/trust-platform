@@ -394,3 +394,17 @@ value = "FALSE"
 "#
     );
 }
+
+/// Specification 11, I/O configuration routes. Catches a file with a driver in both forms, which the runtime
+/// refuses, whose list goes without a word when one of the two is changed.
+#[test]
+fn a_file_with_both_forms_is_refused() {
+    let text = "[io]\ndriver = \"loopback\"\n\n[[io.drivers]]\nname = \"mqtt\"\n";
+    for refused in [
+        add_io_driver(text, "gpio", &[]).expect_err("both forms"),
+        remove_io_driver(text, 0).expect_err("both forms"),
+        set_driver_enabled(text, 0, false).expect_err("both forms"),
+    ] {
+        assert!(refused.to_string().contains(BOTH_DRIVER_FORMS), "{refused}");
+    }
+}

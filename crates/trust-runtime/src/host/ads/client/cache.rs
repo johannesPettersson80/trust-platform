@@ -3,8 +3,9 @@ use std::sync::{Arc, Mutex};
 
 use trust_ads_core::{PointQuality, PointStatus, QualityState};
 
+use crate::connectors::PointReport;
 use crate::runtime::Standstill;
-use crate::value::Value;
+use crate::value::{format_user_value, Value};
 
 use super::{AdsBinding, AdsConnectionState};
 
@@ -347,6 +348,23 @@ impl AdsSharedCache {
             .map(|(point_name, quality)| PointStatus {
                 point_name: point_name.clone(),
                 quality: quality.clone(),
+            })
+            .collect()
+    }
+
+    /// The points `names`, each with its latest value.
+    pub(super) fn reports<'a>(&self, names: impl Iterator<Item = &'a str>) -> Vec<PointReport> {
+        let guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
+        names
+            .map(|name| {
+                let quality = guard.qualities.get(name);
+                PointReport {
+                    name: name.to_owned(),
+                    value: guard.values.get(name).map(format_user_value),
+                    problem: quality
+                        .filter(|quality| quality.state != QualityState::Good)
+                        .and_then(|quality| quality.detail.clone()),
+                }
             })
             .collect()
     }

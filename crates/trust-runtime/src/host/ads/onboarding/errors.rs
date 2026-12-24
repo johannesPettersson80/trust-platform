@@ -95,7 +95,7 @@ impl OnboardingWireError {
 
 impl fmt::Display for OnboardingWireError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?}: {}", self.kind, self.detail)
+        f.write_str(&self.detail)
     }
 }
 

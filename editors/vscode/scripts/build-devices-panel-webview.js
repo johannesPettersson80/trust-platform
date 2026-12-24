@@ -19,6 +19,8 @@ const buildOptions = {
   platform: "browser",
   target: ["es2020"],
   format: "iife",
+  // As the type check of tsconfig.webview.json reads it: a component needs no React import of its own.
+  jsx: "automatic",
   sourcemap: true,
   minify: !isWatch,
   loader: {

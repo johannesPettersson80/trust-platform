@@ -1,15 +1,12 @@
 //! Enable the ADS client in a project's `runtime.toml` after an ADS tag import.
 //!
-//! This ports `ensureAdsRuntimeEnabled` from the VS Code extension
-//! (`editors/vscode/src/networkCanvas/offlineComm.ts:118-165`); design §4.3 B7,
-//! specification 25 §5.8. The text edit keeps every other line, comment, and
+//! Specification 25 §5.8. The text edit keeps every other line, comment, and
 //! section exactly as it was.
 
 use std::fs;
 use std::path::Path;
 
-/// The refusal text of the ported VS Code function, word for word
-/// (`editors/vscode/src/networkCanvas/offlineComm.ts:134`).
+/// The refusal of an import into a project without a `runtime.toml`.
 const MISSING_RUNTIME_TOML: &str = "ADS tag import wrote the selected tags, but runtime.toml is missing so ADS cannot be enabled automatically.";
 
 /// The exact section header that is searched for and written.
@@ -27,6 +24,25 @@ pub(crate) fn ensure_ads_runtime_enabled(
     project_root: &Path,
     config_path: &str,
 ) -> Result<bool, String> {
+    let Some(text) = ads_runtime_enabled(project_root, config_path)? else {
+        return Ok(false);
+    };
+    let runtime_toml = project_root.join("runtime.toml");
+    fs::write(&runtime_toml, text)
+        .map_err(|error| format!("failed to write {}: {error}", runtime_toml.display()))?;
+    Ok(true)
+}
+
+/// The text of `runtime.toml` with the ADS client enabled, for a change that writes other files with
+/// it; `None` when the client is enabled already ([`ensure_ads_runtime_enabled`]).
+///
+/// # Errors
+///
+/// `runtime.toml` is missing or cannot be read.
+pub(crate) fn ads_runtime_enabled(
+    project_root: &Path,
+    config_path: &str,
+) -> Result<Option<String>, String> {
     let runtime_toml = project_root.join("runtime.toml");
     let before = match fs::read_to_string(&runtime_toml) {
         Ok(text) => text,
@@ -62,12 +78,7 @@ pub(crate) fn ensure_ads_runtime_enabled(
         }
     };
 
-    if after == before {
-        return Ok(false);
-    }
-    fs::write(&runtime_toml, &after)
-        .map_err(|error| format!("failed to write {}: {error}", runtime_toml.display()))?;
-    Ok(true)
+    Ok((after != before).then_some(after))
 }
 
 /// The `(start, end)` byte span of the `[runtime.ads]` section text: from its

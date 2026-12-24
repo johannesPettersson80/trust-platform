@@ -29,7 +29,8 @@ END_CONFIGURATION
 "#;
 
 /// `trust-lsp.toml`: the source root.
-const PROJECT_TOML_SOURCE: &str = r#"include_paths = ["src"]
+const PROJECT_TOML_SOURCE: &str = r#"[project]
+include_paths = ["src"]
 "#;
 
 /// `runtime.toml`: the full section set that the runtime config parser requires, since retain,
@@ -100,7 +101,7 @@ policy = "halt"
 
 /// `io.toml`: simulated I/O, so the project runs with no hardware or brokers.
 const IO_TOML_SOURCE: &str = r#"# Simulated I/O so the project runs with no hardware or brokers, on any machine. Devices & Connections
-# ("Set up runtime…" → add a device) writes real drivers here when you wire one up.
+# ("+ Add") writes the real devices here when you add them.
 [io]
 driver = "simulated"
 params = {}

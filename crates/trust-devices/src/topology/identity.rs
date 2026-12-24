@@ -15,7 +15,7 @@ use base64::prelude::{Engine as _, BASE64_URL_SAFE_NO_PAD};
 use serde_json::Value;
 use trust_runtime::fleet_topology::FleetLink;
 
-use super::{Runtime, Topology};
+use super::{clients, Runtime, Topology};
 
 const PREFIX: &str = "trust-fleet-v1:";
 
@@ -63,11 +63,25 @@ pub(super) fn connection_key(id: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The key (see [`connection_key`]) of a connection of `protocol` in the raw endpoint ID `raw`,
+/// whatever the runtime in it is called: a connection that only the project's files hold carries
+/// the name that they give the runtime, which may call itself by another one.
+fn key_of_protocol(raw: &str, protocol: &str) -> Option<String> {
+    let (before, last) = raw.strip_prefix("endpoint:")?.rsplit_once(':')?;
+    if !clients::is_named(protocol) && last == protocol {
+        return Some(last.to_owned());
+    }
+    before
+        .rsplit(':')
+        .next()
+        .filter(|name| *name == protocol)
+        .map(|_| format!("{protocol}:{last}"))
+}
+
 /// The identity of the connection that a `comm.apply` wrote, from the runtime's identity
-/// `runtime` and the `instance_id` its answer carries (`{protocol}:{index}`, specification 11
-/// §6.8.1a; design §4.3 B7, I41 and I42): the runtime's owner tuple with the endpoint at the
-/// written position in its configuration. It needs no second read of the topology. `None` when
-/// `runtime` is no runtime's identity or `instance_id` names no connection.
+/// `runtime` and the `instance_id` its answer carries (specification 11 §6.8.1a): the runtime's
+/// owner tuple with the endpoint that the ID names. It needs no second read of the topology. `None`
+/// when `runtime` is no runtime's identity or `instance_id` names no connection.
 #[must_use]
 pub(crate) fn connection_id(runtime: &str, instance_id: &str) -> Option<String> {
     let parts = decode(runtime)?;
@@ -85,10 +99,10 @@ pub(crate) fn connection_id(runtime: &str, instance_id: &str) -> Option<String> 
     Some(owner.scoped("endpoint", &raw))
 }
 
-/// The `instance_id` (`{protocol}:{index}`) that `comm.apply` answers for the connection
-/// `connection`, so that the same connection can be removed, disabled or enabled again
-/// (specification 11 §6.8.1a; design §4.3 B7, R4). The inverse of [`connection_id`] for a
-/// connection of a runtime. `None` when `connection` is no connection's identity.
+/// The `instance_id` that `comm.apply` answers for the connection `connection`, so that the same
+/// connection can be removed, disabled or enabled again (specification 11 §6.8.1a). The inverse of
+/// [`connection_id`] for a connection of a runtime. `None` when `connection` is no connection's
+/// identity.
 #[must_use]
 pub(crate) fn connection_instance_id(connection: &str) -> Option<String> {
     let key = connection_key(connection)?;
@@ -99,14 +113,58 @@ pub(crate) fn connection_instance_id(connection: &str) -> Option<String> {
     })
 }
 
-/// The raw endpoint ID of the connection at the configuration position `instance_id`, as a
-/// runtime numbers its connections (specification 11, "Offline communication operation and
-/// fleet-topology truth"): `endpoint:<runtime ID>:<protocol>` for the first one and
-/// `endpoint:<runtime ID>:<protocol>:<index>` after it.
+/// The identity that the connection `connection`, whose client names its connections, has under the
+/// name `name`. `None` for any other item.
+pub(crate) fn renamed(connection: &str, name: &str) -> Option<String> {
+    let key = connection_key(connection)?;
+    let (protocol, old) = key
+        .split_once(':')
+        .filter(|(protocol, _)| clients::is_named(protocol))?;
+    let mut parts = decode(connection)?;
+    let raw = parts.get_mut(4)?.as_mut()?;
+    let owner = raw.strip_suffix(&format!("{protocol}:{old}"))?;
+    *raw = format!("{owner}{protocol}:{name}");
+    let parts: Vec<Option<&str>> = parts.iter().map(Option::as_deref).collect();
+    Some(encode(&parts))
+}
+
+/// The identity that the server `connection` of a client that numbers its servers has at `place`.
+pub(super) fn at_place(connection: &str, place: usize) -> Option<String> {
+    let key = connection_key(connection)?;
+    let client = key.split(':').next()?;
+    let mut parts = decode(connection)?;
+    let raw = parts.get_mut(4)?.as_mut()?;
+    let owner = raw.strip_suffix(key.as_str())?;
+    *raw = match place {
+        0 => format!("{owner}{client}"),
+        place => format!("{owner}{client}:{place}"),
+    };
+    let parts: Vec<Option<&str>> = parts.iter().map(Option::as_deref).collect();
+    Some(encode(&parts))
+}
+
+/// The place that the server `connection` has among those of its client ([`at_place`]).
+pub(super) fn place(connection: &str) -> Option<usize> {
+    let key = connection_key(connection)?;
+    key.split_once(':')
+        .map_or(Some(0), |(_, place)| place.parse().ok())
+}
+
+/// The raw endpoint ID of the connection `instance_id` (specification 11, "Offline communication
+/// operation and fleet-topology truth"). `{protocol}:{index}` is the connection at that position:
+/// `endpoint:<runtime ID>:<protocol>` for the first one and
+/// `endpoint:<runtime ID>:<protocol>:<index>` after it. An S7 or EtherNet/IP connection has a name
+/// instead: `endpoint:<runtime ID>:<protocol>:<name>`.
 fn endpoint_raw(runtime_id: &str, instance_id: &str) -> Option<String> {
     let key = instance_id.trim();
     if key.is_empty() {
         return None;
+    }
+    if key
+        .split_once(':')
+        .is_some_and(|(protocol, name)| clients::is_named(protocol) && !name.is_empty())
+    {
+        return Some(format!("endpoint:{runtime_id}:{key}"));
     }
     let (protocol, index) = match key.rsplit_once(':') {
         Some((protocol, index)) if !protocol.is_empty() => (protocol, index.parse::<usize>().ok()?),
@@ -212,6 +270,68 @@ pub(super) fn normalize(topology: &Topology) -> Topology {
         shared.used_by = used_by;
     }
     topology
+}
+
+/// The host of a settled identity: the panel, not a computer.
+const PANEL: &str = "panel";
+
+/// The owner of a runtime's nodes under its settled identity.
+fn settled_owner(key: &str) -> Owner {
+    Owner {
+        host: PANEL.to_owned(),
+        container: None,
+        runtime: key.to_owned(),
+        instance: None,
+    }
+}
+
+/// The settled identity of the runtime `key`.
+pub(crate) fn settled_id(key: &str) -> String {
+    settled_owner(key).runtime_id()
+}
+
+/// Gives each runtime that `key` names an identity that says which runtime of the panel it is and
+/// not where or whether it answers, and its connections theirs under it: a runtime that starts,
+/// stops, is lost or is found again stays the same item, with its place on the canvas and its open
+/// panel (specification 25 §5.6). A second runtime of one key keeps the identity it has.
+pub(crate) fn settle(topology: &mut Topology, key: impl Fn(&Runtime) -> Option<String>) {
+    let mut settled: BTreeMap<String, String> = BTreeMap::new();
+    let mut taken = BTreeSet::new();
+    for runtime in topology.runtimes_mut() {
+        let Some(key) = key(runtime).filter(|key| taken.insert(key.clone())) else {
+            continue;
+        };
+        let owner = settled_owner(&key);
+        for endpoint in &mut runtime.endpoints {
+            let raw = connection_key(&endpoint.id)
+                .or_else(|| {
+                    let raw = raw_part(&endpoint.id, "endpoint", 4);
+                    key_of_protocol(&raw, &endpoint.protocol)
+                })
+                .map(|connection| format!("endpoint:{key}:{connection}"))
+                .or_else(|| endpoint_raw(&key, &endpoint.id))
+                .unwrap_or_else(|| raw_part(&endpoint.id, "endpoint", 4));
+            let id = owner.scoped("endpoint", &raw);
+            settled.insert(std::mem::replace(&mut endpoint.id, id.clone()), id);
+        }
+        let id = owner.runtime_id();
+        settled.insert(std::mem::replace(&mut runtime.id, id.clone()), id);
+    }
+    let rename = |id: &mut String| {
+        if let Some(settled) = settled.get(id) {
+            id.clone_from(settled);
+        }
+    };
+    for link in &mut topology.links {
+        rename(&mut link.from);
+        rename(&mut link.to);
+    }
+    for shared in &mut topology.shared {
+        shared.used_by.iter_mut().for_each(rename);
+    }
+    for issue in &mut topology.issues {
+        issue.item.iter_mut().for_each(rename);
+    }
 }
 
 /// The lossless owner of a runtime's nodes: host, optional container and runtime ID, each raw,

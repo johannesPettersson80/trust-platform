@@ -85,7 +85,7 @@ async function main() {
 
   if (process.env.TRUST_CONTROL_STUDIO_SKIP_COMPILE !== "1") {
     // Deliberately narrower than `npm run compile`: that script also rebuilds the Blockly, ladder,
-    // SFC, statechart, network-canvas, and IO-panel webview bundles and the examples gallery media,
+    // SFC, statechart, devices-panel, and IO-panel webview bundles and the examples gallery media,
     // none of which this journey touches. Rebuild just the TypeScript extension host (out/) and the
     // Control Studio webview bundle (media/controlStudioChart.js, media/controlStudioWorkflow.js)
     // this suite depends on.

@@ -68,3 +68,44 @@ fn two_runtimes_that_report_one_name_each_show_where_they_run() {
         ]
     );
 }
+
+/// Specification 25 §5.1: the name that the user gave a runtime, or that it had when it was added, stays, whatever
+/// the program calls its resource. Catches the card `Boiler` that is called `MainRes` after a Download, and two
+/// cards that show their places although their names differ.
+#[test]
+fn a_runtime_keeps_the_name_that_it_was_added_with() {
+    let at = |id: &str, ip: &str, kept: Option<&str>| {
+        let endpoint = format!("tls://{ip}:9901");
+        let mut card = runtime(id, "MainRes", "connected", Vec::new());
+        card["control_endpoint"] = json!(endpoint);
+        let told = report(&format!("host:{id}"), id, &[ip], vec![card]);
+        let mut report = answered(
+            TargetOrigin::Configured,
+            &endpoint,
+            None,
+            status("running", "admin"),
+            told,
+        );
+        report.target.label = kept.map(str::to_owned);
+        report
+    };
+    let view = view(
+        vec![
+            at("a", "192.168.10.31", Some("Boiler")),
+            at("b", "192.168.10.32", Some(" ")),
+        ],
+        host(RunMode::Online, ""),
+    );
+    let shown: Vec<(&str, &str)> = cards(&view)
+        .into_iter()
+        .map(|card| (card.name.as_str(), card.base_name.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("Simulator", "Simulator"),
+            ("Boiler", "Boiler"),
+            ("MainRes", "MainRes")
+        ]
+    );
+}

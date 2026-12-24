@@ -97,10 +97,6 @@ export async function dismissCodeServerChrome(page) {
   }
 }
 
-// The footer of the Devices & Connections graph, which counts what it draws once the language server
-// and the runtime answered.
-export const DEVICES_SUMMARY = /\d+ hosts? · \d+ runtimes? · \d+ endpoints?/;
-
 /**
  * Runs a command from the command palette. Enter runs the palette's first row, which can be another
  * command whose title holds the words of this one: for ">Debug: Stop" it is "Debug: Start Debugging
@@ -118,20 +114,20 @@ export async function runCommand(page, title) {
   await expect(widget).toBeHidden({ timeout: 10_000 });
 }
 
-/** Runs "truST: Open Devices & Connections" and returns its webview's frame once the graph is drawn. */
+/** Runs "truST: Open Devices & Connections" and returns its webview's frame once a runtime is drawn. */
 export async function openDevicesAndConnections(page, timeout = 120_000) {
   await runCommand(page, "truST: Open Devices & Connections");
 
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     for (const frame of page.frames()) {
-      if ((await frame.getByText(DEVICES_SUMMARY).count().catch(() => 0)) > 0) {
+      if ((await frame.locator("main.dc .card").count().catch(() => 0)) > 0) {
         return frame;
       }
     }
     await page.waitForTimeout(1_000);
   }
-  throw new Error("Devices & Connections drew no graph");
+  throw new Error("Devices & Connections drew no runtime");
 }
 
 export async function openSmokeMainFile(page) {

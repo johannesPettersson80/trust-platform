@@ -29,7 +29,7 @@ pub struct DiscoverArgs {
     /// Print one JSON object per line.
     #[arg(long, action = ArgAction::SetTrue)]
     pub json: bool,
-    /// A project folder: read the choices that its Discover pane remembers
+    /// A project folder: read the choices that it keeps for its searches
     /// (`<project>/.trust-runtime/devices.toml`). Without --only, the remembered sources run, and
     /// the devices that the project ignores are left out.
     #[arg(long)]

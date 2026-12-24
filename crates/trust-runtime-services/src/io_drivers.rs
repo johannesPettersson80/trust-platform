@@ -83,7 +83,7 @@ pub struct EntryBytes {
 /// The bytes that the entries of the driver `name` with the parameters `params` take: a word for
 /// each analog input and output and each PWM output, a double word for each counter, its `length`
 /// bytes for each CAN frame, and for `modbus-tcp` and `mqtt` each point's bytes, or the whole
-/// image of a direction that has no points (its raw image), none for a direction an `mqtt` driver
+/// image of a direction that it exchanges whole (its raw image), none for a direction that it
 /// does not exchange; `None` for any other driver.
 ///
 /// # Errors
@@ -138,10 +138,10 @@ pub fn entry_bytes(name: &str, params: &str) -> Option<Result<Vec<EntryBytes>, P
                 bytes: offset..offset.saturating_add(kind.image_bytes()),
             };
             let mut entries = Vec::new();
-            if driver.input_points.is_empty() {
+            if driver.whole_input {
                 entries.push(whole(IoArea::Input));
             }
-            if driver.output_points.is_empty() {
+            if driver.whole_output {
                 entries.push(whole(IoArea::Output));
             }
             entries.extend(
@@ -321,11 +321,11 @@ impl<'a> Table<'a> {
         value.ok_or_else(|| self.refuse(key, format!("is required, {what}")))
     }
 
-    /// The value of `key` when the key is given, which must be `what`, a non-empty string.
+    /// The value of `key` when the key is given, which must be `what`, a string that is not blank.
     fn text(&self, key: &str, what: &str) -> Result<Option<SmolStr>, ParamsError> {
         match self.get(key) {
             None => Ok(None),
-            Some(Value::String(text)) if !text.is_empty() => Ok(Some(SmolStr::new(text))),
+            Some(Value::String(text)) if !text.trim().is_empty() => Ok(Some(SmolStr::new(text))),
             Some(other) => Err(self.refuse(key, format!("must be {what}, not {other}"))),
         }
     }

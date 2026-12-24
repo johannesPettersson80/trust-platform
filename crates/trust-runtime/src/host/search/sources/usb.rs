@@ -92,6 +92,21 @@ pub(crate) fn search(sink: &SourceSink) {
     run(&SystemListing, sink);
 }
 
+/// The USB devices that this computer lists now, as the search recognizes them; none when they cannot
+/// be listed. Nothing is opened.
+#[must_use]
+pub fn connected() -> Vec<UsbIdentity> {
+    let devices = SystemListing.usb_devices().unwrap_or_default();
+    let ports = SystemListing.serial_ports().unwrap_or_default();
+    finds(&devices, &ports, serial::now_ms())
+        .into_iter()
+        .filter_map(|find| match find.identity {
+            Identity::Usb(usb) => Some(usb),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Reports the devices of `listing` with the ports behind them. Without a port listing the
 /// devices are reported without their ports.
 pub(crate) fn run(listing: &dyn UsbListing, sink: &SourceSink) {

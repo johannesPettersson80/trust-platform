@@ -22,6 +22,12 @@ pub(crate) fn print(args: fmt::Arguments<'_>, line: bool) {
     write_to(&mut io::stdout().lock(), &CLOSED, args, line);
 }
 
+/// Prints a line and hands it over at once, for a window that shows a running installation line by
+/// line. What a write error does is said above.
+pub(crate) fn print_now(args: fmt::Arguments<'_>) {
+    write_now_to(&mut io::stdout().lock(), &CLOSED, args);
+}
+
 /// Flushes the standard output, as a prompt does before it reads the answer. A closed pipe is not an
 /// error here either.
 pub(crate) fn flush() -> io::Result<()> {
@@ -41,6 +47,13 @@ fn write_to(out: &mut impl Write, closed: &AtomicBool, args: fmt::Arguments<'_>,
             closed.store(true, Ordering::Relaxed)
         }
         Err(error) => panic!("failed printing to stdout: {error}"),
+    }
+}
+
+fn write_now_to(out: &mut impl Write, closed: &AtomicBool, args: fmt::Arguments<'_>) {
+    write_to(out, closed, args, true);
+    if let Err(error) = flush_to(out, closed) {
+        panic!("failed printing to stdout: {error}");
     }
 }
 

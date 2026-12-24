@@ -1,62 +1,38 @@
-//! What a connection's runtime reports about it (specification 25 §5.5 and §5.13): the connector
-//! rows `Connection`, `Health`, `Verification` and `Signals`, and, when reported, its live values,
+//! What a connection's runtime reports about it (specification 25 §5.5 and §5.13): its live values,
 //! the last time it was seen and its response time. The simulator's own I/O values are the live
 //! values of its simulated and loopback I/O, the first twelve as before.
 
 use serde_json::Value;
+use trust_runtime::bundle_builder::io_variables::DevicePlaces;
+use trust_runtime::io::{params_toml, IoAddress};
 
 use super::fields::{scalar, text_of};
 use super::row;
 use crate::request::IoValue;
 use crate::texts::connections as texts;
 use crate::texts::graph;
-use crate::topology::{ConnectorStatus, Endpoint};
-use crate::view::health;
+use crate::topology::Endpoint;
 use crate::view::runtimes::format_ms;
 use crate::view::types::Row;
 
 /// The most live values a connection shows.
 const MAX_VALUES: usize = 12;
 
-/// The connector rows (specification 25 §5.5): the product words of the connector's state,
-/// health and discovery confidence, and its signals.
-pub(super) fn connector_rows(connector: Option<&ConnectorStatus>) -> Vec<Row> {
-    let Some(connector) = connector else {
-        return Vec::new();
-    };
-    let counts = &connector.point_counts;
-    vec![
-        row(
-            texts::ROW_CONNECTION,
-            health::connector_state_word(connector.state),
-        ),
-        row(
-            texts::ROW_HEALTH,
-            health::connector_health_word(connector.health),
-        ),
-        row(
-            texts::ROW_VERIFICATION,
-            health::confidence_word(connector.confidence),
-        ),
-        row(
-            texts::ROW_SIGNALS,
-            texts::signals(
-                counts.good,
-                counts.degraded.saturating_add(counts.unavailable),
-            ),
-        ),
-    ]
-}
-
 /// What a connection's runtime reports live.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Live {
     /// The live values, each with the name of its signal.
     values: Vec<(String, String)>,
+    /// The variables whose value is not current, each with the reason.
+    problems: Vec<(String, String)>,
+    /// How many variables are reported.
+    reported: usize,
     /// How long ago it was last seen.
     pub(super) last_seen: Option<String>,
     /// Its response time.
     pub(super) response_time: Option<String>,
+    /// When this was reported, in milliseconds since the Unix epoch.
+    pub(super) now_ms: u64,
 }
 
 impl Live {
@@ -77,35 +53,45 @@ impl Live {
             })
             .collect();
         if values.is_empty() {
-            values = reported_values(live);
+            values = reported_values(endpoint);
         }
-        values.truncate(MAX_VALUES);
         Self {
             values,
+            problems: point_texts(live, "problem"),
+            reported: points(live).count(),
             last_seen: last_seen(live, now_ms),
             response_time: response_time(live),
+            now_ms,
         }
     }
 
-    /// The live rows: each value under the name of its signal, then the last time seen and the
-    /// response time.
-    pub(super) fn rows(&self) -> Vec<Row> {
-        let mut rows: Vec<Row> = self
-            .values
+    /// Each live value under the name of its signal.
+    pub(super) fn value_rows(&self) -> Vec<Row> {
+        self.values
             .iter()
+            .take(MAX_VALUES)
             .map(|(signal, value)| row(signal, value.as_str()))
-            .collect();
-        rows.extend(
-            self.last_seen
-                .as_deref()
-                .map(|seen| row(texts::ROW_LAST_SEEN, seen)),
-        );
-        rows.extend(
-            self.response_time
-                .as_deref()
-                .map(|time| row(texts::ROW_RESPONSE_TIME, time)),
-        );
-        rows
+            .collect()
+    }
+
+    /// The live value of the program's variable `name`.
+    pub(super) fn value(&self, name: &str) -> Option<&str> {
+        of_variable(&self.values, name)
+    }
+
+    /// Why the value of the program's variable `name` is not current.
+    pub(super) fn problem(&self, name: &str) -> Option<&str> {
+        of_variable(&self.problems, name)
+    }
+
+    /// Whether no variable has a current value, and all for the same reason.
+    pub(super) fn device_lost(&self) -> bool {
+        self.reported > 0
+            && self.problems.len() == self.reported
+            && self
+                .problems
+                .iter()
+                .all(|(_, problem)| *problem == self.problems[0].1)
     }
 
     /// The live values in one line, for the list.
@@ -113,11 +99,19 @@ impl Live {
         (!self.values.is_empty()).then(|| {
             self.values
                 .iter()
+                .take(MAX_VALUES)
                 .map(|(signal, value)| format!("{signal}: {value}"))
                 .collect::<Vec<_>>()
                 .join(", ")
         })
     }
+}
+
+fn of_variable<'a>(entries: &'a [(String, String)], variable: &str) -> Option<&'a str> {
+    entries
+        .iter()
+        .find(|(name, _)| name.strip_prefix("global.").unwrap_or(name) == variable)
+        .map(|(_, text)| text.as_str())
 }
 
 /// How long ago live evidence was last seen, at the time `now_ms`.
@@ -135,17 +129,16 @@ pub(crate) fn response_time(live: Option<&Value>) -> Option<String> {
         .map(|milliseconds| graph::milliseconds(&format_ms(milliseconds)))
 }
 
-/// The values in a connection's live evidence: a single value, the sample of its I/O image, or
+/// The values in the live evidence of `endpoint`: a single value, the sample of its I/O image, or
 /// the values of the points of its client connections.
-fn reported_values(live: Option<&Value>) -> Vec<(String, String)> {
+fn reported_values(endpoint: &Endpoint) -> Vec<(String, String)> {
+    let live = endpoint.live.as_ref();
     match live.and_then(|live| live.get("value")) {
         Some(Value::Object(object)) => {
             if let Some(sample) = object.get("sample").and_then(Value::as_array) {
-                sample.iter().filter_map(sample_value).collect()
-            } else if let Some(connections) = object.get("connections").and_then(Value::as_array) {
-                connections.iter().flat_map(point_values).collect()
+                own_values(endpoint, sample)
             } else {
-                Vec::new()
+                point_texts(live, "value")
             }
         }
         Some(Value::String(text)) => vec![(texts::ROW_VALUE.to_owned(), text.trim().to_owned())],
@@ -154,6 +147,19 @@ fn reported_values(live: Option<&Value>) -> Vec<(String, String)> {
         }
         Some(Value::Array(_) | Value::Null) | None => Vec::new(),
     }
+}
+
+/// The values of `sample` that the device exchanges itself. A runtime up to 0.48 reports the first values
+/// of all devices together at each of them.
+fn own_values(endpoint: &Endpoint, sample: &[Value]) -> Vec<(String, String)> {
+    let params = endpoint.params.as_ref().and_then(params_toml);
+    let params = params.unwrap_or_else(|| toml::Value::Table(toml::Table::new()));
+    let places = DevicePlaces::of(&endpoint.protocol, &params);
+    let is_own = |entry: &&Value| {
+        IoAddress::parse(&scalar(entry.get("address"))).is_ok_and(|address| places.hold(&address))
+    };
+    let own = sample.iter().filter(is_own);
+    own.filter_map(sample_value).collect()
 }
 
 /// A value of an I/O image's sample: its variable or address and its value or error.
@@ -171,22 +177,29 @@ fn sample_value(entry: &Value) -> Option<(String, String)> {
     (!signal.is_empty() && !value.is_empty()).then_some((signal, value))
 }
 
-/// The values that the points of a client connection report.
-fn point_values(connection: &Value) -> Vec<(String, String)> {
-    connection
-        .get("points")
-        .and_then(Value::as_array)
+/// The points of the client connections in live evidence.
+fn points(live: Option<&Value>) -> impl Iterator<Item = &Value> {
+    live.and_then(|live| live["value"]["connections"].as_array())
         .into_iter()
         .flatten()
-        .filter_map(|point| {
-            let name = scalar(point.get("var"));
-            let signal = if name.is_empty() {
-                scalar(point.get("node_id"))
-            } else {
-                name
-            };
-            let value = scalar(point.get("value"));
-            (!signal.is_empty() && !value.is_empty()).then_some((signal, value))
-        })
+        .filter_map(|connection| connection["points"].as_array())
+        .flatten()
+}
+
+/// The program's variable of a point, or the node when a report has no name.
+fn point_name(point: &Value) -> String {
+    let name = scalar(point.get("var"));
+    if name.is_empty() {
+        scalar(point.get("node_id"))
+    } else {
+        name
+    }
+}
+
+/// What the points of client connections report under `key`.
+fn point_texts(live: Option<&Value>, key: &str) -> Vec<(String, String)> {
+    points(live)
+        .map(|point| (point_name(point), scalar(point.get(key))))
+        .filter(|(name, text)| !name.is_empty() && !text.is_empty())
         .collect()
 }

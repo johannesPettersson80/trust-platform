@@ -23,6 +23,7 @@ mod structured_text;
 mod tree;
 mod types;
 
+pub use layout::layout_from_settings;
 pub use layout::{layout, Layout, BINDINGS_FOLDER, CRATE_FOLDER, DECLARATIONS_FILE, SERVICES_FILE};
 pub use schema::trust_toml_schema;
 pub use service_values::{not_elementary, NotElementary};

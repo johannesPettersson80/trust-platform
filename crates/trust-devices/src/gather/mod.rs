@@ -1,29 +1,32 @@
-//! Gathering the panel's inputs (design §1.5): the chosen project's files, and the answers of every
+//! Gathering the panel's inputs: the chosen project's files, and the answers of every
 //! target, each asked on a thread of its own. A gather ends at its deadline. A target that has not
 //! answered by then is `Status unavailable` for this round, never `Stopped`, and its late answer
 //! is kept for the next round. The topology merge reads what a gather returns.
 
 mod live;
+mod plants;
 mod project;
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use trust_runtime::config::fleet_manifest::FleetRuntimeLifecycleResponse;
+use trust_runtime::config::fleet_manifest::{FleetRuntimeLifecycleResponse, PortClash};
 use trust_runtime_client::{ControlError, ProbeTimeouts, TargetProbe};
 
-use crate::request::{GatherMode, ViewRequest};
-use crate::targets::{live_primary, panel_targets, Target, TargetKey, TargetOrigin};
+use crate::request::{GatherMode, Token, ViewRequest};
+use crate::targets::{live_primary, panel_targets, OwnRuntime, Target, TargetKey, TargetOrigin};
 
+pub use plants::Plants;
 pub use project::ProjectInputs;
 
 /// A managed runtime's lifecycle state, which the topology and the view show.
 pub use crate::topology::ManagedState;
 
-/// How long a gather and its requests wait (design §1.5).
+/// How long a gather and its requests wait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Budget {
     /// When the whole gather ends, counted from its start.
@@ -59,6 +62,8 @@ pub struct Gathered {
     pub project: ProjectInputs,
     /// What each target answered, in the order of `panel_targets`.
     pub targets: Vec<TargetReport>,
+    /// The simulated plants of the projects.
+    pub plants: Plants,
 }
 
 impl Gathered {
@@ -122,6 +127,18 @@ pub enum Reach {
     Unanswered,
 }
 
+impl Reach {
+    /// Whether the target answered this round.
+    #[must_use]
+    pub fn answered(&self) -> bool {
+        match self {
+            Self::Probe(probe) => matches!(probe, TargetProbe::Reachable(_)),
+            Self::Managed(status) => status.state == ManagedState::Running,
+            Self::Unanswered => false,
+        }
+    }
+}
+
 /// A managed runtime's status (specification 25 §5.10 and §6.5).
 #[derive(Debug, Clone)]
 pub struct ManagedStatus {
@@ -131,6 +148,11 @@ pub struct ManagedStatus {
     pub report: Option<FleetRuntimeLifecycleResponse>,
     /// Why the status could not be read.
     pub error: Option<String>,
+    /// The runtime's ports that another program holds, while another runtime answers at its
+    /// endpoint.
+    pub ports: Option<PortClash>,
+    /// Whether it saves its RETAIN variables. Read while it runs.
+    pub retains: bool,
 }
 
 /// What a reachable runtime answered after its status. A request that was not sent is `None`.
@@ -138,7 +160,8 @@ pub struct ManagedStatus {
 pub struct LiveData {
     /// `program.active`, read for a stopped runtime that offers program controls.
     pub program: Option<Reply>,
-    /// `fleet.topology`.
+    /// `fleet.topology`. A target that does not answer now keeps the one it answered last, so that
+    /// its picture stays while it is away (specification 25 §5.6).
     pub topology: Option<Reply>,
     /// `connectors.status`.
     pub connectors: Option<Reply>,
@@ -148,6 +171,12 @@ pub struct LiveData {
     pub schema: Option<Reply>,
     /// `events.tail`, read only for the selected runtime.
     pub events: Option<Reply>,
+    /// `plant.status`, read from a runtime whose project has simulated plants.
+    pub plants: Option<Value>,
+    /// The token that a managed runtime's own files name, with which it answered.
+    pub token: Option<Token>,
+    /// How long ago the target answered, for one that does not answer now.
+    pub silent_for: Option<Duration>,
 }
 
 /// What a panel's session keeps between gathers.
@@ -161,6 +190,41 @@ pub struct Cache {
 struct LiveSlots {
     slots: Mutex<HashMap<TargetKey, Slot>>,
     answered: Condvar,
+    /// What each control endpoint answered last, whoever asked it.
+    pictures: Mutex<HashMap<String, Picture>>,
+}
+
+/// The last `fleet.topology` answer of a control endpoint.
+#[derive(Debug, Clone)]
+struct Picture {
+    topology: Value,
+    at: Instant,
+}
+
+impl LiveSlots {
+    /// Keeps the topology of an endpoint that answered.
+    fn keep_picture(&self, endpoint: &str, live: &LiveData, at: Instant) {
+        if let Some(Ok(topology)) = &live.topology {
+            lock(&self.pictures).insert(
+                endpoint.to_owned(),
+                Picture {
+                    topology: topology.clone(),
+                    at,
+                },
+            );
+        }
+    }
+
+    /// Gives a target that does not answer now the picture that it answered last.
+    fn complete(&self, endpoint: &str, reach: &Reach, live: &mut LiveData, now: Instant) {
+        if live.topology.is_some() || reach.answered() {
+            return;
+        }
+        if let Some(picture) = lock(&self.pictures).get(endpoint) {
+            live.topology = Some(Ok(picture.topology.clone()));
+            live.silent_for = Some(now.saturating_duration_since(picture.at));
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -195,13 +259,27 @@ pub fn gather(
         request.project.as_deref(),
         request.gather,
     );
+    let chosen = project.chosen.as_deref();
     let managed = project.managed.as_deref().unwrap_or_default();
-    let mut targets = panel_targets(&request.host, project.chosen.as_deref(), managed);
+    let own = chosen.and_then(OwnRuntime::of);
+    let mut targets = panel_targets(&request.host, chosen, managed, own.as_ref());
+    let folders = targets
+        .iter()
+        .filter_map(|target| plants::folder_of(target, chosen))
+        .chain(chosen.map(Path::to_owned))
+        .collect();
+    let saved = cache.project.plants(folders, request.gather);
     for target in &mut targets {
         target.events = events_for == Some(&target.key());
+        target.plants = plants::asked(target, chosen, &saved);
     }
     let targets = ask(&cache.live, targets, request.gather, budget, started);
-    Gathered { project, targets }
+    let plants = plants::joined(saved, &targets, chosen);
+    Gathered {
+        project,
+        targets,
+        plants,
+    }
 }
 
 fn ask(
@@ -238,7 +316,7 @@ fn ask(
         .zip(waits)
         .map(|((target, key), waited)| {
             // An answer from before this round is used only when this round did not ask again.
-            let (reach, live) = table
+            let (reach, mut live) = table
                 .get(&key)
                 .and_then(|slot| slot.last.as_ref())
                 .filter(|answer| !waited || answer.at >= started)
@@ -246,6 +324,7 @@ fn ask(
                     || (Reach::Unanswered, LiveData::default()),
                     |answer| (answer.reach.clone(), answer.live.clone()),
                 );
+            slots.complete(&key.endpoint, &reach, &mut live, Instant::now());
             TargetReport {
                 target,
                 reach,
@@ -286,6 +365,7 @@ fn spawn(
         .name("devices-gather".to_string())
         .spawn(move || {
             let (reach, live) = live::ask_target(&target, &budget);
+            slots.keep_picture(&key.endpoint, &live, Instant::now());
             let mut table = lock(&slots.slots);
             if let Some(slot) = table
                 .get_mut(&key)

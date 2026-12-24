@@ -12,7 +12,7 @@ use trust_runtime_core::native::memory::TypeShape;
 use trust_runtime_core::native::variables::CompiledVariables;
 use trust_runtime_services::events::EnipRecord;
 
-use super::config::Access;
+use super::config::{Access, EnipConnection};
 use super::cyclic::{Phase, Quality, Shared};
 use super::failure::Failure;
 use super::layout::{is_finite, Layout};
@@ -450,6 +450,33 @@ impl Bridge {
     #[must_use]
     pub fn take_records(&self) -> Vec<EnipRecord> {
         self.shared.lock().take_records()
+    }
+
+    /// The configuration that this connection runs with.
+    pub(crate) fn config(&self) -> &EnipConnection {
+        &self.shared.config
+    }
+
+    /// Each point's variable with its quality now, and why the controller refused it (§5 item 5).
+    pub(crate) fn points(&self) -> Vec<(String, Quality, Option<String>)> {
+        let now = Instant::now();
+        let state = self.shared.lock();
+        state
+            .points
+            .iter()
+            .enumerate()
+            .map(|(index, point)| {
+                let quality = self.shared.quality(&state, index, now);
+                let failure = point.error.as_ref().or(point.value_error.as_ref());
+                (
+                    point.var.clone(),
+                    quality,
+                    failure
+                        .filter(|_| quality == Quality::Error)
+                        .map(|failure| failure.text().to_string()),
+                )
+            })
+            .collect()
     }
 
     /// The connection's link as it stands now (§9).

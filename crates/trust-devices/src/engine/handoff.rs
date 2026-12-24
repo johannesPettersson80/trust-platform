@@ -1,8 +1,6 @@
-//! The hand-over of a background job's answer to the request that started it (design §1.5). A devices
+//! The hand-over of a background job's answer to the request that started it. A devices
 //! request waits a short time for its own answer. An answer that comes later is given back to the
-//! job, which delivers it another way, so the answer is never lost and never delivered twice. A request
-//! that the panel asks again, as it asks a runtime's search again (specification 25 §2), waits with
-//! [`Handoff::wait_again`] instead: an answer that comes later is kept for its next wait.
+//! job, which delivers it another way, so the answer is never lost and never delivered twice.
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -55,23 +53,6 @@ impl<T> Handoff<T> {
             .ready
             .wait_timeout_while(state, wait, |state| matches!(state, State::Running))
             .unwrap_or_else(PoisonError::into_inner);
-        match std::mem::replace(&mut *state, State::Left) {
-            State::Done(answer) => Some(*answer),
-            State::Running | State::Left => None,
-        }
-    }
-
-    /// A wait that the request may repeat: the job's answer when it comes within `wait`. Otherwise
-    /// `None`, and an answer that comes later is kept for the next wait, never given back to the job.
-    pub(crate) fn wait_again(&self, wait: Duration) -> Option<T> {
-        let state = lock(&self.state);
-        let (mut state, _) = self
-            .ready
-            .wait_timeout_while(state, wait, |state| matches!(state, State::Running))
-            .unwrap_or_else(PoisonError::into_inner);
-        if matches!(*state, State::Running) {
-            return None;
-        }
         match std::mem::replace(&mut *state, State::Left) {
             State::Done(answer) => Some(*answer),
             State::Running | State::Left => None,

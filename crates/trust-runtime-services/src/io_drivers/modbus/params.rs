@@ -45,6 +45,9 @@ const ADDRESS: &str = "an IPv4 address with a port from 1 to 65535, such as \"19
 const ADDRESS_V6: &str =
     "an IPv6 address in brackets with a port from 1 to 65535, such as \"[fd00::10]:502\"";
 
+/// The refusal of two lists that are there and empty.
+const NO_VALUE: &str = "the device has no value to read or write";
+
 /// `unit_id` when the table has none.
 const DEFAULT_UNIT_ID: u8 = 1;
 
@@ -214,10 +217,16 @@ pub struct ModbusTcpParams {
     pub input_function: InputFunction,
     /// `output_function`; default [`OutputFunction::MultipleRegisters`].
     pub output_function: OutputFunction,
-    /// `input_points`, in `io.toml` order; empty for a raw input image.
+    /// `input_points`, in `io.toml` order.
     pub input_points: Vec<InputPoint>,
-    /// `output_points`, in `io.toml` order; empty for a raw output image.
+    /// `output_points`, in `io.toml` order.
     pub output_points: Vec<OutputPoint>,
+    /// Whether the table has no `input_points`, so that the driver reads the whole input image. With a
+    /// list that is there and empty it reads nothing.
+    pub whole_input: bool,
+    /// Whether the table has no `output_points`, so that the driver writes the whole output image. With
+    /// a list that is there and empty it writes nothing.
+    pub whole_output: bool,
 }
 
 impl ModbusTcpParams {
@@ -264,14 +273,14 @@ impl ModbusTcpParams {
     /// The refusal of `input_start` or `output_start`, or of the `image_offset` of the first point
     /// outside its image.
     pub fn check_images(&self, input_len: usize, output_len: usize) -> Result<(), ParamsError> {
-        if self.input_points.is_empty() {
+        if self.whole_input {
             let function = self.input_function.code();
             RawPlan::new(function, self.input_start, input_len, "input")
                 .map_err(|reason| ParamsError::new("input_start", reason))?;
         } else {
             point_map::check_image(&self.input_points, input_len)?;
         }
-        if self.output_points.is_empty() {
+        if self.whole_output {
             let function = self.output_function.code();
             RawPlan::new(function, self.output_start, output_len, "output")
                 .map_err(|reason| ParamsError::new("output_start", reason))?;
@@ -326,6 +335,14 @@ fn check(text: &str) -> (Option<ModbusTcpParams>, Vec<ParamsError>) {
         input_function.and_then(|function| kept(point_map::points(&root, function), refused));
     let output_points =
         output_function.and_then(|function| kept(point_map::points(&root, function), refused));
+    let absent = |key: &str| root.get(key).is_none();
+    let (whole_input, whole_output) = (absent("input_points"), absent("output_points"));
+    let nothing = |points: Option<bool>, whole: bool| !whole && points == Some(true);
+    if nothing(input_points.as_ref().map(Vec::is_empty), whole_input)
+        && nothing(output_points.as_ref().map(Vec::is_empty), whole_output)
+    {
+        refused.push(root.refuse("input_points", NO_VALUE));
+    }
     if !refusals.is_empty() {
         return (None, refusals);
     }
@@ -341,6 +358,8 @@ fn check(text: &str) -> (Option<ModbusTcpParams>, Vec<ParamsError>) {
             output_function: output_function?,
             input_points: input_points?,
             output_points: output_points?,
+            whole_input,
+            whole_output,
         })
     })();
     (params, refusals)

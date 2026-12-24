@@ -158,6 +158,7 @@ fn decoded(response: Value) -> Outcome {
     let auth = ControlError::Refused {
         error: error.clone(),
         code: code.clone(),
+        result: None,
     }
     .auth_failure();
     Outcome::Refused {
@@ -177,11 +178,15 @@ fn failed(error: ControlError) -> Outcome {
     match error {
         ControlError::Transport { message: text, .. } => Outcome::Transport(text),
         ControlError::Malformed(text) => Outcome::Malformed(text),
-        ControlError::Refused { error, code } => Outcome::Refused {
+        ControlError::Refused {
+            error,
+            code,
+            result,
+        } => Outcome::Refused {
             error,
             code,
             auth,
-            result: None,
+            result,
         },
     }
 }

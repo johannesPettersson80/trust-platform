@@ -18,8 +18,14 @@ pub(super) enum CommId {
     RuntimeCloud,
     Ethercat,
     Gpio,
+    Analog,
+    Pwm,
+    Counter,
+    Can,
     Simulated,
     Loopback,
+    S7,
+    Enip,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]

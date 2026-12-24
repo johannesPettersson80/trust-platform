@@ -1,5 +1,5 @@
-//! The golden views: the JSON of each scenario's view, which the webview's render tests read
-//! (design §4.5). A run with `TRUST_WRITE_DEVICES_VIEW_FIXTURES` set writes them to
+//! The golden views: the JSON of each scenario's view, which the webview's render tests read.
+//! A run with `TRUST_WRITE_DEVICES_VIEW_FIXTURES` set writes them to
 //! `crates/trust-devices/tests/fixtures/devices_view/`; every other run compares them byte for
 //! byte. The files are never written by hand.
 
@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
+use super::fixtures::STORED_TOKEN;
 use super::scenarios;
 
 /// Set to write the fixtures instead of comparing them.
@@ -18,6 +19,19 @@ const WRITE_COMMAND: &str =
 
 fn directory() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/devices_view")
+}
+
+/// Everything of `value` but the operations of its buttons. The user never sees these, and the one that
+/// makes a runtime the run target names its endpoint.
+fn shown(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            fields.remove("op");
+            fields.values_mut().for_each(shown);
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(shown),
+        _ => {}
+    }
 }
 
 /// The fixture text of a view: pretty JSON with a final newline.
@@ -74,12 +88,21 @@ fn golden_views_match_the_fixtures() {
 #[test]
 fn golden_views_are_deterministic_and_show_no_secret_or_socket_path() {
     for ((name, first), (_, second)) in scenarios::all().iter().zip(scenarios::all()) {
-        let shown = text(first);
-        assert_eq!(shown, text(&second), "{name} is the same view every time");
+        let everything = text(first);
+        assert_eq!(
+            everything,
+            text(&second),
+            "{name} is the same view every time"
+        );
         assert!(
-            !shown.contains("/tmp/trust-"),
+            !everything.contains(STORED_TOKEN),
+            "{name} shows an access token"
+        );
+        let mut seen = serde_json::to_value(first).expect("a view serializes to JSON");
+        shown(&mut seen);
+        assert!(
+            !seen.to_string().contains("/tmp/trust-"),
             "{name} shows a local socket's path"
         );
-        assert!(!shown.contains("secret"), "{name} shows a secret");
     }
 }

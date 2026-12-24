@@ -1,15 +1,19 @@
-//! Asking one target (design §1.5): the `status` probe, or a managed runtime's status from its
+//! Asking one target: the `status` probe, or a managed runtime's status from its
 //! fleet root, and then the requests that a reachable runtime answers on one connection, each
 //! with its own wait.
 
+use serde_json::Value;
 use trust_runtime::config::fleet_manifest::{
-    managed_status, read_control_auth_token, runtime_project_path,
+    managed_status, port_clash, read_control_auth_token, runtime_project_path, AnotherProgram,
 };
+use trust_runtime::config::RuntimeConfig;
+use trust_runtime::watchdog::RetainMode;
 use trust_runtime_client::{
     probe, ControlClient, ControlEndpoint, ControlError, TargetProbe, RESPONSE_LINE_LIMIT,
 };
 
 use super::{Budget, LiveData, ManagedState, ManagedStatus, Reach, Reply};
+use crate::plants;
 use crate::request::Token;
 use crate::targets::{ManagedTarget, Target, TargetOrigin};
 use crate::view::status::RuntimeStatus;
@@ -37,23 +41,44 @@ pub(super) fn ask_target(target: &Target, budget: &Budget) -> (Reach, LiveData) 
 /// reads it. A status that cannot be read is `Unavailable`, never `Stopped` (specification 25
 /// §5.10).
 fn ask_managed(target: &Target, managed: &ManagedTarget, budget: &Budget) -> (Reach, LiveData) {
-    let status = match managed_status(&managed.fleet_root, &managed.runtime) {
+    let project = runtime_project_path(&managed.fleet_root, &managed.runtime.path);
+    let mut status = match managed_status(&managed.fleet_root, &managed.runtime) {
         Ok(report) => ManagedStatus {
             state: ManagedState::from_status(Some(report.status.as_str())),
             report: Some(report),
             error: None,
+            ports: None,
+            retains: false,
         },
         Err(error) => ManagedStatus {
             state: ManagedState::Unavailable,
             report: None,
             error: Some(format!("{error:#}")),
+            ports: error
+                .is::<AnotherProgram>()
+                .then(|| {
+                    port_clash(&managed.fleet_root, &managed.runtime)
+                        .ok()
+                        .flatten()
+                })
+                .flatten(),
+            retains: false,
         },
     };
     let live = if status.state == ManagedState::Running {
-        let project = runtime_project_path(&managed.fleet_root, &managed.runtime.path);
+        status.retains = RuntimeConfig::load(project.join("runtime.toml"))
+            .is_ok_and(|config| config.retain_mode == RetainMode::File);
+        let program = status
+            .report
+            .as_ref()
+            .and_then(|report| report.control_status.as_ref())
+            .is_some_and(|status| RuntimeStatus::read(status).needs_program());
         read_control_auth_token(&project).map_or_else(
             |_| LiveData::default(),
-            |token| read_live(target, token.as_deref(), budget, false),
+            |token| LiveData {
+                token: token.as_deref().map(Token::new),
+                ..read_live(target, token.as_deref(), budget, program)
+            },
         )
     } else {
         LiveData::default()
@@ -78,6 +103,11 @@ fn read_live(target: &Target, token: Option<&str>, budget: &Budget, program: boo
     let capabilities = connection.request("comm.capabilities");
     let schema = primary.then(|| connection.request("comm.schema"));
     let events = target.events.then(|| connection.request("events.tail"));
+    let plants = target.plants.as_deref().and_then(|project| {
+        connection
+            .ask("plant.status", Some(plants::status_params(project)))
+            .ok()
+    });
     LiveData {
         program,
         topology: Some(topology),
@@ -85,6 +115,9 @@ fn read_live(target: &Target, token: Option<&str>, budget: &Budget, program: boo
         capabilities: Some(capabilities),
         schema,
         events,
+        plants,
+        token: None,
+        silent_for: None,
     }
 }
 
@@ -100,12 +133,16 @@ struct Connection<'a> {
 
 impl Connection<'_> {
     fn request(&mut self, kind: &str) -> Reply {
+        self.ask(kind, None)
+    }
+
+    fn ask(&mut self, kind: &str, params: Option<Value>) -> Reply {
         let mut client = if let Some(client) = self.client.take() {
             client
         } else {
             self.connect()?
         };
-        let reply = client.request(kind, None);
+        let reply = client.request(kind, params);
         if !matches!(
             reply,
             Err(ControlError::Transport { .. } | ControlError::Malformed(_))

@@ -776,7 +776,7 @@ fn read_status_keeps_the_sources_that_ran_and_the_results_it_can_read() {
 #[test]
 fn a_reason_names_the_reply_value_and_reads_in_the_words_of_specification_11() {
     // Specification 11, "Not compared": the three reasons are `not_searched`, `host_name` and
-    // `unit_id`, in that order, and the command line and the Discover pane print one set of words for
+    // `unit_id`, in that order, and the command line and Devices & Connections show one set of words for
     // them. A wrong implementation lists a reason twice, renames one in the reply, or lets the two
     // surfaces word a reason differently (the words live in `Reason::words` alone).
     let named: Vec<(&str, &str)> = Reason::ALL

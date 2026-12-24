@@ -5,7 +5,7 @@ import * as assert from "assert";
 import { Webview, object, CATALOGUE } from "./hmiBuilderWebview";
 import type { EquipmentDetails } from "../../hmiBuilder/editor/equipmentDetails";
 import type { VariableNode } from "../../hmiBuilder/editor/messages";
-import { equipmentConnectionSummary } from "../../networkCanvas/equipmentConnectionsModel";
+import { hardwareWords } from "../../hmiBuilder/editor/hardwareStatus";
 
 const details: EquipmentDetails = {
   revision: 7,
@@ -201,10 +201,10 @@ suite("HMI equipment authoring", function () {
   });
 
   test("the hardware summary uses the language server's judgement", () => {
-    assert.strictEqual(equipmentConnectionSummary(details), "Not connected");
-    assert.strictEqual(equipmentConnectionSummary({ ...details, hardware: "partly" }), "Partly connected");
-    assert.strictEqual(equipmentConnectionSummary({ ...details, hardware: "connected" }), "Connected");
-    assert.strictEqual(equipmentConnectionSummary({ ...details, hardware: "check" }), "Check connections");
-    assert.strictEqual(equipmentConnectionSummary({ ...details, hardware: "none" }), "No hardware connections needed");
+    assert.strictEqual(hardwareWords(details.hardware), "Not connected");
+    assert.strictEqual(hardwareWords("partly"), "Partly connected");
+    assert.strictEqual(hardwareWords("connected"), "Connected");
+    assert.strictEqual(hardwareWords("check"), "Check connections");
+    assert.strictEqual(hardwareWords("none"), "No hardware connections needed");
   });
 });

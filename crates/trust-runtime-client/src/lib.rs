@@ -36,6 +36,7 @@ use serde_json::Value;
 mod connection;
 mod data_folder;
 mod long_reply;
+mod serial_access;
 mod serial_port;
 mod target_status;
 mod tls;
@@ -46,10 +47,11 @@ pub use connection::{
 };
 pub use data_folder::data_folder;
 pub use serial_port::{SerialLine, SerialStream, SERIAL_FRAME_BYTES};
-pub use target_status::{probe, ProbeTimeouts, TargetProbe};
+pub use target_status::{probe, ProbeTimeouts, TargetProbe, UnknownCertificate};
 pub use tls::{certificate_sha256, parse_certificate_sha256};
 pub use transport::ByteStream;
 
+pub mod device;
 pub mod diagnose;
 pub mod known_runtimes;
 pub mod project_files;
@@ -63,6 +65,8 @@ pub use version::VersionAdvice;
 mod client_tests;
 #[cfg(test)]
 mod connection_tests;
+#[cfg(test)]
+mod device_tests;
 #[cfg(test)]
 mod diagnose_tests;
 #[cfg(test)]
@@ -177,6 +181,9 @@ pub enum ControlError {
         error: String,
         /// The refusal code; absent for a refused `config.set`.
         code: Option<String>,
+        /// What the refusal names for a tool, such as the points of `links_unfit`
+        /// (specification 11 §6.7.1).
+        result: Option<Value>,
     },
     /// The answer is not a control response.
     #[error("the runtime's answer is not a control response: {0}")]
@@ -244,6 +251,8 @@ pub enum AuthFailure {
 pub struct ControlClient {
     seq: u64,
     reader: BufReader<Box<dyn ByteStream>>,
+    // Drop after the reader closes its OS handle, including on a failed request.
+    _serial_access: Option<serial_access::Access>,
     auth: Option<String>,
     response_limit: Option<usize>,
     /// Where the client connected and how long it waits, so that it connects again when a device
@@ -368,8 +377,15 @@ impl ControlClient {
         timeout: Duration,
         pinned_certificate: Option<String>,
     ) -> Result<Self, ControlError> {
+        let access = match endpoint {
+            ControlEndpoint::Serial(name) => Some(
+                serial_access::Access::acquire(name, timeout)
+                    .map_err(|error| ControlError::io(&error))?,
+            ),
+            _ => None,
+        };
         let stream = open_stream(endpoint, timeout, pinned_certificate.as_deref())?;
-        let mut client = Self::with_stream(stream, auth);
+        let mut client = Self::with_stream(stream, auth, access);
         client.endpoint = Some((endpoint.clone(), timeout));
         client.pinned_certificate = pinned_certificate;
         client.endpoint_name = Some(endpoint.to_string());
@@ -382,13 +398,18 @@ impl ControlClient {
     /// credential.
     #[must_use]
     pub fn from_stream(stream: impl ByteStream + 'static, auth: Option<&str>) -> Self {
-        Self::with_stream(Box::new(stream), auth)
+        Self::with_stream(Box::new(stream), auth, None)
     }
 
-    fn with_stream(stream: Box<dyn ByteStream>, auth: Option<&str>) -> Self {
+    fn with_stream(
+        stream: Box<dyn ByteStream>,
+        auth: Option<&str>,
+        access: Option<serial_access::Access>,
+    ) -> Self {
         Self {
             seq: 1,
             reader: BufReader::new(stream),
+            _serial_access: access,
             auth: auth
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
@@ -599,6 +620,7 @@ impl ControlClient {
             return Err(ControlError::Refused {
                 error: format!("invalid request: request longer than {frame} bytes"),
                 code: None,
+                result: None,
             });
         }
         line.push('\n');
@@ -770,6 +792,7 @@ fn result_of(response: Value, kind: &str) -> Result<Value, ControlError> {
                 .error
                 .unwrap_or_else(|| format!("the runtime refused {kind}")),
             code: response.error_code,
+            result: response.result,
         });
     }
     response
@@ -871,7 +894,8 @@ mod tests {
             refusal,
             ControlError::Refused {
                 error: "Recording channels are limited to 32.".into(),
-                code: Some("recording_unavailable".into())
+                code: Some("recording_unavailable".into()),
+                result: None,
             }
         );
         let request = server.join().expect("server");

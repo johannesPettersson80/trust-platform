@@ -7,7 +7,8 @@
 //! replaces the same two links in the same order.
 //!
 //! A project folder that is not a store's `current` link has no store. Its files are replaced in
-//! place, each through a temporary file and a rename, and only after its program is admitted.
+//! place, as one change and only after its program is admitted: when one of them cannot be written,
+//! every file is as it was before.
 //!
 //! One deployment, install or rollback changes a project folder at a time: each holds the folder's
 //! deployment lock, a file lock that every thread and process honours, from its first read of a link
@@ -18,6 +19,7 @@ use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use trust_runtime_core::deployment::sha256;
 use trust_runtime_core::error::RuntimeError;
@@ -34,7 +36,7 @@ mod links;
 mod retained;
 #[cfg(test)]
 #[path = "program_store/tests.rs"]
-mod tests;
+pub(super) mod tests;
 
 pub use bundles::{
     bundle_targets, claim_label, copy_bundle, default_bundle_label, prune_bundles,
@@ -113,6 +115,11 @@ fn io_error(context: impl std::fmt::Display, error: io::Error) -> StoreError {
     StoreError::Refused(format!("{context}: {error}"))
 }
 
+/// How long a change waits for a lock that is given up at this moment: a program that this process starts
+/// holds a copy of each of its open files until it runs its own code, and so the lock of a change that
+/// has just ended.
+const LOCK_WAIT: Duration = Duration::from_millis(250);
+
 /// The deployment lock of `folder`, a store's folder or a project folder that has no store, taken,
 /// so that one deployment, install or rollback changes the project folder at a time, from whichever
 /// thread or process it comes (specification 34 §11.2). It ends when the returned file is dropped.
@@ -134,13 +141,21 @@ fn lock_for_change(folder: &Path) -> Result<File, StoreError> {
                 error,
             )
         })?;
-    match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(TryLockError::WouldBlock) => Err(refused(CHANGE_IN_PROGRESS)),
-        Err(TryLockError::Error(error)) => Err(io_error(
-            format!("take the deployment lock '{}'", path.display()),
-            error,
-        )),
+    let until = Instant::now() + LOCK_WAIT;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::WouldBlock) if Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(TryLockError::WouldBlock) => return Err(refused(CHANGE_IN_PROGRESS)),
+            Err(TryLockError::Error(error)) => {
+                return Err(io_error(
+                    format!("take the deployment lock '{}'", path.display()),
+                    error,
+                ));
+            }
+        }
     }
 }
 
@@ -154,11 +169,13 @@ pub struct PayloadFile {
     pub bytes: Vec<u8>,
 }
 
-/// The files a deployment brings. A file it leaves out keeps the project's own.
+/// The files a deployment brings and takes away. A file it leaves out keeps the project's own.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Payload {
     /// The files, in the order they are written and reported.
     pub files: Vec<PayloadFile>,
+    /// The paths of the files that go, written as those of `files`.
+    pub removed: Vec<String>,
 }
 
 impl Payload {
@@ -177,9 +194,10 @@ impl Payload {
         if self.files.is_empty() {
             return Err(refused("no deploy payload provided"));
         }
-        for file in &self.files {
-            bundles::validate_bundle_relative_path(Path::new(&file.path), "deploy path")?;
-            if file.path == DEPLOYMENT_RECORD_FILE {
+        let brought = self.files.iter().map(|file| &file.path);
+        for path in brought.chain(&self.removed) {
+            bundles::validate_bundle_relative_path(Path::new(path), "deploy path")?;
+            if path == DEPLOYMENT_RECORD_FILE {
                 return Err(refused(format!(
                     "{DEPLOYMENT_RECORD_FILE} is written by the program store"
                 )));
@@ -315,17 +333,17 @@ pub fn deploy(
 /// The refusal that [`deploy`] gives the payload before it writes anything.
 pub fn check(project: &Path, payload: &Payload) -> Result<(), StoreError> {
     payload.validate()?;
-    admit_in_place(project, payload)
+    admit_in_place(project, payload).map(drop)
 }
 
 /// Installs `program` as the project's program (specification 34 §11.2, `program.install`): a
-/// deployment of the program and of the configuration files `configuration` that it brings, the
-/// project's `runtime.toml` and `io.toml` (see "A computer takes the project's configuration"),
-/// through the same store, so that the program is admitted against those files before anything the
-/// runtime starts from changes, and a rollback brings the previous files back with the previous
-/// program. No files is a deployment of the program alone. The reply's identity is the one
-/// `program.active` then reports. The caller runs the retained-value check, [`check_retained`],
-/// before this.
+/// deployment of the program and of `configuration`, what it changes in the project's
+/// `runtime.toml`, `io.toml` and the files of its clients (see "A computer takes the project's
+/// configuration" and "A computer takes the project's clients"), through the same store, so that
+/// the program is admitted against those files before anything the runtime starts from changes, and
+/// a rollback brings the previous files back with the previous program. An empty one is a
+/// deployment of the program alone. The reply's identity is the one `program.active` then reports.
+/// The caller runs the retained-value check, [`check_retained`], before this.
 ///
 /// # Errors
 ///
@@ -333,15 +351,15 @@ pub fn check(project: &Path, payload: &Payload) -> Result<(), StoreError> {
 /// a bundle, link or file cannot be read or written.
 pub fn install(
     project: &Path,
-    configuration: Vec<PayloadFile>,
+    configuration: Payload,
     program: &[u8],
 ) -> Result<ProgramIdentity, StoreError> {
-    let mut files = configuration;
-    files.push(PayloadFile {
+    let mut payload = configuration;
+    payload.files.push(PayloadFile {
         path: IMAGE_FILE.to_string(),
         bytes: program.to_vec(),
     });
-    let deployed = deploy(project, &Payload { files }, None)?;
+    let deployed = deploy(project, &payload, None)?;
     Ok(ProgramIdentity {
         sequence: deployed.sequence,
         program_sha256: sha256(program),
@@ -429,29 +447,39 @@ fn read_sequence(bundle: &Path) -> Result<u64, StoreError> {
     }
 }
 
+/// Replaces the files of a project folder that has no store as one change: when a step fails, every
+/// file is as it was before (specification 34 §11.2).
 fn deploy_in_place(project: &Path, payload: &Payload) -> Result<Deployed, StoreError> {
-    admit_in_place(project, payload)?;
-    write_payload(project, payload)?;
-    if let Some(program) = payload.program() {
-        write_program_record(project, program)?;
+    let record = admit_in_place(project, payload)?;
+    let brought = payload.files.iter();
+    let mut files: Vec<(PathBuf, Option<&[u8]>)> = brought
+        .map(|file| (project.join(&file.path), Some(file.bytes.as_slice())))
+        .collect();
+    if let Some(record) = &record {
+        files.push((project.join(DEPLOYMENT_RECORD_FILE), Some(record)));
     }
+    // A file goes after the `runtime.toml` that names it no more.
+    let removed = payload.removed.iter();
+    files.extend(removed.map(|path| (project.join(path), None)));
+    crate::control::replace_files(&files).map_err(StoreError::Refused)?;
     Ok(Deployed {
         written: written_names(payload),
         sequence: 0,
     })
 }
 
-/// Admits the payload's program before the project folder changes. The record and the admission run
-/// in a scratch folder that holds the configuration the project will have: the payload's
-/// `runtime.toml` and `io.toml`, or the project's own where the payload leaves them out.
-fn admit_in_place(project: &Path, payload: &Payload) -> Result<(), StoreError> {
+/// Admits the payload's program before the project folder changes, and gives its record. The record
+/// and the admission run in a scratch folder that holds the configuration the project will have: the
+/// payload's `runtime.toml` and `io.toml`, or the project's own where the payload leaves them out.
+/// None for a payload without a program.
+fn admit_in_place(project: &Path, payload: &Payload) -> Result<Option<Vec<u8>>, StoreError> {
     let Some(program) = payload.program() else {
-        return Ok(());
+        return Ok(None);
     };
     let scratch = scratch_path(&std::env::temp_dir().join("trust-program-store"), "admit");
     let result = admit_in_scratch(&scratch, project, payload, program);
     let _ = fs::remove_dir_all(&scratch);
-    result
+    result.map(Some)
 }
 
 fn admit_in_scratch(
@@ -459,9 +487,11 @@ fn admit_in_scratch(
     project: &Path,
     payload: &Payload,
     program: &[u8],
-) -> Result<(), StoreError> {
+) -> Result<Vec<u8>, StoreError> {
     stage_configuration(scratch, project, payload)?;
-    admit(scratch, program)
+    admit(scratch, program)?;
+    fs::read(scratch.join(DEPLOYMENT_RECORD_FILE))
+        .map_err(|error| io_error(format!("read {DEPLOYMENT_RECORD_FILE}"), error))
 }
 
 /// Makes the folder `scratch` hold the configuration the project will have: the payload's
@@ -511,7 +541,8 @@ fn write_program_record(dir: &Path, program: &[u8]) -> Result<(), StoreError> {
         .map_err(|error| io_error(format!("write {DEPLOYMENT_RECORD_FILE}"), error))
 }
 
-/// Writes every payload file into `dir`, each through a temporary file and a rename.
+/// Writes every payload file into `dir`, a bundle that is staged, each through a temporary file and a
+/// rename, and removes the files that go.
 fn write_payload(dir: &Path, payload: &Payload) -> Result<(), StoreError> {
     for file in &payload.files {
         let path = dir.join(&file.path);
@@ -521,6 +552,14 @@ fn write_payload(dir: &Path, payload: &Payload) -> Result<(), StoreError> {
         }
         write_atomic(&path, &file.bytes)
             .map_err(|error| io_error(format!("write {}", file.path), error))?;
+    }
+    for removed in &payload.removed {
+        match fs::remove_file(dir.join(removed)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                return Err(io_error(format!("remove {removed}"), error));
+            }
+            _ => {}
+        }
     }
     Ok(())
 }

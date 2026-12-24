@@ -64,7 +64,7 @@ fn discover_round(
 ) -> Result<(), String> {
     use crate::ads::onboarding::discover::interface_targets_for_request;
     use crate::ads::onboarding::{
-        discover_targets, AdsRsOnboardingWire, DiscoveryRequest, DiscoverySource,
+        discover_targets_at_once, AdsRsOnboardingWire, DiscoveryRequest, DiscoverySource,
     };
 
     if deadline.passed() {
@@ -89,8 +89,7 @@ fn discover_round(
     let without_broadcast_target =
         request.include_broadcast && request.broadcast_targets.is_empty();
 
-    let mut wire = AdsRsOnboardingWire::default();
-    let results = discover_targets(&mut wire, &request)
+    let results = discover_targets_at_once(AdsRsOnboardingWire::default, &request)
         .map_err(|error| format!("ADS discovery failed: {error}"))?;
     // Reported once the round has answered: a round that fails reports only its error.
     if without_broadcast_target {
@@ -106,11 +105,9 @@ fn discover_round(
         let label = target
             .name
             .as_deref()
-            .filter(|name| !name.trim().is_empty())
-            .map_or_else(
-                || format!("TwinCAT {}", target.ams_net_id),
-                |name| format!("{name} · {}", target.ams_net_id),
-            );
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map_or_else(|| format!("TwinCAT {}", target.ams_net_id), str::to_owned);
         sink.found(DiscoverCandidate {
             id: format!("ads:{}", sanitize_id(target.ams_net_id.as_str())),
             label,
@@ -220,6 +217,8 @@ pub(super) fn search(context: &SourceContext, sink: &SourceSink) {
         if let Err(error) = discover_round(&scope, ports, true, found.deadline(), &mut found) {
             sink.warn(error);
         }
+        // Everybody was asked; a further round is for whoever comes later.
+        sink.only_listens();
         sink.wait(ADS_ROUND_PAUSE);
     }
 }

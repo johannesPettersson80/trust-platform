@@ -375,7 +375,7 @@ fn a_connection_that_breaks_while_signing_in_fails_without_the_password() {
     );
     match result {
         Err(SignInError::Failed(reason)) => {
-            assert_eq!(reason, "the connection to 127.0.0.1 was lost");
+            assert_eq!(reason, "The connection to 127.0.0.1 was lost. Try again.");
             assert!(!reason.contains("hunter2"));
         }
         Err(other) => panic!("expected a failure, got {other:?}"),
@@ -383,11 +383,39 @@ fn a_connection_that_breaks_while_signing_in_fails_without_the_password() {
     }
 }
 
+/// The reason of a computer that does not answer.
+fn silent(port: u16) -> String {
+    format!(
+        "127.0.0.1 does not answer on port {port}. Is it switched on, in this network, and is SSH \
+         turned on there?"
+    )
+}
+
+#[test]
+fn a_name_that_no_computer_has_is_said_to_be_unknown() {
+    // TARGET-11, "Signing in": a mistake in the name is the first thing that goes wrong. A label of
+    // 64 letters is longer than a name can be, so that no name server is asked. Catches the
+    // system's own words ("failed to lookup address information: Name or service not known").
+    let name = "a".repeat(64);
+    let target = SshTarget {
+        user: String::from("tester"),
+        computer: name.clone(),
+        port: 22,
+    };
+    assert_eq!(
+        connector().host_key(&target).unwrap_err(),
+        format!(
+            "No computer called {name} is known in this network. Check the name, or enter its IP \
+             address."
+        )
+    );
+}
+
 #[test]
 fn a_computer_that_does_not_answer_is_named_with_its_port() {
-    // TARGET-11: `<computer> does not answer on port <port>` when the connection is refused. The
-    // port is one that the test holds and where nothing listens. Catches the library's own words
-    // ("Connection refused (os error 111)"), which name neither the computer nor the port.
+    // TARGET-11: the reason names the computer and the port when the connection is refused, and
+    // asks what the user can check. The port is one that the test holds and where nothing listens.
+    // Catches the library's own words ("Connection refused (os error 111)"), which name neither.
     let closed = trust_test_support::refused_loopback_port();
     let port = closed.port();
     let target = SshTarget {
@@ -395,7 +423,7 @@ fn a_computer_that_does_not_answer_is_named_with_its_port() {
         computer: String::from("127.0.0.1"),
         port,
     };
-    let expected = format!("127.0.0.1 does not answer on port {port}");
+    let expected = silent(port);
     assert_eq!(connector().host_key(&target).unwrap_err(), expected);
     let result = connector().sign_in(
         &target,
@@ -411,8 +439,8 @@ fn a_computer_that_accepts_and_says_nothing_is_given_up_at_the_limit() {
     // does: the connection is made and no answer comes. After the limit, which is shortened here
     // so that the test does not wait ten seconds, the computer is reported as not answering.
     // Catches a connection without a limit, which waits for ever.
-    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = silent.local_addr().unwrap().port();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
     let target = SshTarget {
         user: String::from("tester"),
         computer: String::from("127.0.0.1"),
@@ -420,22 +448,35 @@ fn a_computer_that_accepts_and_says_nothing_is_given_up_at_the_limit() {
     };
     let mut connector = connector();
     connector.connect_within = Duration::from_millis(300);
-    assert_eq!(
-        connector.host_key(&target).unwrap_err(),
-        format!("127.0.0.1 does not answer on port {port}")
-    );
+    assert_eq!(connector.host_key(&target).unwrap_err(), silent(port));
     let result = connector.sign_in(
         &target,
         &host_key_of(key_from(HOST_SEED).public_key()),
         &[password(PASSWORD)],
     );
-    assert_eq!(
-        result.err(),
-        Some(SignInError::Failed(format!(
-            "127.0.0.1 does not answer on port {port}"
-        )))
-    );
+    assert_eq!(result.err(), Some(SignInError::Failed(silent(port))));
     assert_eq!(CONNECT_WITHIN, Duration::from_secs(10));
+}
+
+#[test]
+fn a_computer_that_hangs_up_before_the_sign_in_is_said_in_words() {
+    // An SSH server that says what it is and closes, as one does that takes no more connections.
+    // Catches the network's own words (`early eof`) in the sentence for the user.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let target = SshTarget {
+        user: String::from("tester"),
+        computer: String::from("127.0.0.1"),
+        port: listener.local_addr().unwrap().port(),
+    };
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.write_all(b"SSH-2.0-OpenSSH_9.2\r\n").unwrap();
+    });
+    assert_eq!(
+        connector().host_key(&target).unwrap_err(),
+        "The connection to 127.0.0.1 was lost. Try again."
+    );
+    server.join().unwrap();
 }
 
 #[test]
@@ -444,7 +485,7 @@ fn a_computer_that_will_not_run_the_command_says_so() {
     // once with the computer and the command named, and does not wait for output that never comes.
     let (_server, mut remote) = connected();
     let error = remote.run("refuse", b"").unwrap_err();
-    assert_eq!(error, "127.0.0.1 refused to run refuse");
+    assert_eq!(error, "127.0.0.1 did not allow a step (refuse).");
 }
 
 /// A source whose read fails, as a package file that cannot be read.
@@ -465,7 +506,7 @@ fn a_source_that_cannot_be_read_ends_the_call_with_its_error() {
     let error = remote
         .stream("echo-in", &mut Unreadable, 1, &mut |_| {})
         .unwrap_err();
-    assert_eq!(error, "cannot read what is to be sent: disk gone");
+    assert_eq!(error, "The package could not be read: disk gone");
 }
 
 #[test]
@@ -580,17 +621,18 @@ fn a_command_that_never_ends_is_given_up_at_its_limit() {
     let (_server, mut remote) = connected();
     remote.within = Duration::from_millis(300);
     let error = remote.run("hang for-ever", b"").unwrap_err();
-    let expected = format!("{} did not finish hang within ", remote.computer);
+    let expected = format!("A step on {} did not finish within ", remote.computer);
     assert!(error.starts_with(&expected), "{error}");
+    assert!(error.contains("(hang)"), "{error}");
 }
 
 #[test]
 fn the_limit_of_a_command_is_ten_minutes_in_words() {
-    // TARGET-11: `<computer> did not finish <first word of the command> within 10 minutes`.
+    // TARGET-11: the reason names the computer, the first word of the command and the 10 minutes.
     assert_eq!(COMMAND_WITHIN, Duration::from_secs(600));
     assert_eq!(
         not_finished("192.168.7.2", "cat > '/tmp/stage/package'", COMMAND_WITHIN),
-        "192.168.7.2 did not finish cat within 10 minutes"
+        "A step on 192.168.7.2 did not finish within 10 minutes (cat). Try again."
     );
 }
 
@@ -599,7 +641,7 @@ fn a_connection_that_breaks_during_a_command_is_an_error_not_an_output() {
     // Catches a command that is taken for finished, with no status, when its connection is gone.
     let (_server, mut remote) = connected();
     let error = remote.run("lose", b"").unwrap_err();
-    assert_eq!(error, "the connection to 127.0.0.1 was lost");
+    assert_eq!(error, "The connection to 127.0.0.1 was lost. Try again.");
 }
 
 #[test]

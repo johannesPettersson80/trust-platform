@@ -30,6 +30,14 @@ interface CheckLaunchFailure {
   readonly message: string;
 }
 
+/** What a start asks of the check that it makes first. */
+export interface CheckOptions {
+  /** The folder of the project; without one the language server chooses. */
+  readonly project?: string;
+  /** The caller shows what the check found itself; Problems lists it anyway. */
+  readonly quiet?: boolean;
+}
+
 interface CheckRunResult {
   readonly response?: CheckProgramResponse;
   readonly failure?: CheckLaunchFailure;
@@ -54,8 +62,8 @@ export function registerCheckProgram(context: vscode.ExtensionContext): void {
     dispose: () => clearCompileStatusMessage(),
   });
   context.subscriptions.push(
-    vscode.commands.registerCommand(CHECK_PROGRAM_COMMAND, () =>
-      runAndReport(context)
+    vscode.commands.registerCommand(CHECK_PROGRAM_COMMAND, (options?: CheckOptions) =>
+      runAndReport(context, options)
     )
   );
 }
@@ -127,9 +135,10 @@ function launchFailure(error: ExecFileException | null): CheckLaunchFailure {
 }
 
 async function runAndReport(
-  context: vscode.ExtensionContext
+  context: vscode.ExtensionContext,
+  { project, quiet }: CheckOptions = {}
 ): Promise<CheckProgramResponse | undefined> {
-  const { root, problem } = await projectRoot();
+  const { root, problem } = project ? { root: vscode.Uri.file(project) } : await projectRoot();
   if (!root) {
     clearCompileStatusMessage();
     void vscode.window.showWarningMessage(
@@ -170,9 +179,7 @@ async function runAndReport(
   );
   clearCompileStatusMessage();
   lastCompileStatusMessage = vscode.window.setStatusBarMessage(summary, 8_000);
-  if (response.response.ok) {
-    return response.response;
-  } else {
+  if (!response.response.ok && !quiet) {
     void vscode.window
       .showWarningMessage(summary, "Show Problems")
       .then((choice) => {
@@ -181,7 +188,7 @@ async function runAndReport(
         }
       });
   }
-  return response.response;
+  return { ...response.response, project: root.fsPath };
 }
 
 function clearCompileStatusMessage(): void {

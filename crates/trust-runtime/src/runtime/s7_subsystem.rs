@@ -10,6 +10,7 @@ use trust_runtime_core::native::variables::CompiledVariables;
 use trust_runtime_core::sockets::SocketAllowList;
 use trust_runtime_services::events::S7Record;
 
+use super::client_link::{self, ClientLink};
 use super::link_subsystem::{s7_state, LinkReading, LinkState};
 use super::program_access::ProgramWrite;
 use super::s7_blocks::S7Blocks;
@@ -224,9 +225,13 @@ impl S7Subsystem {
             .collect()
     }
 
-    /// Read only the state and detail of each link, without copying its points or starting
-    /// the worker. Before the first scan and after a stop there is no live reading.
-    pub(super) fn fleet_links(&self) -> impl Iterator<Item = (Option<String>, LinkReading)> + '_ {
+    /// Each connection as the fleet topology reports it, without starting its worker. Before the
+    /// first scan and after a stop there is no live reading. `value` reads a variable of the
+    /// program, which holds the value of each point that is good.
+    pub(super) fn fleet_links<'a>(
+        &'a self,
+        value: &'a dyn Fn(&str) -> Option<String>,
+    ) -> impl Iterator<Item = ClientLink> + 'a {
         self.connections.iter().map(|connection| {
             let config = &connection.config;
             let address = format!("{}:{}", config.host, config.port);
@@ -237,14 +242,33 @@ impl S7Subsystem {
                 error: None,
                 response_ms: 0,
             };
+            let mut points = Vec::new();
+            let mut cause = None;
             if let Some(running) = &connection.running {
-                let shared = running.bridge.shared();
-                let now = shared.now_ms();
-                let state = shared.lock();
-                link.state = s7_state(state.link());
-                link.detail = Some(state.detail(now));
+                let status = S7LinkStatus::of(config, running.bridge.shared());
+                link.state = s7_state(status.state);
+                link.detail = Some(status.detail);
+                link.error = status.last_error;
+                cause = Some((status.cause.name(), status.cause.check()));
+                points = status
+                    .points
+                    .into_iter()
+                    .map(|point| {
+                        (
+                            point.var.into(),
+                            point.quality == s7::Quality::Good,
+                            point.error,
+                        )
+                    })
+                    .collect();
             }
-            (Some(address), link)
+            ClientLink {
+                address: Some(address),
+                reading: link,
+                cause,
+                settings: Some(config.settings()),
+                points: client_link::points(points, value),
+            }
         })
     }
 

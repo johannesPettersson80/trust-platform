@@ -435,6 +435,7 @@ fn a_transport_failure_keeps_the_kind_of_its_io_error() {
     let denied = ControlError::Refused {
         error: "denied".into(),
         code: None,
+        result: None,
     };
     assert_eq!(denied.io_kind(), None);
 }

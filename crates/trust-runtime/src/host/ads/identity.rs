@@ -1,4 +1,7 @@
-pub(crate) fn canonicalize_ams_net_id(value: &str) -> Option<String> {
+/// The AMS Net ID that a user or a file wrote as `value`, six numbers from 0 to 255 with dots between them;
+/// `None` for anything else.
+#[must_use]
+pub fn canonicalize_ams_net_id(value: &str) -> Option<String> {
     let octets = decimal_ams_net_id_octets(value.trim())?;
     Some(canonical_text(octets))
 }

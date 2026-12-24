@@ -206,22 +206,14 @@ impl EthercatIoDriver {
 impl IoDriver for EthercatIoDriver {
     fn read_inputs(&mut self, inputs: &mut [u8]) -> Result<(), RuntimeError> {
         self.ensure_discovered()?;
-        if inputs.len() < self.config.expected_input_bytes {
-            let message = SmolStr::new(format!(
-                "input image too small: got {}B, expected at least {}B",
-                inputs.len(),
-                self.config.expected_input_bytes
-            ));
-            self.input = IoDriverHealth::Faulted {
-                error: message.clone(),
-            };
-            return Err(RuntimeError::IoAddress(message));
-        }
         let start = Instant::now();
-        match self.bus.read_inputs(inputs.len()) {
+        // The whole chain is read. An input beyond the program's image is dropped, and what follows the
+        // chain in the image belongs to other drivers.
+        match self.bus.read_inputs(self.config.expected_input_bytes) {
             Ok(data) => {
-                let copy_len = inputs.len().min(data.len());
-                inputs[..copy_len].copy_from_slice(&data[..copy_len]);
+                for (input, read) in inputs.iter_mut().zip(data) {
+                    *input = read;
+                }
                 self.enforce_timing(Exchange::Read, start.elapsed())
             }
             Err(err) => self.handle_io_error(Exchange::Read, err),
@@ -230,19 +222,13 @@ impl IoDriver for EthercatIoDriver {
 
     fn write_outputs(&mut self, outputs: &[u8]) -> Result<(), RuntimeError> {
         self.ensure_discovered()?;
-        if outputs.len() < self.config.expected_output_bytes {
-            let message = SmolStr::new(format!(
-                "output image too small: got {}B, expected at least {}B",
-                outputs.len(),
-                self.config.expected_output_bytes
-            ));
-            self.output = IoDriverHealth::Faulted {
-                error: message.clone(),
-            };
-            return Err(RuntimeError::IoAddress(message));
+        // The whole chain is written: an output that the program's image does not have is off.
+        let mut chain = vec![0; self.config.expected_output_bytes];
+        for (output, given) in chain.iter_mut().zip(outputs) {
+            *output = *given;
         }
         let start = Instant::now();
-        match self.bus.write_outputs(outputs) {
+        match self.bus.write_outputs(&chain) {
             Ok(()) => self.enforce_timing(Exchange::Write, start.elapsed()),
             Err(err) => self.handle_io_error(Exchange::Write, err),
         }

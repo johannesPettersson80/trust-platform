@@ -104,6 +104,8 @@ enum Side {
 struct Inputs {
     /// The number of the latest request; 0 before the first.
     latest: u64,
+    /// Whether the latest request had nothing to read.
+    nothing: bool,
     /// The latest request's refresh while another is carried out.
     queued: Option<InputRun>,
     /// The refresh carried out.
@@ -121,6 +123,8 @@ struct Inputs {
 struct Outputs {
     /// The number of the latest handoff; 0 before the first.
     latest: u64,
+    /// Whether the latest handoff had nothing to write.
+    nothing: bool,
     /// The latest handoff while another is on its way.
     queued: Option<OutputRun>,
     /// The handoff on its way.
@@ -217,7 +221,9 @@ impl ModbusExchange {
         self.expire(now_ms);
         self.inputs.latest += 1;
         let seq = self.inputs.latest;
-        let plan = match input_plan(&self.params, input_len) {
+        let plan = input_plan(&self.params, input_len);
+        self.inputs.nothing = matches!(&plan, Ok(plan) if plan.requests() == 0);
+        let plan = match plan {
             Ok(plan) if plan.requests() > 0 => plan,
             outcome => {
                 self.inputs.queued = None;
@@ -306,7 +312,9 @@ impl ModbusExchange {
         self.expire(now_ms);
         self.outputs.latest += 1;
         let seq = self.outputs.latest;
-        let data = match output_data(&self.params, image) {
+        let data = output_data(&self.params, image);
+        self.outputs.nothing = matches!(data, Ok(None));
+        let data = match data {
             Ok(Some(data)) => data,
             Ok(None) => {
                 self.complete_outputs(seq, Ok(()));
@@ -367,6 +375,14 @@ impl ModbusExchange {
         } else {
             Ok(())
         }
+    }
+
+    /// Whether the latest cycle had nothing to read and nothing to write, because the program has no
+    /// inputs and outputs for the server: no request was sent, so an ok health says nothing about
+    /// the server.
+    #[must_use]
+    pub fn is_idle(&self) -> bool {
+        self.inputs.nothing && self.outputs.nothing
     }
 
     /// The driver's health: the more severe of the input and the output path's, the path that

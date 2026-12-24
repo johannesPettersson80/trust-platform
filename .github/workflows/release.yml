@@ -419,6 +419,40 @@ jobs:
           name: toolchain-${{ matrix.platform }}
           path: toolchain-artifacts/*.tar.gz
 
+  chip-firmware:
+    # The firmware of each chip that truST installs, which every package carries beside its programs (specification 34
+    # TARGET-04), linked and checked as CI's job `firmware` does it.
+    name: Chip firmware (${{ matrix.chip }})
+    needs: [plan, release-preflight]
+    if: ${{ needs.plan.outputs.rehearsal_run == '' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - chip: esp32c6
+            target: riscv32imac-unknown-none-elf
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.99.0
+        with:
+          components: clippy, rustfmt, rust-src
+          targets: ${{ matrix.target }}
+
+      - name: Build the firmware and its files
+        run: cargo run --locked -q -p xtask -- portability build-firmware ${{ matrix.chip }} firmware-build/build.json
+
+      - name: Upload the firmware folder
+        uses: actions/upload-artifact@v7
+        with:
+          name: chip-firmware-${{ matrix.chip }}
+          path: firmware-build/firmware/
+          if-no-files-found: error
+
   build:
     name: Build (${{ matrix.target }})
     # The extension carries its platform's toolchain bundle (specification 44 §4.6). The build starts beside the
@@ -523,6 +557,38 @@ jobs:
           cp target/${{ matrix.target }}/release/trust-control-studio.exe editors/vscode/bin/
           cp target/${{ matrix.target }}/release/trust-dev.exe editors/vscode/bin/
         shell: bash
+
+      - name: Wait for the chip firmware
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          PYTHON_BIN=python3
+          if ! command -v "${PYTHON_BIN}" >/dev/null 2>&1; then
+            PYTHON_BIN=python
+          fi
+          "${PYTHON_BIN}" scripts/wait_for_run_artifact.py \
+            --run "${{ github.run_id }}" \
+            --artifact "chip-firmware-esp32c6" \
+            --job "Chip firmware (esp32c6)"
+
+      - name: Take the chip firmware
+        uses: actions/download-artifact@v8
+        with:
+          name: chip-firmware-esp32c6
+          path: chip-firmware
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+
+      - name: Carry the chip firmware beside the programs (specification 34 TARGET-04)
+        shell: bash
+        run: |
+          set -euo pipefail
+          for programs in editors/vscode/bin "dist/runtime-${{ matrix.platform }}"; do
+            mkdir -p "${programs}/firmware"
+            cp -R chip-firmware/. "${programs}/firmware/"
+          done
 
       - name: Package runtime (Unix)
         if: runner.os != 'Windows'
@@ -664,7 +730,7 @@ jobs:
         working-directory: editors/vscode
         run: npx --no-install vsce package --target ${{ matrix.platform }}
 
-      - name: Check the extension carries the toolchain bundle
+      - name: Check the extension carries the toolchain bundle and the chip firmware
         shell: bash
         working-directory: editors/vscode
         run: |
@@ -678,9 +744,11 @@ jobs:
           platform = sys.argv[1]
           [vsix] = glob.glob("*.vsix")
           wanted = f"extension/bin/trust-toolchain-{platform}.tar.gz"
-          if wanted not in zipfile.ZipFile(vsix).namelist():
-              sys.exit(f"{vsix} does not carry {wanted}")
-          print(f"{vsix} carries {wanted}")
+          firmware = [f"extension/bin/firmware/esp32c6/{name}.bin" for name in ("bootloader", "partitions", "firmware")]
+          missing = {wanted, *firmware}.difference(zipfile.ZipFile(vsix).namelist())
+          if missing:
+              sys.exit(f"{vsix} does not carry {sorted(missing)}")
+          print(f"{vsix} carries {wanted} and {firmware}")
           PY
 
       - name: Upload VSIX artifact
@@ -781,10 +849,11 @@ jobs:
     # promotion runs it on main). It holds no token that writes: no Marketplace token and a read-only GitHub
     # token, so the candidate's code and what it installs cannot reach either (Codex's review of #146).
     name: Rehearse
-    needs: [plan, release-preflight, build, toolchain-bundle, runtime-vm-validation, openot-real-databases, acceptance]
+    needs: [plan, release-preflight, build, toolchain-bundle, chip-firmware, runtime-vm-validation, openot-real-databases, acceptance]
     if: >-
       ${{ !cancelled() && needs.plan.outputs.mode == 'rehearsal' && needs.release-preflight.result == 'success'
       && needs.build.result == 'success' && needs.toolchain-bundle.result == 'success'
+      && needs.chip-firmware.result == 'success'
       && needs.runtime-vm-validation.result == 'success' && needs.acceptance.result == 'success'
       && (needs.openot-real-databases.result == 'success' || needs.openot-real-databases.result == 'skipped') }}
     runs-on: ubuntu-latest
@@ -845,12 +914,13 @@ jobs:
     # builds and tests nothing of its packages and publishes the rehearsal's files once its preflight and the
     # real-database matrix on main's commit passed (specification 24, "Release after main CI").
     name: Publish
-    needs: [plan, release-preflight, build, toolchain-bundle, runtime-vm-validation, openot-real-databases, acceptance]
+    needs: [plan, release-preflight, build, toolchain-bundle, chip-firmware, runtime-vm-validation, openot-real-databases, acceptance]
     if: >-
       ${{ !cancelled() && needs.plan.outputs.mode == 'release' && needs.release-preflight.result == 'success'
       && needs.openot-real-databases.result == 'success'
       && (needs.plan.outputs.rehearsal_run != ''
       || (needs.toolchain-bundle.result == 'success' && needs.build.result == 'success'
+      && needs.chip-firmware.result == 'success'
       && needs.runtime-vm-validation.result == 'success' && needs.acceptance.result == 'success')) }}
     runs-on: ubuntu-latest
     # The Marketplace wait of the verification is at most an hour.
@@ -1049,7 +1119,7 @@ jobs:
     # One result for the whole run: it fails when a job failed or was cancelled, and passes when
     # every job passed or the plan skipped it.
     name: Release Conclusion
-    needs: [plan, release-preflight, runtime-vm-validation, openot-real-databases, toolchain-bundle, build, acceptance, rehearse, publish, crates]
+    needs: [plan, release-preflight, runtime-vm-validation, openot-real-databases, toolchain-bundle, chip-firmware, build, acceptance, rehearse, publish, crates]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:

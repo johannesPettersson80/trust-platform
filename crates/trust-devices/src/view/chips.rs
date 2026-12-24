@@ -25,3 +25,9 @@ pub(crate) fn model(platform: &str) -> Option<String> {
 pub(crate) fn all() -> &'static [ChipFile] {
     catalog().map(Catalog::chips).unwrap_or_default()
 }
+
+/// Whether truST's firmware can be installed on `chip` from here: its chip file says how the installer
+/// tells the chip which firmware to start (specification 34, TARGET-04).
+pub(crate) fn installable(chip: &ChipFile) -> bool {
+    chip.layout.firmware_select.is_some()
+}

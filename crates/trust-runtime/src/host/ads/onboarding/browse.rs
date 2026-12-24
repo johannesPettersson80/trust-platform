@@ -51,6 +51,9 @@ pub(crate) struct SymbolTreeNode {
     pub(crate) size: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) writable: Option<bool>,
+    /// Whether the node may have children that were not read. A browse from it reads them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) unread: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) children: Vec<SymbolTreeNode>,
 }
@@ -362,6 +365,7 @@ fn insert_symbol(
             data_type: None,
             size: Some(symbol.byte_size),
             writable: Some(symbol.flags.contains(&trust_ads_core::SymbolFlag::Write)),
+            unread: false,
             children: Vec::new(),
         });
         siblings.sort_by(|left, right| left.name.cmp(&right.name));
@@ -382,6 +386,7 @@ fn insert_symbol(
                 data_type: None,
                 size: None,
                 writable: None,
+                unread: false,
                 children: Vec::new(),
             });
             siblings.sort_by(|left, right| left.name.cmp(&right.name));

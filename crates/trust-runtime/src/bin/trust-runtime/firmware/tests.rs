@@ -55,6 +55,78 @@ fn each_file_goes_where_the_chip_file_places_it() {
     let _ = std::fs::remove_dir_all(&folder);
 }
 
+/// The bytes that `--json` reports grow over all three files up to their whole length: 4 + 4 + 4 bytes
+/// here, the last file in two blocks. Catches a bar that starts again with each file or ends before
+/// the chip is written.
+#[test]
+fn the_progress_counts_all_files_together() {
+    let folder = folder("progress");
+    let parts = parts(&c6(), &folder).expect("the folder is complete");
+    let report = Report::new(false);
+    let mut progress = Progress::new(&parts, &report);
+    assert_eq!(progress.total(), 12);
+    for address in [0x0, 0x8000] {
+        progress.init(address, 1);
+        progress.update(1);
+        progress.finish(false);
+    }
+    assert_eq!(progress.done, 8);
+    progress.init(0x1_0000, 2);
+    assert_eq!(progress.bytes(1), 10);
+    assert_eq!(progress.bytes(2), 12);
+    progress.finish(false);
+    assert_eq!(progress.done, 12);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// Without a folder the firmware that came with truST is installed; the folder that the user names
+/// comes first, and a truST without firmware asks for one. Catches an install that ends at a missing
+/// file of the test program's own folder.
+#[test]
+fn the_folder_of_the_user_comes_first() {
+    let named = PathBuf::from("/media/stick/esp32c6");
+    assert_eq!(
+        firmware_folder(Some(named.clone()), &c6()).expect("the named folder"),
+        named
+    );
+    assert_eq!(
+        firmware_folder(None, &c6())
+            .expect_err("the test program carries none")
+            .to_string(),
+        "this truST came without the firmware of the ESP32-C6: name its folder"
+    );
+}
+
+/// The usual reason on a new Linux computer is that the user is not in the port's group. Catches an
+/// install that ends in the system's own words and leaves a beginner without the next step.
+#[test]
+fn a_port_that_does_not_open_says_what_helps() {
+    let refused = |kind: std::io::ErrorKind, text: &str| {
+        not_opened(
+            "/dev/ttyACM0",
+            &serialport::Error::new(serialport::ErrorKind::Io(kind), text),
+        )
+        .to_string()
+    };
+    let denied = refused(std::io::ErrorKind::PermissionDenied, "Permission denied");
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        denied,
+        "this computer does not let you use /dev/ttyACM0. Allow it with `sudo usermod -aG dialout \
+         $USER`, then sign in to the computer again"
+    );
+    #[cfg(not(target_os = "linux"))]
+    assert!(denied.contains("close that program first"), "{denied}");
+    assert_eq!(
+        refused(std::io::ErrorKind::Other, "Device or resource busy"),
+        "another program uses /dev/ttyACM0: close it first"
+    );
+    assert_eq!(
+        refused(std::io::ErrorKind::NotFound, "No such file or directory"),
+        "/dev/ttyACM0 could not be opened: No such file or directory"
+    );
+}
+
 fn usb(name: &str, vid: u16, pid: u16) -> SerialPortInfo {
     SerialPortInfo {
         port_name: name.into(),
@@ -77,23 +149,23 @@ fn the_chip_is_the_one_port_with_its_boot_loaders_identity() {
         usb("/dev/ttyUSB0", 0x0403, 0x6001),
         usb("/dev/ttyACM0", 0x303A, 0x1001),
     ];
-    let (name, _) = find_port(&ports, 0x303A, 0x1001).expect("one chip");
+    let (name, _) = find_port(&ports, &c6()).expect("one chip");
     assert_eq!(name, "/dev/ttyACM0");
     assert_eq!(
-        find_port(&ports[..1], 0x303A, 0x1001)
+        find_port(&ports[..1], &c6())
             .expect_err("no chip")
             .to_string(),
-        "no chip on USB with the boot loader 303a:1001; give --port"
+        "no ESP32-C6 is connected to this computer. Connect it with a USB cable that carries data, \
+         then try again"
     );
     let two = [
         usb("/dev/ttyACM0", 0x303A, 0x1001),
         usb("/dev/ttyACM1", 0x303A, 0x1001),
     ];
     assert_eq!(
-        find_port(&two, 0x303A, 0x1001)
-            .expect_err("two chips")
-            .to_string(),
-        "two chips on USB with the boot loader 303a:1001, /dev/ttyACM0 and /dev/ttyACM1; give --port"
+        find_port(&two, &c6()).expect_err("two chips").to_string(),
+        "two chips are connected that can be an ESP32-C6, at /dev/ttyACM0 and at /dev/ttyACM1: \
+         choose one with --port"
     );
 }
 

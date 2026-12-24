@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use super::config::{HmiAccessConfig, HmiSection};
-use super::password::{hash_password, pbkdf2_sha256, PasswordHash};
+use super::password::{hash_password, pbkdf2_sha256, stored, PasswordHash};
 use crate::hmi::member_paths::MemberPath;
 use crate::security::AccessRole;
 
@@ -146,6 +146,20 @@ fn a_password_is_kept_only_as_a_salted_hash_and_verifies() {
     // which a lowered floor would let through.
     let few = PasswordHash::parse(&hash_password("secret", 9_999, SALT)).expect_err("9,999");
     assert!(few.contains("10000"), "{few}");
+}
+
+/// Specification 39 §12.8: an editor takes the password itself and keeps its hash with a salt of its
+/// own; a hash that somebody pastes stays as it is. Catches a password kept as typed, one salt for
+/// everybody, and a hash that is hashed again, so that nobody can log in.
+#[test]
+fn a_typed_password_is_stored_as_a_hash_with_a_salt_of_its_own() {
+    let kept = stored("secret", 10_000).expect("random numbers");
+    assert!(kept.starts_with("pbkdf2-sha256:10000:"), "{kept}");
+    assert!(PasswordHash::parse(&kept).expect("valid").verify("secret"));
+    let salt = |text: &str| text.split(':').nth(2).map(str::to_owned);
+    let another = stored("secret", 10_000).expect("random numbers");
+    assert_ne!(salt(&another), salt(&kept));
+    assert_eq!(stored(&kept, 10_000).as_deref(), Ok(kept.as_str()));
 }
 
 #[test]

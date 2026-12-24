@@ -39,6 +39,7 @@ use trust_runtime_services::io_drivers::mqtt::{
 use super::registry::shared_params;
 use crate::error::RuntimeError;
 use crate::io::{IoDriver, IoDriverHealth};
+pub use tls::params_in_project;
 
 /// The driver's name in `io.toml`, which starts each refusal of its parameters by the shared rules.
 const NAME: &str = "mqtt";

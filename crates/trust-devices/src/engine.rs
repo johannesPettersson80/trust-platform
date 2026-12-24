@@ -1,8 +1,8 @@
-//! The panel engine that the five `trust-lsp.devices*` commands answer through (design §1.5): one
+//! The panel engine that the `trust-lsp.devices*` commands answer through: one
 //! panel per open session, the gather, action and search work that runs on threads of its own, and
 //! the results of slow actions that a later view delivers. Every request answers from what its
 //! panel holds, so a language-server request, of which tower-lsp serves four at a time, is never
-//! held while a target is asked (design §1.5).
+//! held while a target is asked.
 //!
 //! - `DevicesEngine::view` projects the gather the panel already has at once, starts the next
 //!   gather in the background, and answers the first view of a panel with the loading shell.
@@ -10,114 +10,100 @@
 //!   of the panel's session. An action that is not done within `ANSWER_WAIT` answers `pending`, and
 //!   its result is reported exactly once, in the `operations_done` of a later view.
 //! - `DevicesEngine::browse` answers a loading browse view first and the tree in a later poll.
-//! - `DevicesEngine::search` runs the one search of specification 11 on this computer, or in the
-//!   runtime the session showed.
+//! - `DevicesEngine::search` starts and ends the search of a panel, on this computer or inside a
+//!   runtime, and keeps what the user chooses about it; every view says how it stands. `looks` is what
+//!   this computer sees without one.
 //! - `DevicesEngine::close` ends a session and the searches it started; a session that stays idle
-//!   for [`IDLE_EXPIRY`](crate::session::IDLE_EXPIRY) is closed the same way (design §1.4.1).
+//!   for [`IDLE_EXPIRY`](crate::session::IDLE_EXPIRY) is closed the same way.
 //!
 //! The engine adds no rule of its own to the panel: the view is [`project`](crate::view::project),
 //! the actions are [`act_with`](crate::actions::act_with), the browse pane is
 //! [`open`](crate::browse::open) and the search is
 //! [`SearchRegistry`](trust_runtime::search::SearchRegistry). This module is the transport of the
-//! process: what is asked, when, on which thread, and what each reply holds (design §1.6).
+//! process: what is asked, when, on which thread, and what each reply holds.
 
-mod advertised;
-#[cfg(test)]
-mod compare_tests;
 mod handoff;
+mod looks;
+mod moves;
 mod search;
 #[cfg(test)]
+mod search_tests;
+#[cfg(test)]
+mod starts_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod token_tests;
 
 use std::collections::HashMap;
-use std::sync::atomic::AtomicU64;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{json, Value};
+use trust_runtime::config::fleet_manifest::FleetStartFailure;
 use trust_runtime::search::SearchRegistry;
 
 use self::handoff::Handoff;
 use crate::actions::{self, Fleet, SystemFleet};
 use crate::browse;
-use crate::gather::{gather, Budget, Cache, Gathered, ProjectInputs};
-use crate::request::{ActRequest, BrowseRequest, GatherMode, Token, ViewRequest};
+use crate::found::{self, Around, Choices, ThisComputer};
+use crate::gather::{gather, Budget, Cache, Gathered, Plants, ProjectInputs};
+use crate::plants::{self, PlantRequest};
+use crate::request::{ActRequest, BrowseRequest, FailedStart, GatherMode, HostFacts, ViewRequest};
 use crate::session::{Session, Sessions, IDLE_EXPIRY};
-use crate::targets::TargetKey;
+use crate::settings::{self, IntoCopy, SettingsScope};
+use crate::targets::{ManagedTarget, TargetKey};
+use crate::topology::ManagedState;
+use crate::traffic::{self, TrafficReply, TrafficRequest};
+use crate::undo::UndoStep;
 use crate::view;
-use crate::view::types::{ActReply, BrowseView, DevicesView, OperationDone, Refresh};
+use crate::view::types::{ActReply, Action, BrowseView, DevicesView, OperationDone, Refresh};
 
-pub use search::{DiscoverChange, SearchCall, SearchOrigin, SearchReply, SearchVerb, TypedTargets};
+pub use search::{SearchCall, SearchChange, SearchOrigin, SearchReply, SearchVerb, TypedTargets};
 
-/// The version of a devices command's reply (design §1.4.1 and §2.1).
+/// The version of a devices command's reply.
 pub const SCHEMA_VERSION: u32 = 1;
-/// The soonest the panel asks again after an I/O change of the simulator (design §1.5).
+/// The soonest the panel asks again after an I/O change of the simulator.
 pub const MIN_REFRESH_MS: u64 = 250;
 /// How soon the panel asks again while it waits for its first gather or for the gather it has out.
 pub const WAITING_REFRESH_MS: u64 = 200;
-/// How soon the panel asks again while an action is pending (design §1.5).
+/// How soon the panel asks again while an action is pending.
 pub const PENDING_REFRESH_MS: u64 = 500;
-/// How long a devices request waits for its own background answer before it answers `pending`
-/// (design §1.5: every devices command answers within about 50 ms).
+/// How soon the panel asks again while its search runs, so that finds appear as they are made.
+pub const SEARCHING_REFRESH_MS: u64 = 400;
+/// How long a devices request waits for its own background answer before it answers `pending`.
 const ANSWER_WAIT: Duration = Duration::from_millis(25);
-/// How long one control request of a forwarded search or cancel may wait (design §1.5).
-const CONTROL_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long an action waits whose caller shows no view (`ActRequest::wait`).
+const NO_VIEW_WAIT: Duration = Duration::from_secs(30);
 
 /// The panel engine: the open panels, each behind its own lock, and the one search of this process.
 #[derive(Debug, Default)]
 pub struct DevicesEngine {
     /// The open panels by session, with when each was last used.
     panels: Mutex<HashMap<String, Handle>>,
-    /// The searches this process runs, as `trust-runtime discover` runs them (design §1.4.1).
+    /// The searches that users start, as `trust-runtime discover` runs them.
     searches: SearchRegistry,
-    /// How many searches the panel runs alone, of only the protocols that a runtime advertises; the next one is
-    /// `a-<n + 1>` (specification 25 §2).
-    advertised_searches: AtomicU64,
-    /// How long a gather waits, and how old an answer may be before a target is asked again
-    /// (design §1.5).
+    /// What this computer sees by itself while a panel is open.
+    looks: looks::Looks,
+    /// The managed runtimes whose last start failed, which every panel of their project shows.
+    failed_starts: Mutex<Vec<FailedStart>>,
+    /// How long a gather waits, and how old an answer may be before a target is asked again.
     budget: Budget,
 }
 
 /// One open panel and when it was last used.
 #[derive(Debug)]
 struct Handle {
-    /// The panel, behind its own lock: a view of one panel never waits for a slow action of another
-    /// (design §1.5).
+    /// The panel, behind its own lock: a view of one panel never waits for a slow action of another.
     panel: Arc<Mutex<Panel>>,
     /// When the panel was last used; one idle for longer than [`IDLE_EXPIRY`] is closed.
     last_used: Instant,
 }
 
-/// A search that a session started, which closing the session ends (design §1.4.1).
-#[derive(Debug, Clone)]
-enum OwnedSearch {
-    /// A search of this computer, in the registry of this process.
-    Here(String),
-    /// A search that a runtime runs, which is cancelled over the runtime's control endpoint.
-    Runtime {
-        /// The runtime's control endpoint.
-        endpoint: String,
-        /// The token of that endpoint, when the extension holds one.
-        token: Option<Token>,
-        /// The search's ID at the runtime.
-        search_id: String,
-    },
-    /// The protocols that the runtime advertises beyond the eleven sources, which the panel scans through the
-    /// runtime's `comm.discover` (specification 25 §2). `engine_only` is a search of those alone, which the panel
-    /// answers itself; otherwise the runtime answers the eleven sources of the same search.
-    Advertised {
-        /// The search's ID: the runtime's, or the panel's own for a search of those alone.
-        search_id: String,
-        /// The scan, which runs on its own thread.
-        scan: Arc<advertised::AdvertisedSearch>,
-        /// Whether the panel answers this search alone.
-        engine_only: bool,
-    },
-}
-
-/// The state of one panel: its session and what it gathered (design §1.5).
+/// The state of one panel: its session and what it gathered.
 #[derive(Debug)]
 struct Panel {
     /// The panel's identity.
@@ -127,7 +113,7 @@ struct Panel {
     sessions: Sessions,
     /// The gather a background thread has finished, with the cache that gathered it, until a view
     /// takes both. A gather holds that cache for its whole run and never this panel, so every
-    /// request still answers while it runs (design §1.5).
+    /// request still answers while it runs.
     incoming: Arc<Mutex<Option<Finished>>>,
     /// Whether a gather is out.
     gathering: bool,
@@ -135,32 +121,20 @@ struct Panel {
     gathered: Option<Gathered>,
     /// When `gathered` ended; an `auto` gather asks the targets again only after its period.
     gathered_at: Option<Instant>,
-    /// The item the last view showed as selected, whose runtime's recent events a gather reads
-    /// (design §1.5).
+    /// The item the last view showed as selected, whose runtime's recent events a gather reads.
     selected: Option<String>,
-    /// How many results of slow actions no view has delivered yet (design §1.5).
+    /// How many results of slow actions no view has delivered yet.
     pending: usize,
-    /// Whether a delivered result asked for a gather of the new state that no gather has started yet
-    /// (design §1.4.1).
+    /// Whether a delivered result asked for a gather of the new state that no gather has started yet.
     refresh_due: bool,
-    /// The searches this session started, which closing the session ends (design §1.4.1).
-    searches: Vec<OwnedSearch>,
-    /// The request this session forwarded to a runtime whose answer no request has taken yet: the
-    /// same request asked again waits for that answer (specification 25 §2).
-    unanswered: Option<search::Unanswered>,
-    /// What the user chose in the Discover pane (specification 25 §2).
-    choices: PaneChoices,
-}
-
-/// What the user chose in the Discover pane. The choices are the panel's own, not the project's: they are not
-/// remembered (specification 25 §2).
-#[derive(Debug, Default, Clone, Copy)]
-struct PaneChoices {
-    /// Whether the pane shows the finds that the project ignores (`Show ignored`).
-    show_ignored: bool,
-    /// Whether the user asked for the lists of `Compare with project`. A new search clears it: the lists belong
-    /// to the search they were asked for.
-    compare: bool,
+    /// The starts, stops and restarts whose result no gather has read yet.
+    moves: moves::Moves,
+    /// The search that the user started, until the shelf is closed (specification 25 §2).
+    asked: Option<search::AskedSearch>,
+    /// What the user chose about searching.
+    choices: Choices,
+    /// The cards of the shelf in the order in which they were first shown.
+    order: Vec<String>,
 }
 
 /// A finished gather, the cache that gathered it, and when it ended.
@@ -178,12 +152,11 @@ impl DevicesEngine {
         Self::default()
     }
 
-    /// One view (design §1.4.1): the whole panel from what the panel holds, the results of the slow
+    /// One view: the whole panel from what the panel holds, the results of the slow
     /// actions since the last view, and when to ask again. A gather that is missing or older than
-    /// its period is started in the background; the first view of a panel is the loading shell
-    /// (design §1.5).
+    /// its period is started in the background; the first view of a panel is the loading shell.
     #[must_use]
-    pub fn view(&self, request: ViewRequest) -> ViewReply {
+    pub fn view(&self, mut request: ViewRequest) -> ViewReply {
         if request.session.trim().is_empty() {
             return ViewReply::refused(ReplyError::new(
                 "invalid_session",
@@ -191,12 +164,51 @@ impl DevicesEngine {
             ));
         }
         let now = Instant::now();
+        request
+            .host
+            .failed_starts
+            .clone_from(&lock(&self.failed_starts));
+        let simulator = request.host.simulator.clone();
+        let seen = if request.view.look_around {
+            self.looks.seen(now)
+        } else {
+            looks::Seen::default()
+        };
         let panel = self.panel(&request.session, now);
         let mut panel = lock(&panel);
-        panel.view(request, &self.budget, now, now_millis())
+        let around = panel.around(seen, &self.searches);
+        let reply = panel.view(request, &around, &self.budget, now, now_millis());
+        // One that runs has started since, whoever started it.
+        lock(&self.failed_starts).retain(|start| !match &start.managed {
+            Some(name) => panel
+                .running()
+                .any(|run| run.fleet_root == start.project && run.runtime.name == *name),
+            None => simulator
+                .as_ref()
+                .is_some_and(|simulator| simulator.runs(&start.project)),
+        });
+        reply
     }
 
-    /// Performs one action that a view offered (design §1.4.1), through the production
+    /// Keeps how the start of a runtime of `project` ended, of the managed runtime `managed` or, when
+    /// that is none, of the simulator: why it failed, so that its card and its panel say it until
+    /// the next start, or nothing once it runs.
+    pub fn start_ended(
+        &self,
+        project: &Path,
+        managed: Option<&str>,
+        failure: Option<FleetStartFailure>,
+    ) {
+        let mut failed = lock(&self.failed_starts);
+        failed.retain(|start| start.project != project || start.managed.as_deref() != managed);
+        failed.extend(failure.map(|failure| FailedStart {
+            project: project.to_owned(),
+            managed: managed.map(str::to_owned),
+            failure,
+        }));
+    }
+
+    /// Performs one action that a view offered, through the production
     /// [`SystemFleet`].
     #[must_use]
     pub fn act(&self, request: &ActRequest) -> ActReply {
@@ -205,18 +217,18 @@ impl DevicesEngine {
 
     /// [`Self::act`] with the managed-runtime seam `fleet`: a test passes a fake, so no process is
     /// started. The action runs on a thread of its own, on a copy of its panel's session, so the
-    /// panel is not locked while the action works (design §1.5). An action that is not done within
+    /// panel is not locked while the action works. An action that is not done within
     /// `ANSWER_WAIT` answers `pending`; its result arrives in a later view.
     #[must_use]
     pub fn act_with(&self, request: &ActRequest, fleet: Arc<dyn Fleet + Send + Sync>) -> ActReply {
         let now = Instant::now();
         let panel = self.panel(&request.session, now);
-        let (operation, copy) = {
+        let (operation, copy, host) = {
             let mut shared = lock(&panel);
             let session = shared.session(now);
             let operation = session.begin_operation();
             let copy = session.action_copy(operation.clone());
-            (operation, copy)
+            (operation, copy, session.facts(&request.host))
         };
         // The result stays outstanding until a view delivers it, or until this request answers it
         // directly.
@@ -225,7 +237,10 @@ impl DevicesEngine {
         let job = Box::new(ActionJob {
             panel: Arc::clone(&panel),
             handoff: Arc::clone(&handoff),
-            request: request.clone(),
+            request: ActRequest {
+                host,
+                ..request.clone()
+            },
             fleet,
             copy,
             operation: operation.clone(),
@@ -241,7 +256,12 @@ impl DevicesEngine {
                 "The panel could not start the action.",
             );
         }
-        let reply = handoff.wait(ANSWER_WAIT).unwrap_or_else(|| {
+        let patience = if request.wait {
+            NO_VIEW_WAIT
+        } else {
+            ANSWER_WAIT
+        };
+        let reply = handoff.wait(patience).unwrap_or_else(|| {
             actions::pending(
                 operation,
                 actions::pane(request),
@@ -256,14 +276,117 @@ impl DevicesEngine {
         reply
     }
 
-    /// Opens or refreshes the browse pane a request names (design §1.4.1): the loading browse view
-    /// first, its tree in a later poll (design §1.5).
+    /// Opens or refreshes the browse pane a request names: the loading browse view
+    /// first, its tree in a later poll.
     #[must_use]
     pub fn browse(&self, request: &BrowseRequest) -> BrowseView {
         let now = Instant::now();
         let panel = self.panel(&request.session, now);
         let mut shared = lock(&panel);
-        browse::open(shared.session(now), request)
+        let session = shared.session(now);
+        let request = BrowseRequest {
+            host: session.facts(&request.host),
+            ..request.clone()
+        };
+        browse::open(session, &request)
+    }
+
+    /// Whose settings `item` shows, resolved from what the panel of `session` last showed; without an
+    /// item, the open project's own (specification 25 §5.9).
+    ///
+    /// # Errors
+    ///
+    /// The panel shows no such item any more, or its project is not on this computer.
+    pub fn settings_scope(
+        &self,
+        session: &str,
+        item: Option<&str>,
+    ) -> Result<SettingsScope, String> {
+        let now = Instant::now();
+        let panel = self.panel(session, now);
+        let mut shared = lock(&panel);
+        settings::scope(shared.session(now), item)
+    }
+
+    /// What the connection that `request` names carries, or a capture of it in the file that the user
+    /// chose (specification 25 §5.13). The panel is not locked while the runtime is asked.
+    ///
+    /// # Errors
+    ///
+    /// The panel shows no such connection any more, its runtime cannot be reached or refuses the
+    /// request, or the capture cannot be written.
+    pub fn traffic(&self, request: &TrafficRequest) -> Result<TrafficReply, ReplyError> {
+        let now = Instant::now();
+        let panel = self.panel(&request.session, now);
+        let (place, host) = {
+            let mut shared = lock(&panel);
+            let session = shared.session(now);
+            let place = traffic::place(session, &request.item)
+                .map_err(|text| ReplyError::new("not_shown", text))?;
+            (place, session.facts(&request.host))
+        };
+        traffic::answer(&place, request, &host)
+    }
+
+    /// The folder of the project that `request` is about, whose program the caller compiles for its
+    /// signals; `None` when the panel shows no such runtime or its project is elsewhere.
+    #[must_use]
+    pub fn plant_folder(&self, request: &PlantRequest) -> Option<PathBuf> {
+        let now = Instant::now();
+        let panel = self.panel(&request.session, now);
+        plants::folder(lock(&panel).session(now), &request.runtime).ok()
+    }
+
+    /// What the setup window of a simulated plant asks (specification 47 §6): its draft, a check of
+    /// it, or the signals of the program, whose variables `compiled` holds. Nothing is written.
+    ///
+    /// # Errors
+    ///
+    /// The panel shows no such runtime or plant any more, or the project cannot be read.
+    pub fn plant(
+        &self,
+        request: &PlantRequest,
+        compiled: Option<&Value>,
+    ) -> Result<Value, ReplyError> {
+        let now = Instant::now();
+        let panel = self.panel(&request.session, now);
+        let site = plants::site(lock(&panel).session(now), request)
+            .map_err(|text| ReplyError::new("not_shown", text))?;
+        plants::answer(&site, request, compiled)
+    }
+
+    /// Brings the connection `item`, whose settings were just saved in the project's files, into the run
+    /// target that has a copy of the project too, so that a restart is enough to use them. It is `saved_as`
+    /// from now on. Whether the run target took them (specification 25 §5.9). The panel is not locked while
+    /// the run target is asked.
+    #[must_use]
+    pub fn store_in_copy(
+        &self,
+        session: &str,
+        item: &str,
+        saved_as: &str,
+        host: &HostFacts,
+    ) -> bool {
+        let now = Instant::now();
+        let panel = self.panel(session, now);
+        let (change, facts) = {
+            let mut shared = lock(&panel);
+            let session = shared.session(now);
+            (IntoCopy::of(session, item), session.facts(host))
+        };
+        change.is_some_and(|change| change.store(saved_as, &facts))
+    }
+
+    /// Keeps what a saved change of the settings replaced, and gives the button that puts it back
+    /// (specification 25 §5.9).
+    #[must_use]
+    pub fn keep_undo(&self, session: &str, step: UndoStep) -> Action {
+        let button = step.button();
+        let now = Instant::now();
+        let panel = self.panel(session, now);
+        let mut shared = lock(&panel);
+        shared.session(now).keep_undo(step);
+        button
     }
 
     /// The runtimes that the open panels show, each once by its control endpoint, with the name it has
@@ -295,14 +418,13 @@ impl DevicesEngine {
         names
     }
 
-    /// Ends a session and the searches it started (design §1.4.1).
+    /// Ends a session and the search it started.
     #[must_use]
     pub fn close(&self, session: &str) -> CloseReply {
         let handle = lock(&self.panels).remove(session);
         let closed = handle.is_some();
         if let Some(handle) = handle {
-            let searches = std::mem::take(&mut lock(&handle.panel).searches);
-            self.end_searches(&searches);
+            lock(&handle.panel).end_search(&self.searches);
         }
         CloseReply {
             session: session.to_owned(),
@@ -311,7 +433,7 @@ impl DevicesEngine {
     }
 
     /// The panel of `session`, opened when it is new. Every panel that stayed idle for longer than
-    /// [`IDLE_EXPIRY`] is closed first, with its searches (design §1.4.1).
+    /// [`IDLE_EXPIRY`] is closed first, with its search.
     fn panel(&self, session: &str, now: Instant) -> Arc<Mutex<Panel>> {
         let mut panels = lock(&self.panels);
         let expired: Vec<String> = panels
@@ -321,16 +443,8 @@ impl DevicesEngine {
             })
             .map(|(id, _)| id.clone())
             .collect();
-        let ended: Vec<Vec<OwnedSearch>> = expired
-            .iter()
-            .filter_map(|id| panels.remove(id))
-            .map(|handle| {
-                let mut shared = lock(&handle.panel);
-                std::mem::take(&mut shared.searches)
-            })
-            .collect();
-        for searches in ended {
-            self.end_searches(&searches);
+        for handle in expired.iter().filter_map(|id| panels.remove(id)) {
+            lock(&handle.panel).end_search(&self.searches);
         }
         let handle = panels
             .entry(session.to_owned())
@@ -340,7 +454,7 @@ impl DevicesEngine {
     }
 }
 
-/// One action on its own thread (design §1.5): it works on a copy of its panel's session and hands
+/// One action on its own thread: it works on a copy of its panel's session and hands
 /// its answer to the request that started it.
 struct ActionJob {
     /// The panel that started the action, locked only briefly to keep what the action queued.
@@ -360,7 +474,7 @@ struct ActionJob {
 impl ActionJob {
     /// Performs the action and hands its answer on. An answer that comes after its request has left
     /// is delivered in a later view, exactly once, unless the action queued its own result, as a
-    /// managed Start or Stop does (design §1.4.1).
+    /// managed Start or Stop does.
     fn run(job: Box<Self>) {
         let Self {
             panel,
@@ -384,12 +498,22 @@ impl ActionJob {
                 close_pane: late.close_pane,
                 refresh: late.refresh,
                 form: late.form,
+                open: late.open,
             });
         }
     }
 }
 
 impl Panel {
+    /// The managed runtimes that the last gather found running.
+    fn running(&self) -> impl Iterator<Item = &ManagedTarget> {
+        self.gathered
+            .iter()
+            .flat_map(|gathered| &gathered.targets)
+            .filter(|report| report.managed_state() == Some(ManagedState::Running))
+            .filter_map(|report| report.target.managed.as_ref())
+    }
+
     /// A panel that has not gathered yet.
     fn new(id: &str) -> Self {
         Self {
@@ -402,9 +526,10 @@ impl Panel {
             selected: None,
             pending: 0,
             refresh_due: false,
-            searches: Vec::new(),
-            unanswered: None,
-            choices: PaneChoices::default(),
+            moves: moves::Moves::default(),
+            asked: None,
+            choices: Choices::default(),
+            order: Vec::new(),
         }
     }
 
@@ -413,40 +538,55 @@ impl Panel {
         self.sessions.session(&self.id, now)
     }
 
-    /// Keeps what an action queued on its copy of the session (design §1.5).
+    /// Keeps what an action queued on its copy of the session.
     fn absorb(&mut self, copy: &mut Session) {
         self.session(Instant::now()).absorb_action(copy);
     }
 
-    /// Queues the result of an action whose request has left (design §1.5).
+    /// Queues the result of an action whose request has left.
     fn deliver(&mut self, done: OperationDone) {
         self.session(Instant::now()).complete_operation(done);
     }
 
-    /// One view of this panel (design §1.5): the gather it already has, the results of the slow
+    /// What was found around this computer, with how the panel's search stands.
+    fn around(&mut self, seen: looks::Seen, registry: &SearchRegistry) -> Around {
+        Around {
+            here: seen.devices,
+            own: seen.own,
+            this_computer: ThisComputer::read(),
+            asked: self.asked.as_mut().map(|asked| asked.stands(registry)),
+            choices: self.search_choices(),
+            order: self.order.clone(),
+        }
+    }
+
+    /// One view of this panel: the gather it already has, the results of the slow
     /// actions, and the gather it starts for the next poll.
     fn view(
         &mut self,
-        request: ViewRequest,
+        mut request: ViewRequest,
+        around: &Around,
         budget: &Budget,
         now: Instant,
         now_ms: u64,
     ) -> ViewReply {
         self.install(now);
+        self.refresh_due |= self.moves.follow(&mut request.host.transitions);
         let (newest, done, projected) = {
             let gathered = self.gathered.as_ref();
             let session = self.sessions.session(&self.id, now);
             let newest = session.accept(request.seq);
             let done = session.take_operations_done();
             let projected = gathered.map(|gathered| {
-                let projected = view::project(gathered, &request, None, now_ms);
+                let mut projected = view::project_around(gathered, &request, None, now_ms, around);
                 session.remember(gathered, &projected);
+                settings::offer(session, &mut projected);
                 projected
             });
             (newest, done, projected)
         };
         self.pending = self.pending.saturating_sub(done.len());
-        // A delivered result that asks for a refresh (design §1.4.1) makes the next poll come at
+        // A delivered result that asks for a refresh makes the next poll come at
         // once, and a gather of the new state starts as soon as none is out.
         let asked = done
             .iter()
@@ -474,8 +614,14 @@ impl Panel {
                 self.start_gather(&request, budget, now);
             }
         }
+        let searching = around
+            .asked
+            .as_ref()
+            .is_some_and(|asked| asked.error.is_none() && asked.status.running());
         let normal = if self.gathered.is_none() || self.gathering {
             WAITING_REFRESH_MS
+        } else if searching {
+            SEARCHING_REFRESH_MS
         } else if self.pending > 0 {
             PENDING_REFRESH_MS
         } else {
@@ -484,6 +630,8 @@ impl Panel {
         let next_refresh_ms = asked.map_or(normal, |delay| delay.min(normal));
         let view =
             projected.unwrap_or_else(|| view::project(&nothing_gathered(), &request, None, now_ms));
+        self.order
+            .extend(found::newly_shown(&view.shelf, &self.order));
         ViewReply {
             schema_version: SCHEMA_VERSION,
             session: request.session,
@@ -511,9 +659,10 @@ impl Panel {
         self.gathered = Some(gathered);
         self.gathered_at = Some(at);
         self.gathering = false;
+        self.moves.gather_finished();
     }
 
-    /// Asks every target again on a thread of its own (design §1.5). The thread holds the gather's
+    /// Asks every target again on a thread of its own. The thread holds the gather's
     /// cache and never this panel, so every request still answers while it runs.
     fn start_gather(&mut self, request: &ViewRequest, budget: &Budget, now: Instant) {
         let events_for = self.events_target();
@@ -522,6 +671,7 @@ impl Panel {
         let budget = *budget;
         let cache = std::mem::take(self.sessions.session(&self.id, now).cache_mut());
         self.gathering = true;
+        self.moves.gather_started();
         let spawned = thread::Builder::new()
             .name("devices-gather".to_owned())
             .spawn(move || {
@@ -535,13 +685,13 @@ impl Panel {
             });
         if spawned.is_err() {
             // Nothing was gathered, and the cache went with the thread that could not start: the
-            // next view asks again and reads the project's files again (design §1.5).
+            // next view asks again and reads the project's files again.
             self.gathering = false;
         }
     }
 
     /// The target whose recent events a gather reads: the selected runtime's, by the control
-    /// endpoint the last view showed for it (design §1.5).
+    /// endpoint the last view showed for it.
     fn events_target(&mut self) -> Option<TargetKey> {
         let selected = self.selected.as_deref()?;
         let gathered = self.gathered.as_ref()?;
@@ -567,7 +717,7 @@ fn new_handle(session: &str, now: Instant) -> Handle {
     }
 }
 
-/// How soon the panel asks again after a delivered result that asks for a refresh (design §1.4.1):
+/// How soon the panel asks again after a delivered result that asks for a refresh:
 /// at once for `now`, within the pending cadence for `soon`, and not because of it for `none`.
 fn refresh_delay_ms(refresh: Refresh) -> Option<u64> {
     match refresh {
@@ -581,14 +731,21 @@ fn refresh_delay_ms(refresh: Refresh) -> Option<u64> {
 /// §1.4.1).
 fn running_text(action: &str) -> &'static str {
     match action {
-        "runtime.managed_start" | "runtime.program_start" => "Starting…",
+        "runtime.program_start" => "Starting…",
         "runtime.program_resume" => "Resuming…",
-        "runtime.managed_stop" | "runtime.program_stop" => "Stopping…",
+        "runtime.program_stop" => "Stopping…",
+        "runtime.program_restart" => "Restarting…",
+        "runtime.add" => "Adding…",
+        "runtime.use_free_ports" => "Looking for a free port…",
+        "connection.test" | "connection.diagnose" => "Testing…",
+        "connection.save" | "browse.save" | "runtime.allow" => "Saving…",
+        "browse.server" => "Asking the server…",
+        "ads.route_add" => "Creating the route…",
         _ => "Working…",
     }
 }
 
-/// The answer of `trust-lsp.devicesView` (design §1.4.1): the panel, the results of the slow
+/// The answer of `trust-lsp.devicesView`: the panel, the results of the slow
 /// actions since the last view, and when the extension asks again.
 #[derive(Debug, Clone, Serialize)]
 pub struct ViewReply {
@@ -598,16 +755,16 @@ pub struct ViewReply {
     pub session: String,
     /// The request's number.
     pub seq: u64,
-    /// When the extension asks again (design §1.5).
+    /// When the extension asks again.
     pub next_refresh_ms: u64,
-    /// The soonest the extension asks again, such as after an I/O change (design §1.5).
+    /// The soonest the extension asks again, such as after an I/O change.
     pub min_refresh_ms: u64,
     /// The results of the slow actions, each delivered once (specification 25 §5.13).
     pub operations_done: Vec<OperationDone>,
     /// The whole panel; absent only when the request could not be answered.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<DevicesView>,
-    /// Why the panel could not be shown (design §1.4.1).
+    /// Why the panel could not be shown.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<ReplyError>,
 }
@@ -630,7 +787,7 @@ impl ViewReply {
     }
 }
 
-/// The answer of `trust-lsp.devicesClose` (design §1.4.1).
+/// The answer of `trust-lsp.devicesClose`.
 #[derive(Debug, Clone, Serialize)]
 pub struct CloseReply {
     /// The panel's session.
@@ -639,7 +796,7 @@ pub struct CloseReply {
     pub closed: bool,
 }
 
-/// Why a devices command could not answer (design §1.4.1).
+/// Why a devices command could not answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ReplyError {
     /// The stable code.
@@ -660,7 +817,7 @@ impl ReplyError {
 }
 
 /// A gather of nothing: no project and no target has answered, so the first view of a session
-/// draws the panel's own frame while the background gather runs (design §1.5). Its catalog is the
+/// draws the panel's own frame while the background gather runs. Its catalog is the
 /// one the tool knows before a runtime has served one: no protocol at all.
 fn nothing_gathered() -> Gathered {
     Gathered {
@@ -669,9 +826,12 @@ fn nothing_gathered() -> Gathered {
             chosen: None,
             topology: None,
             managed: Ok(Vec::new()),
+            managed_topologies: std::collections::BTreeMap::new(),
+            computers: Ok(Vec::new()),
             catalog: Ok(json!({ "protocols": [] })),
         },
         targets: Vec::new(),
+        plants: Plants::default(),
     }
 }
 

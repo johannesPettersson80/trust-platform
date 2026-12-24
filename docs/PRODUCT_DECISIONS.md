@@ -807,45 +807,16 @@ IEC or PLCopen deviation log merely because truST owns the behavior.
     visible before copying. The six-file scaffold is the actual zero-manual-
     setup contract.
 
-## 2026-07-26 - Devices addition and visual-editor runtime placement
+## 2026-07-26 - Visual-editor runtime placement
 
-- Area: Devices & Connections and VS Code visual editors
-- Decision:
-  - Devices & Connections exposes `+ Add` as a first-class action; adding a
-    device or connection does not require entering a hidden Edit mode.
-  - SFC, Statechart, Ladder, and Blockly do not embed private runtime, I/O,
-    runtime-settings, or compile-diagnostics panels. Runtime lifecycle remains
-    in the truST sidebar and values remain in Live Values.
-  - Visual editors retain the shared Structured Text generation, launch,
-    attach, and debug command route.
-- Supersedes:
-  - Public add-device instructions that require Edit mode before `+ Add`.
-  - `docs/specs/17-visual-editors-runtime-unification.md` section 5's required
-    right-pane runtime controls. Sections 1 through 4 remain authoritative.
-- Reason:
-  - Addition is a primary workflow. Duplicate runtime panes create conflicting
-    lifecycle and safety controls while adding no execution capability.
-
-## 2026-07-26 - Devices and Connections link certainty
-
-- Area: VS Code Devices & Connections graph
-- Decision:
-  - Dashing represents missing live topology proof, not connection health.
-  - Only an established connected, degraded, or error status proves topology
-    and renders solid. Every other status, including an unrecognized future
-    status, fails closed and renders dashed.
-  - A mesh fabric remains dashed until every peer has an established connected,
-    degraded, or error status. Other and unrecognized statuses are unproven.
-- Supersedes:
-  - The narrower wording in `docs/specs/25-vscode-product-contract.md` that
-    did not separate connection proof from connection health.
-  - The implementation behavior that dashed established degraded and error
-    links while rendering configured-only links as solid.
-- Reason:
-  - Line style answers whether a connection has been proven to exist. Semantic
-    status answers whether that proven connection is healthy. Keeping those
-    dimensions separate prevents a real degraded connection from looking like
-    an uncommitted draft.
+- SFC, Statechart, Ladder and Blockly use the shared Structured Text generation,
+  launch, attach and debug commands. Runtime lifecycle stays in the truST
+  sidebar and values in Live Values. This supersedes section 5 of
+  `docs/specs/17-visual-editors-runtime-unification.md` on right-pane runtime
+  controls. Sections 1 through 4 remain authoritative.
+- The [Devices & Connections contract](specs/25-vscode-product-contract.md#5-devices--connections)
+  supersedes the earlier addition and link-style decisions. See §5.14 for
+  contextual additions and §5.7 for evidence of a link.
 
 ## 2026-07-26 - Final project I/O driver removal preserves safety policy
 
@@ -1413,3 +1384,20 @@ IEC or PLCopen deviation log merely because truST owns the behavior.
     are observable truST host-product choices outside IEC 61131-3. Exact product
     authority permits bounded catalog oracles without inventing an IEC
     decision or deviation.
+
+## 2026-12-22 - One Devices & Connections
+
+- Area: VS Code, Devices & Connections
+- Decision (the owner, 21 and 22 December 2026: "NO. WE MUST HAVE 1 SYSTEM, NOT 2"; "move it over NOW and
+  then delete it"):
+  - There is one canvas, `editors/vscode/src/devicesPanel`, with its logic in the Rust crate `trust-devices`.
+    The canvas of June 2026, `src/networkCanvas`, is deleted. A test refuses a second one.
+  - Installing truST on a chip, a chip's settings, simulated plants, and the traffic and diagnosis of a
+    socket block moved to it first.
+  - Specification 25 §2 and §5 are its only specification. The other specifications point there.
+- Supersedes:
+  - The texts of specification 25 §2 and §5 before that date, and the canvas parts of specification 47: the
+    plant's drag and drop, its draft card and its drawer.
+- Reason:
+  - Two canvases meant two sets of words, rules and faults. A user, a test and a specification could each mean
+    another one.

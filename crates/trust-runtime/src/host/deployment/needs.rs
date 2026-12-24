@@ -7,7 +7,6 @@
 //! and what another release built, goes to the device as it is, whose checks say what is wrong with it
 //! (specification 44 §10.2, steps 1 to 5).
 
-use anyhow::bail;
 use serde_json::Value;
 use trust_plc_abi::INTERFACE_VERSION;
 use trust_runtime_client::ControlClient;
@@ -19,6 +18,22 @@ use trust_runtime_services::capabilities::reported_capabilities;
 use trust_runtime_services::installation::decode_sequenced;
 
 use super::step_failed;
+
+/// A device of an earlier release, which runs no program that this one built (specification 44 §10.2,
+/// step 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EarlierRelease;
+
+impl std::fmt::Display for EarlierRelease {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "the runtime is of an earlier truST release, which runs no program of this one: update the \
+             runtime, or build the project with the runtime's release",
+        )
+    }
+}
+
+impl std::error::Error for EarlierRelease {}
 
 /// Checks the program of `container` against the device of `client`: what its code needs, what the
 /// configuration of its record needs, and that the record says the same of the code as the image does. A
@@ -38,9 +53,7 @@ pub(super) fn check_container(client: &mut ControlClient, container: &[u8]) -> a
     let (Some(image), Some(record)) = (of_this_release(program), record) else {
         return Ok(());
     };
-    if let Err(refusal) = record.agrees_with(&image) {
-        bail!("{refusal}");
-    }
+    record.agrees_with(&image)?;
     let configuration = &record.configuration;
     let computer = Target::from_raw(image.header().target).is_some_and(Target::is_computer);
     let taken = !(computer && configuration.resource_name.is_empty());
@@ -93,20 +106,14 @@ fn check(
     let reply = client
         .request("capabilities", None)
         .map_err(|error| step_failed("capabilities", &error))?;
-    let Some(components) = reply["components"].as_array() else {
-        bail!(
-            "the runtime is of an earlier truST release, which runs no program of this one: update the \
-             runtime, or build the project with the runtime's release"
-        );
-    };
+    let components = reply["components"].as_array().ok_or(EarlierRelease)?;
     let missing = required.missing_from(reported_capabilities(&reply["capabilities"]));
     if !missing.is_empty() {
-        bail!("{}", AdmissionRefusal::Capability(missing));
+        return Err(AdmissionRefusal::Capability(missing).into());
     }
     for need in needs {
-        if let Err(unmet) = need.check_version(version_in(components, need.component)) {
-            bail!("{}", AdmissionRefusal::Component(unmet));
-        }
+        need.check_version(version_in(components, need.component))
+            .map_err(AdmissionRefusal::Component)?;
     }
     Ok(())
 }

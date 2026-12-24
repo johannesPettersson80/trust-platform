@@ -47,6 +47,10 @@ pub enum FleetRuntimeAction {
         /// Runtime project name from fleet.toml.
         #[arg(long)]
         name: String,
+        /// How its program starts: `cold` gives every variable its initial value, `warm` keeps the
+        /// RETAIN values that the runtime saved.
+        #[arg(long, default_value = "cold", value_parser = ["cold", "warm"])]
+        restart: String,
         /// Print machine-readable JSON.
         #[arg(long, action = ArgAction::SetTrue)]
         json: bool,

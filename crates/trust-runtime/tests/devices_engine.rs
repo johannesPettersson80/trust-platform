@@ -1,7 +1,6 @@
-//! The Devices & Connections engine against a real `trust-runtime` (design §4.3 B9): the panel
-//! shows a started project's runtime with its connections, a saved connection appears in the next
-//! view, and the managed lifecycle of a real runtime runs through `act`, its result arriving once
-//! in a later view.
+//! The Devices & Connections engine against a real `trust-runtime` (specification 25 §5): the
+//! panel shows a started project's runtime with its connections, a saved connection appears in the
+//! next view, and the card of a managed runtime follows its process.
 
 use std::fs;
 use std::io::Read;
@@ -15,12 +14,13 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
+use trust_devices::actions::{fleet_lifecycle, lifecycle_reached, FleetStep};
 use trust_devices::engine::DevicesEngine;
 use trust_devices::request::{
-    ActOp, ActRequest, DebugSessionFacts, DebugSessionKind, GatherMode, HostFacts, HostSettings,
-    RunMode, Token, ViewOptions, ViewRequest,
+    ActOp, ActRequest, GatherMode, HostFacts, HostSettings, RunMode, Token, ViewOptions,
+    ViewRequest,
 };
-use trust_devices::view::types::{DevicesView, HostEffect, OperationDone, Runtime, Tone};
+use trust_devices::view::types::{DevicesView, OperationDone, Runtime, Tone};
 
 /// The deadline of one fleet command.
 const FLEET_DEADLINE: Duration = Duration::from_secs(30);
@@ -299,23 +299,25 @@ fn sole_runtime(view: &DevicesView) -> &Runtime {
 }
 
 /// The result of the operation `operation`, delivered once in a later view's `operations_done`
-/// (design §1.4.1).
+/// (design §1.4.1). The panel goes on showing the same `project` while the operation runs.
 fn operation_result(
     engine: &DevicesEngine,
     session: &str,
+    folders: &[PathBuf],
+    project: Option<&Path>,
+    host: &HostFacts,
     operation: &str,
 ) -> (OperationDone, DevicesView) {
     let deadline = Instant::now() + POLL_DEADLINE;
     let mut seq = 1;
     loop {
-        let host = HostFacts::default();
         let reply = engine.view(view_request(
             session,
             seq,
             GatherMode::Cached,
-            &[],
-            None,
-            &host,
+            folders,
+            project,
+            host,
         ));
         assert!(
             reply.error.is_none(),
@@ -465,6 +467,7 @@ fn save_then_view_shows_the_new_connection() {
     values.insert("address".to_owned(), json!("10.0.0.9:502"));
     values.insert("unit_id".to_owned(), json!(1));
     let saved = engine.act(&ActRequest {
+        wait: false,
         session: SESSION.to_owned(),
         op: ActOp {
             action: "connection.save".to_owned(),
@@ -482,18 +485,18 @@ fn save_then_view_shows_the_new_connection() {
     let saved_notice = match saved.pending.as_ref() {
         // A save that runs past the panel's wait reports its result in a later view (design §1.5).
         Some(pending) => {
-            let (done, _) = operation_result(&engine, SESSION, &pending.operation);
+            let (done, _) = operation_result(
+                &engine,
+                SESSION,
+                &folders,
+                Some(project.as_path()),
+                &host,
+                &pending.operation,
+            );
             done.notice
         }
         None => saved.notice.clone(),
     };
-    // The notice names the pane that started the save, which is the form's pane (specification
-    // 25 §5.13).
-    let form_pane = format!("form:{form}");
-    assert_eq!(
-        saved_notice.as_ref().map(|notice| notice.pane.as_str()),
-        Some(form_pane.as_str())
-    );
     let io = fs::read_to_string(project.join("io.toml")).expect("the io.toml was written");
     assert!(io.contains("10.0.0.9:502"), "{io}");
 
@@ -505,9 +508,8 @@ fn save_then_view_shows_the_new_connection() {
         &host,
         "the saved modbus_tcp connection of the project's runtime",
         |view| {
-            sole_runtime(view)
-                .connections
-                .iter()
+            runtimes(view)
+                .flat_map(|runtime| &runtime.connections)
                 .any(|connection| connection.protocol == "modbus_tcp")
         },
     );
@@ -517,103 +519,94 @@ fn save_then_view_shows_the_new_connection() {
         .find(|connection| connection.protocol == "modbus_tcp")
         .expect("the saved connection");
     assert_eq!(connection.protocol_name, "Modbus TCP");
+    // The form is closed, so the message stands in the panel of what was saved (specification 25
+    // §5.9). Catches a message that stands in the closed form or at another item.
+    let panel = format!("inspector:{}", connection.id.as_str());
+    assert_eq!(
+        saved_notice.as_ref().map(|notice| notice.pane.as_str()),
+        Some(panel.as_str())
+    );
 }
 
+/// The card of the managed runtime [`CELL`] in `view`.
+fn cell(view: &DevicesView) -> Option<&Runtime> {
+    runtimes(view).find(|runtime| runtime.name == CELL)
+}
+
+/// Specification 25 §5.1 and §5.12: a runtime that this computer manages is on the canvas beside
+/// the Simulator, stopped or running, and its card offers the start while it is stopped. The
+/// lifecycle runs the installed `trust-runtime`. Catches a card that does not follow the process,
+/// a start that reports a state it did not reach, and a runtime that is drawn as a project of its
+/// own beside its card.
 #[test]
-fn managed_start_and_stop_through_act() {
-    // Design §4.3 B9: the managed lifecycle through `act`, and design §1.4.1: "A slow action
-    // answers ... `pending`. Its final `notice` and `effects` arrive exactly once, in the
-    // `operations_done` of a later view." A wrong implementation never runs the lifecycle, or
-    // loses its result.
+fn a_managed_runtime_follows_its_process_on_the_canvas() {
     let executable = trust_runtime();
     let mut attempts = 0;
-    let (folder, _cleanup, engine, pending, done) = loop {
+    let (folder, _cleanup, started) = loop {
         attempts += 1;
         let folder = TempFolder::new("managed-lifecycle");
         let cleanup = FleetCleanup {
             root: folder.path().to_path_buf(),
         };
+        fs::write(folder.path().join("runtime.toml"), runtime_toml("line"))
+            .expect("write the project's runtime.toml");
         let _ = scaffold_runtime(folder.path());
-        let engine = DevicesEngine::new();
-        let start = ActRequest {
-            session: SESSION.to_owned(),
-            op: ActOp {
-                action: "runtime.managed_start".to_owned(),
-                payload: json!({ "runtime": "trust-fleet-v1:cell", "name": CELL }),
-            },
-            values: Map::new(),
-            project: Some(folder.path().to_path_buf()),
-            host: HostFacts {
-                runtime_executable: Some(executable.clone()),
-                ..HostFacts::default()
-            },
-        };
-        let reply = engine.act(&start);
-        let pending = reply.pending.clone().expect("a slow Start is pending");
-        let (done, _) = operation_result(&engine, SESSION, &pending.operation);
-        let started = done
-            .notice
-            .as_ref()
-            .is_some_and(|notice| notice.tone == Tone::Ok);
-        if started || !found_a_port_taken(folder.path()) {
-            break (folder, cleanup, engine, pending, done);
+        let started = fleet_lifecycle(&executable, folder.path(), FleetStep::Start, CELL)
+            .expect("the tool answers a start");
+        if lifecycle_reached(true, status_of(&started)) || !found_a_port_taken(folder.path()) {
+            break (folder, cleanup, started);
         }
         assert!(
             attempts < START_ATTEMPTS,
             "{START_ATTEMPTS} starts each found a port of the runtime taken"
         );
     };
+    assert!(lifecycle_reached(true, status_of(&started)), "{started}");
+
     let root = folder.path();
-    let notice = done.notice.clone().expect("the Start reports its result");
-    assert_eq!(notice.tone, Tone::Ok, "{notice:?}");
-    assert_eq!(notice.pane, pending.pane);
-    let attached = done
-        .effects
-        .iter()
-        .find_map(|effect| match effect {
-            HostEffect::Attach { endpoint, label } => Some((endpoint.clone(), label.clone())),
-            _ => None,
-        })
-        .expect("a successful Start attaches to the reached runtime");
-    assert_eq!(attached.1, "cell (this computer)");
+    let folders = vec![root.to_path_buf()];
+    let engine = DevicesEngine::new();
+    let host = HostFacts {
+        runtime_executable: Some(executable.clone()),
+        ..HostFacts::default()
+    };
+    let shows = |word: &'static str| {
+        poll_until(
+            &engine,
+            SESSION,
+            &folders,
+            Some(root),
+            &host,
+            word,
+            move |view| cell(view).is_some_and(|cell| cell.state.word == word),
+        )
+    };
+    let running = shows("Running");
     assert!(
-        done.effects.contains(&HostEffect::SetRunTarget {
-            id: CELL.to_owned(),
-        }),
-        "{:?}",
-        done.effects
+        cell(&running).is_some_and(|cell| cell.next.is_none()),
+        "a running runtime needs nothing"
+    );
+    assert_eq!(
+        runtimes(&running)
+            .map(|runtime| runtime.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Simulator", CELL]
     );
 
-    let stop = ActRequest {
-        session: SESSION.to_owned(),
-        op: ActOp {
-            action: "runtime.managed_stop".to_owned(),
-            payload: json!({ "runtime": "trust-fleet-v1:cell", "name": CELL }),
-        },
-        values: Map::new(),
-        project: Some(root.to_path_buf()),
-        host: HostFacts {
-            runtime_executable: Some(executable),
-            debug_session: Some(DebugSessionFacts {
-                kind: DebugSessionKind::Attach,
-                endpoint: Some(attached.0.clone()),
-                label: Some(attached.1.clone()),
-                starting: false,
-                failure: None,
-            }),
-            ..HostFacts::default()
-        },
-    };
-    let reply = engine.act(&stop);
-    let pending = reply.pending.clone().expect("a slow Stop is pending");
-    let (done, _) = operation_result(&engine, SESSION, &pending.operation);
-    let notice = done.notice.clone().expect("the Stop reports its result");
-    assert_eq!(notice.tone, Tone::Ok, "{notice:?}");
-    assert!(
-        done.effects.contains(&HostEffect::StopSession),
-        "stopping the attached runtime ends its session: {:?}",
-        done.effects
-    );
+    let stopped =
+        fleet_lifecycle(&executable, root, FleetStep::Stop, CELL).expect("the tool answers a stop");
+    assert!(lifecycle_reached(false, status_of(&stopped)), "{stopped}");
+    let stopped = shows("Stopped");
+    let next = cell(&stopped).and_then(|cell| cell.next.as_ref());
+    assert_eq!(next.map(|next| next.id.as_str()), Some("start"));
+}
+
+/// The state that a lifecycle answer of the tool reached.
+fn status_of(answer: &Value) -> &str {
+    answer
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
 }
 
 /// A `runtime.toml` of the resource `line` on a local socket, as the panel's own tests write it.

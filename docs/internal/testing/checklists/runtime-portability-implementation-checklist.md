@@ -7,6 +7,23 @@ it does not create additional product requirements. Existing closed extraction b
 
 ## Current checkpoint
 
+**21 December 2026. Devices & Connections, specification 25 §§5.1, 5.2, 5.9, 5.12 and 5.16.**
+The Linux ARM64 VS Code bench used two native programs on the Pi 5 and two
+on the x86-64 builder, plus the existing ESP32-C6 over USB. Live counters
+crossed the machines over MQTT and encrypted OPC UA. Interrupting one
+transport left the other updating. Both recovered. Losing one forwarded
+controller address left the second builder runtime available.
+
+The owner approved one Stop and Start of the installed chip program. The
+inspector stopped it, read back Stopped, then started the same program.
+Its identity, stored settings and firmware 0.42.0 matched the initial
+reads. Live Values displayed the lamp at %QX0.0. No forced outputs,
+configuration writes or downloads were used on the chip. Its firmware
+provides status and GPIO but lacks the full topology and communication
+catalog. The first run exposed a stale badge. Repeat transitions on the
+Pi and builder confirmed that the corrected card and inspector updated
+together. The CAN safe-state checkpoint remains separate.
+
 **19 December 2026. Devices & Connections, specification 25 §§2, 5.2 and 5.14.**
 The second review found that only the run target had a connection slot.
 Under specification 25 §5.9 the Pi, builder and BeagleBone now had five

@@ -9,6 +9,8 @@ publish = false
 
 [dependencies]
 anyhow.workspace = true
+# The firmware folder of an ESP32 chip: its application image and its partition table.
+espflash.workspace = true
 object = { version = "=0.40.0", default-features = false, features = ["read", "std"] }
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 serde.workspace = true

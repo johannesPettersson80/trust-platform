@@ -94,7 +94,7 @@ pub(super) fn socket_target(
 
 /// The host and the port of a known address: a host name or IP address, an IPv6 address in
 /// brackets, and an optional port from 1 to 65535; nothing else.
-pub(super) fn authority_host_and_port(
+pub(in crate::search) fn authority_host_and_port(
     authority: &str,
     label: &str,
 ) -> Result<(String, Option<u16>), String> {

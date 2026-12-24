@@ -4,6 +4,7 @@
 
 use serde_json::{json, Value};
 
+use super::super::download::Devices;
 use super::super::{bar, Absent, Facts, Gate, Installed, Owner, Process, TargetKind};
 use super::{speed_request, SpeedRow};
 
@@ -36,6 +37,7 @@ fn facts(owner: Owner, status: Option<&Value>, installed: Installed) -> Facts<'_
         saved_change: false,
         project: "Sorting Conveyor",
         unsaved: 0,
+        devices: Devices::default(),
         gate: Gate::default(),
         absent: None,
         failure: None,

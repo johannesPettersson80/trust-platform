@@ -80,7 +80,7 @@ pub fn run_simulator(project: PathBuf) -> anyhow::Result<()> {
     // image's only source.
     let mut io = bundle.io.clone();
     io.drivers.clear();
-    runtime.add_io_config(&io)?;
+    runtime.add_io_config(&io, &bundle.root)?;
     runtime.set_retain_store(None, None)?;
     runtime.restart_with_retain_store(RestartMode::Cold)?;
 

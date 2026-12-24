@@ -27,8 +27,8 @@ clickable and jump to the source.
 simulator on this computer, no hardware required. The list shows the simulator, the project's own
 runtime and the runtimes you've added in [Devices & Connections](../connect/communication-panel.md);
 you add or connect targets there, not from this list. A project can have several runtimes, so each
-one has its own name: the name you gave it in Devices & Connections (**Runtime name (optional)** in
-**Connect existing runtime**, kept for this workspace), else the name it has there, where each name is
+one has its own name: the name you gave it when you added it in Devices & Connections (**Name**, under
+**More settings**, kept for this workspace), else the name it has there, where each name is
 used once, and for the project's own runtime otherwise the resource name of its `runtime.toml`, else
 its folder's name.
 When two runtimes have the same name, each is followed by where it runs, for example

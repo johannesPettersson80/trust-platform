@@ -23,14 +23,13 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use trust_runtime::control::ControlEndpoint;
 
+use super::super::run_targets::connect::PORT_IN_USE;
 use super::decode;
 use crate::state::simulator_controls::SimulatorControl;
 use crate::state::ServerState;
 
 /// How long `check` waits for a connection to a launch's TCP endpoint.
 const PORT_PROBE: Duration = Duration::from_millis(300);
-/// The refusal of a launch whose TCP endpoint a program already holds.
-const PORT_IN_USE: &str = "The runtime port is already in use.";
 /// The first loopback port of a simulator on Windows.
 const FIRST_PORT: u16 = 20_000;
 /// How many loopback ports from [`FIRST_PORT`] simulators on Windows take, all below Windows'

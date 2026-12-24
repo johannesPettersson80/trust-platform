@@ -678,3 +678,48 @@ fn an_add_of_a_stored_name_for_another_server_is_refused_and_changes_nothing() {
     );
     assert_eq!(project.client_file(), CLIENT_FILE);
 }
+
+/// Specification 11, communication security: a test or a browse of a stored connection signs in
+/// with its stored login, which the panel never holds. Catches "auth needs username" at every saved
+/// server with a login, and a stored password that goes to another server or without encryption.
+#[test]
+fn a_test_of_a_stored_connection_signs_in_and_another_server_never_gets_its_login() {
+    let project = Project::new("stored-login");
+    let target = json!({
+        "name": "plant-a", "endpoint_url": PLANT_A, "auth": "username",
+        "security_policy": "basic256sha256", "security_mode": "sign_and_encrypt",
+        "trust_server_certificate": false,
+    });
+    let login = |target: &Value| {
+        let target = super::with_stored_login(Some(&project.root), target);
+        let text = |key: &str| target[key].as_str().map(str::to_owned);
+        (text("username"), text("password"))
+    };
+    let stored = (Some(STORED.0.to_owned()), Some(STORED.1.to_owned()));
+    assert_eq!(login(&target), stored);
+    let mut masked = target.clone();
+    masked["username"] = json!("<redacted>");
+    masked["password"] = json!("<redacted>");
+    assert_eq!(
+        login(&masked),
+        stored,
+        "a masked login stands for the stored one"
+    );
+
+    let changed = |key: &str, value: Value| {
+        let mut target = target.clone();
+        target[key] = value;
+        target
+    };
+    let elsewhere = changed("endpoint_url", json!("opc.tcp://10.0.0.66:4840"));
+    assert_eq!(login(&elsewhere), (None, None));
+    assert_eq!(login(&changed("name", json!("plant-b"))), (None, None));
+    let (_, password) = login(&changed("security_policy", json!("none")));
+    assert_eq!(
+        password, None,
+        "never without the encryption it was saved with"
+    );
+    let typed = changed("password", json!("typed"));
+    assert_eq!(login(&typed).1.as_deref(), Some("typed"));
+    assert_eq!(super::with_stored_login(None, &target), target);
+}

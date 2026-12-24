@@ -5,8 +5,8 @@ use serde_json::json;
 use trust_runtime_client::TargetProbe;
 
 use super::fixtures::{
-    action, configured_project, gathered, host, managed, no_project, probed, project, request, row,
-    runtime_named, unanswered, with_failed_start, NOW_MS,
+    action, computer_headed, configured_project, gathered, host, managed, open_project, probed,
+    project, request, runtime_named, unanswered, with_failed_start, NOW_MS,
 };
 use crate::gather::{ManagedState, Reach};
 use crate::request::{DebugFailure, RunMode};
@@ -22,7 +22,7 @@ fn stopped_local_socket_is_a_neutral_stopped_simulator() {
         ("stale_runtime", "The local simulator is stopped."),
     ] {
         let view = project_view(
-            &gathered(no_project(), Vec::new()),
+            &gathered(open_project(), Vec::new()),
             &request(with_failed_start(
                 host(RunMode::Simulate, ""),
                 kind,
@@ -50,7 +50,7 @@ fn stopped_local_socket_is_a_neutral_stopped_simulator() {
 
     // A real start failure is an error on the simulator, with its message and Start as the retry.
     let failed = project_view(
-        &gathered(no_project(), Vec::new()),
+        &gathered(open_project(), Vec::new()),
         &request(with_failed_start(
             host(RunMode::Simulate, ""),
             "port_conflict",
@@ -60,13 +60,16 @@ fn stopped_local_socket_is_a_neutral_stopped_simulator() {
         NOW_MS,
     );
     let simulator = runtime_named(&failed, "Simulator");
-    assert_eq!(simulator.state.word, "Error");
+    assert_eq!(simulator.state.word, "Did not start");
     assert_eq!(simulator.state.tone, Tone::Error);
+    let problem = simulator.inspector.problem.as_ref().expect("a problem");
+    assert_eq!(problem.title, "It did not start");
     assert_eq!(
-        row(simulator, "State"),
-        Some("Error · The runtime port is already in use.")
+        problem.text.as_deref(),
+        Some("The runtime port is already in use.")
     );
-    let retry = &simulator.inspector.primary[0];
+    let retry = &problem.fix[0];
+    assert_eq!(retry.label, "Start");
     assert!(retry.enabled);
     assert_eq!(
         retry.op,
@@ -82,10 +85,10 @@ fn stopped_local_socket_is_a_neutral_stopped_simulator() {
 
 #[test]
 fn target_without_an_answer_in_time_is_never_unreachable() {
-    // A configured runtime that has not answered yet is not drawn as unreachable this round.
+    // A runtime that was added and has not answered yet is there, and nothing more is said of it.
     let late = project_view(
         &gathered(
-            no_project(),
+            open_project(),
             vec![unanswered(TargetOrigin::Configured, "10.0.0.9:5510")],
         ),
         &request(host(RunMode::Simulate, "")),
@@ -98,27 +101,27 @@ fn target_without_an_answer_in_time_is_never_unreachable() {
         .flat_map(|computer| &computer.runtimes)
         .map(|runtime| runtime.name.as_str())
         .collect();
-    assert_eq!(
-        names,
-        ["Simulator"],
-        "no node says it is unreachable or stopped"
-    );
+    assert_eq!(names, ["Simulator", "Runtime"], "every runtime is shown");
+    let runtime = runtime_named(&late, "Runtime");
+    assert_eq!(runtime.state.word, "No answer");
+    let computer = computer_headed(&late, "Computer 10.0.0.9");
+    assert_eq!(computer.reachability.word, "No answer");
 
-    // A managed runtime that has not answered is `Status unavailable`, never stopped.
+    // A managed runtime that has not answered reads `No answer`, never stopped.
     let mut slow = managed("cell1", "tcp://127.0.0.1:9902", ManagedState::Running, None);
     slow.reach = Reach::Unanswered;
     let view = project_view(
-        &gathered(no_project(), vec![slow]),
+        &gathered(open_project(), vec![slow]),
         &request(host(RunMode::Simulate, "")),
         None,
         NOW_MS,
     );
     let cell1 = runtime_named(&view, "cell1");
-    assert_eq!(cell1.state.word, "Status unavailable");
+    assert_eq!(cell1.state.word, "No answer");
     assert!(!cell1.inspector.primary[0].enabled);
 
-    // The project's runtime in online mode whose endpoint has not answered: its status is
-    // unavailable this round, and Connect waits.
+    // The project's runtime in online mode whose endpoint has not answered reads `No answer`, with
+    // the one thing that helps.
     let view = project_view(
         &gathered(
             project(configured_project()),
@@ -132,13 +135,14 @@ fn target_without_an_answer_in_time_is_never_unreachable() {
         NOW_MS,
     );
     let resource = runtime_named(&view, "RESOURCE");
-    assert_eq!(resource.state.word, "Status unavailable");
-    let connect = action(&resource.inspector.primary, "connect");
-    assert!(!connect.enabled);
+    assert_eq!(resource.state.word, "No answer");
+    let problem = resource.inspector.problem.as_ref().expect("a problem");
+    assert_eq!(problem.title, "It did not answer in time");
     assert_eq!(
-        connect.reason.as_deref(),
-        Some("Status unavailable — the runtime did not answer in time; it is asked again.")
+        problem.text.as_deref(),
+        Some("It is asked again by itself.")
     );
+    assert!(action(&problem.fix, "try_again").enabled);
 
     // An answer from the project's endpoint is that runtime's own, even when the configuration
     // names another endpoint: a runtime that keeps control offers its program's Start.

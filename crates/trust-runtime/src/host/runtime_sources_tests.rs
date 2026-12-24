@@ -255,6 +255,57 @@ fn every_reader_lists_the_same_sources() {
 }
 
 #[test]
+fn a_project_inside_the_folder_has_a_program_of_its_own() {
+    // Specification 25 §11.6: a runtime on this computer keeps its project in a folder of the
+    // project (`Press/`), with a `Main` and a CONFIGURATION of its own. The Simulator compiled both
+    // programs as one and refused to start with "duplicate declaration of 'Main'" (22 December
+    // 2026). A pattern that names the folder still takes its files.
+    let project = Scratch::new("inside");
+    project.write("trust-lsp.toml", "");
+    let entry = project.write("src/config.st", "");
+    project.write("src/Main.st", "PROGRAM Main\nEND_PROGRAM\n");
+    project.write("loose/Shared.st", "");
+    project.write("Press/runtime.toml", "");
+    let press = project.write("Press/src/press_config.st", "");
+    project.write("Press/src/press_main.st", "PROGRAM Main\nEND_PROGRAM\n");
+    let every = ["**/*.st"];
+    let launch = |entry: &Path, globs: &[&str]| {
+        names(&launch_sources(entry, &options(&project.0, globs), &read_from_disk).unwrap())
+    };
+
+    let own = ["Shared.st", "Main.st", "config.st"];
+    assert_eq!(launch(&entry, &every), own);
+    let selection = options(&project.0, &every);
+    assert_eq!(
+        names(&project_sources(&selection, &read_from_disk).unwrap()),
+        own
+    );
+    // The program of the runtime inside, started from the same folder.
+    assert_eq!(launch(&press, &every), ["press_config.st", "press_main.st"]);
+    assert_eq!(
+        launch(&entry, &["src/*.st", "Press/src/press_main.st"]),
+        ["press_main.st", "Main.st", "config.st"]
+    );
+}
+
+#[test]
+fn a_folder_around_a_project_is_no_project() {
+    // The workspace folder is often the repository, with the project in a folder of it: its files
+    // are the program's, with those that lie beside it (specification 25 §11.6). Catches a rule
+    // that keeps every project below the root out.
+    let repository = Scratch::new("around");
+    let entry = repository.write("plc/src/config.st", "");
+    repository.write("plc/trust-lsp.toml", "");
+    repository.write("plc/src/Main.st", "PROGRAM Main\nEND_PROGRAM\n");
+    repository.write("shared/Types.st", "");
+    repository.write("test-bench/runtime.toml", "");
+    repository.write("test-bench/src/bench.st", "PROGRAM Main\nEND_PROGRAM\n");
+    let selection = options(&repository.0, &["**/*.st"]);
+    let launch = launch_sources(&entry, &selection, &read_from_disk).unwrap();
+    assert_eq!(names(&launch), ["Main.st", "config.st", "Types.st"]);
+}
+
+#[test]
 fn project_sources_need_a_root() {
     let error =
         project_sources(&RuntimeSourceOptions::default(), &read_from_disk).expect_err("no root");

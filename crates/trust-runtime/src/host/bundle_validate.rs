@@ -81,8 +81,9 @@ pub fn validate_project(path: &Path) -> anyhow::Result<ValidatedProject> {
         if !driver.enabled {
             continue;
         }
+        let params = crate::io::params_in_project(&driver.name, &driver.params, &bundle.root);
         registry
-            .validate(driver.name.as_str(), &driver.params)
+            .validate(driver.name.as_str(), &params)
             .map_err(anyhow::Error::from)?;
     }
     // The program image is admitted as the computer admits it at its start (specification 44

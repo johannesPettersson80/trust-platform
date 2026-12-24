@@ -7,6 +7,7 @@ import {
   type ControllerBar,
   type ControllerControl,
   type ControllerView,
+  type ControlOrigin,
 } from "./controllerBar";
 import { startManagedRuntime, stopManagedRuntime } from "./localRuntime";
 import { attachManagedRuntimeAfterStart, disconnectManagedRuntimeAfterStop } from "./managedRuntimeSession";
@@ -30,11 +31,15 @@ const OPEN_DEVICES = "Open Devices & Connections";
 export interface ControlOutcome {
   readonly message: string;
   readonly failed: boolean;
+  /** Devices & Connections shows why on the runtime's card. */
+  readonly told?: boolean;
 }
 
 /** What the sidebar lends a control: the user's answers, and the Simulator's launch and update, which keep its
  * Compile state. */
 export interface ControlHooks {
+  /** Devices & Connections, when it asked: the user stays there, so that Live Values does not open over it. */
+  readonly origin?: ControlOrigin;
   /** Asks `question`; whether the user chose `action`. */
   confirm(question: string, action: string): Promise<boolean>;
   /** Lets the user choose one item of `control`'s menu. */
@@ -72,7 +77,7 @@ export async function performControl(
     return result.ok ? undefined : { message: result.failure.message, failed: true };
   }
   await controllerModel.refresh();
-  const view = controllerModel.current();
+  const view = hooks.origin ? await controllerModel.viewAt(hooks.origin) : controllerModel.current();
   if (selection !== getSelectedRuntimeId() || (shown && shown.targets.selected.id !== view?.targets.selected.id)) {
     return undefined;
   }
@@ -118,7 +123,7 @@ function perform(
     case "disconnect":
       return disconnect(view);
     case "debug":
-      return debug(view);
+      return debug(view, hooks);
     case "endDebug":
       return endDebug(view);
     case "download":
@@ -127,49 +132,6 @@ function perform(
       return control.request ? deploy(context, view, control, confirmed) : hooks.updateSimulator();
     default:
       return control.request ? act(view, control, confirmed) : own(context, view, control, hooks);
-  }
-}
-
-/** The active inspector uses the bar's action and confirmation, with the view that drew its buttons.
- * Rust checks the originating node and selection against the selected controller and reads the
- * controller again before preparing, then rechecks the selection and connection after confirmation. */
-export async function performInspectorControl(
-  view: ControllerView,
-  nodeEndpoint: unknown,
-  id: unknown
-): Promise<ControlOutcome | undefined> {
-  const selection = () => ({
-    ...view.target,
-    nodeEndpoint,
-    control: id,
-    expected: view.expected,
-    selectionId: view.selectionId,
-    currentSelectionId: getSelectedRuntimeId(),
-  });
-  const prepared = await projectRequest<{ control: ControllerControl }>(CONTROLLER, {
-    action: "controllerInspector",
-    ...selection(),
-  });
-  if (!prepared.ok) return { message: prepared.error, failed: true };
-  const { control } = prepared;
-  if (control.confirm && await vscode.window.showWarningMessage(
-    control.confirm, { modal: true }, control.label
-  ) !== control.label) return undefined;
-  const accepted = await projectRequest<object>(CONTROLLER, {
-    action: "controllerInspectorAccept",
-    ...selection(),
-  });
-  if (!accepted.ok) return { message: accepted.error, failed: true };
-  switch (control.id) {
-    case "liveValues":
-      await vscode.commands.executeCommand("trust-lsp.debug.openIoPanel");
-      return undefined;
-    case "debug":
-      return debug(view);
-    case "endDebug":
-      return endDebug(view);
-    default:
-      return act(view, control, control.confirm !== undefined);
   }
 }
 
@@ -281,7 +243,7 @@ async function disconnect(view: ControllerView): Promise<ControlOutcome | undefi
 }
 
 /** Debug: launches the Simulator under the debugger, or attaches a debug session to a runtime that runs. */
-async function debug(view: ControllerView): Promise<ControlOutcome | undefined> {
+async function debug(view: ControllerView, hooks: ControlHooks): Promise<ControlOutcome | undefined> {
   const { target } = view;
   if (target.owner === "simulator") {
     await vscode.commands.executeCommand("trust-lsp.debug.start");
@@ -298,8 +260,15 @@ async function debug(view: ControllerView): Promise<ControlOutcome | undefined> 
   if (!result.ok) {
     return { message: result.failure.message, failed: true };
   }
-  void vscode.commands.executeCommand("trust-lsp.debug.openIoPanel");
+  openLiveValues(hooks);
   return undefined;
+}
+
+/** Live Values beside a program that has just started or is debugged. */
+function openLiveValues(hooks: ControlHooks): void {
+  if (!hooks.origin) {
+    void vscode.commands.executeCommand("trust-lsp.debug.openIoPanel");
+  }
 }
 
 /** End Debug: ends the debug session attached to the target; the connection and the program stay as they are. */
@@ -335,7 +304,7 @@ async function own(
     if (!attached.ok) {
       return { message: attached.message ?? "", failed: true };
     }
-    void vscode.commands.executeCommand("trust-lsp.debug.openIoPanel");
+    openLiveValues(hooks);
     return undefined;
   }
   if (control.id === "stop") {
