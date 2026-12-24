@@ -942,7 +942,12 @@ Before the build, the Linux job removes the runner's preinstalled toolchains tha
 .NET, Haskell, Android, Swift, Boost, the JVMs, the hosted tool cache and the Docker images: the
 build links each of trust-runtime's integration tests as a binary of its own, and the mesh TLS gate
 builds its own variant after the suite, which ran out of the 98 GB a narrower cleanup left in three
-runs of 23 November 2026. The job prints the free disk before that gate.
+runs of 23 November 2026. The Linux job also builds its test programs without debug information
+(`CARGO_PROFILE_DEV_DEBUG` and `CARGO_PROFILE_TEST_DEBUG` are `none`): of the 242 MB of one of
+trust-runtime's test programs, 178 MB were line tables, and the workspace has 660 such programs, which
+filled the runner's 145 GB on 23 December 2026. A backtrace there names the functions without their
+lines; a panic's message names its file and line all the same, and macOS and Windows keep the line
+tables. The job prints the free disk before that gate.
 A shard's tests have two hours on macOS and Windows and one hour on Linux,
 which `CI_FULL_TEST_TIMEOUT_SECONDS` may change: their runners are slower, and a macOS
 runner took longer than an hour (28 October 2026). A shard that exceeds its limit

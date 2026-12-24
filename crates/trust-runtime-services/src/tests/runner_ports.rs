@@ -767,6 +767,8 @@ pub(crate) struct CycleScript {
     pub(crate) failing_scans: VecDeque<RuntimeError>,
     /// Time that passes before a scan's work starts, so the program can miss its deadline.
     pub(crate) stall: Duration,
+    /// Time that beginning the tasks' timing takes, as a part of a start.
+    pub(crate) timing_reset_time: Duration,
     /// Time a debugger hold takes after a scan's work, inside the scan: it passes on the clock
     /// and is held time, which is no active time (specification 11 §6.6).
     pub(crate) held: Duration,
@@ -805,6 +807,7 @@ impl Default for CycleScript {
             cycle_interval: value::Duration::from_millis(10),
             failing_scans: VecDeque::new(),
             stall: Duration::ZERO,
+            timing_reset_time: Duration::ZERO,
             held: Duration::ZERO,
             scan_time: Duration::ZERO,
             failing_restarts: VecDeque::new(),
@@ -999,10 +1002,9 @@ impl ResourceCycle for ScriptedCycle<'_> {
     }
 
     fn reset_task_timing(&mut self, now: value::Duration) {
-        self.script
-            .borrow_mut()
-            .calls
-            .push(CycleCall::TaskTiming(since_start(now)));
+        let mut script = self.script.borrow_mut();
+        script.calls.push(CycleCall::TaskTiming(since_start(now)));
+        self.clock.advance(script.timing_reset_time);
         self.cycle.reset_task_timing(now);
     }
 

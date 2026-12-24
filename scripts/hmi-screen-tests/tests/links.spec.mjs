@@ -4,6 +4,7 @@
 // runtime cannot follow shows the start page with a message at the top that stays until it is
 // closed. Nothing is logged in: a link gives no right (§11.2 item 5).
 import { expect, test } from "@playwright/test";
+import { boxOf } from "./phone-measure.mjs";
 
 const EQUIPMENT = `http://127.0.0.1:${Number(process.env.HMI_SCREEN_EQUIPMENT_PORT || 18481)}`;
 const POPUP = '[data-part="popup"]';
@@ -93,8 +94,7 @@ test.describe("on a phone, which is what scans a sticker", () => {
     const errors = [];
     page.on("pageerror", (error) => errors.push(String(error)));
     const inside = async (locator) => {
-      const box = await locator.boundingBox();
-      expect(box).not.toBeNull();
+      const box = await boxOf(locator);
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(390);
     };
@@ -108,8 +108,8 @@ test.describe("on a phone, which is what scans a sticker", () => {
     await expect(message).toBeVisible({ timeout: 30_000 });
     await inside(message);
     // Wide enough to read: the message of a link is not squeezed into half of the screen.
-    expect((await message.boundingBox()).width).toBeGreaterThanOrEqual(300);
-    const close = await message.locator('[data-action="close"]').boundingBox();
+    expect((await boxOf(message)).width).toBeGreaterThanOrEqual(300);
+    const close = await boxOf(message.locator('[data-action="close"]'));
     expect(close.width).toBeGreaterThanOrEqual(44);
     expect(close.height).toBeGreaterThanOrEqual(44);
     await page.screenshot({ path: test.info().outputPath("link-unknown-page-phone.png") });

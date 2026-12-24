@@ -65,6 +65,16 @@ export async function ready(page) {
   await expect(page.locator(".hmi-surface [data-object]").first()).toBeAttached({ timeout: 30_000 });
 }
 
+/** The box of an element, once it has one: the display draws a panel again when its first live values come, and an
+ * element of the drawing before has none then. */
+export async function boxOf(locator) {
+  let box = null;
+  await expect
+    .poll(async () => (box = await locator.boundingBox()), { message: "the element has a box" })
+    .not.toBeNull();
+  return box;
+}
+
 /** The pages of an example, as its own navigation lists them. */
 export async function pagesOf(request, base) {
   const answer = await request.get(`${base}/api/hmi/page`);
