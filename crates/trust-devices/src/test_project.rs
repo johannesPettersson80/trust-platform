@@ -22,9 +22,9 @@ impl TempFolder {
         Self { path }
     }
 
-    /// Writes `text` to `relative`, creating its folders.
+    /// Writes `text` to `relative`, creating its folders, and gives its path.
     pub(crate) fn write(&self, relative: &str, text: &str) -> PathBuf {
-        let path = self.path.join(relative);
+        let path = self.join(relative);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).expect("create the file's folder");
         }
@@ -32,9 +32,10 @@ impl TempFolder {
         path
     }
 
-    /// The path of `relative` in the folder.
+    /// The path of `relative` in the folder, with the separators of the system: on Windows a `/` in
+    /// `relative` would stay, and the product's own paths have none.
     pub(crate) fn join(&self, relative: &str) -> PathBuf {
-        self.path.join(relative)
+        self.path.join(relative).components().collect()
     }
 }
 
