@@ -145,3 +145,6 @@ fn socket_lists(member: &Value) -> Result<SocketLists, String> {
         listen: list("listen")?,
     })
 }
+
+#[cfg(test)]
+mod tests;

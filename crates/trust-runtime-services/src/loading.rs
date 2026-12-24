@@ -8,7 +8,7 @@
 //! Only a `TRSTA002` container is committed, and the bench packer writes one with the install
 //! sequence of a first commit. A damaged container refuses the boot; the other slot never runs in
 //! its place. [`program_install`] is the request rule of `program.install`, which every runtime
-//! shares, and [`project_clients`] is what such a request brings of its project beside the program.
+//! shares, and [`crate::project_clients`] what such a request brings of its project beside the program.
 //! [`hmi_bindings`] judges an installation or an online change against the bindings of the
 //! HMI that the runtime serves. [`upload`] writes an upload into the store as its parts arrive, on a
 //! chip whose resource is Stopped. [`identity`] reads the identities `program.active` reports, in bounded reads.
@@ -21,7 +21,6 @@ pub mod hmi_bindings;
 pub mod identity;
 pub mod install;
 pub mod program_install;
-pub mod project_clients;
 pub mod reload;
 pub mod select;
 pub mod upload;
@@ -31,7 +30,7 @@ mod boot_contract_tests;
 #[cfg(test)]
 mod identity_contract_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use alloc::vec::Vec;
 

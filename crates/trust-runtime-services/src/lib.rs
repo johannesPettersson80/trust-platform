@@ -14,8 +14,9 @@
 //! time a device without a battery-held clock takes from the computer that talks to it.
 //! [`installation`] checks the `TRSTA001` and `TRSTA002` containers a chip holds its installed
 //! program in before any payload is exposed. [`loading`] installs a program into the two slots of
-//! the program store and selects the installed one after a reset. [`identify`] makes a runtime
-//! show where it is by blinking one output. Transports, threads, files, clocks and host state
+//! the program store and selects the installed one after a reset, and [`project_clients`] is what an
+//! install brings of its project beside the program. [`identify`] makes a runtime show where it is
+//! by blinking one output. Transports, threads, files, clocks and host state
 //! stay in the platform that composes these services.
 
 #![no_std]
@@ -48,6 +49,7 @@ pub mod loading;
 pub mod method_call;
 pub mod metrics;
 pub mod ports;
+pub mod project_clients;
 pub mod protocol;
 pub mod resource;
 pub mod runner;

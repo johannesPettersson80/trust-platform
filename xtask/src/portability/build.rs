@@ -109,7 +109,7 @@ pub(super) fn firmware(root: &Path, firmware: &Firmware, report: &str) -> Result
     let elf = fs::read(&artifacts.elf).context("read linked firmware")?;
     let parent = artifacts.report.parent().context("report has no folder")?;
     configuration["firmware_folder"] =
-        super::firmware_folder::write(&crate_dir, chip, &elf, &parent.join("firmware"))?.into();
+        crate::firmware_folder::write(&crate_dir, chip, &elf, &parent.join("firmware"))?.into();
     let map = fs::read(&artifacts.map).context("read the linker's map")?;
     let sizes = Sizes::read(&String::from_utf8_lossy(&map), &elf, &firmware.ram)?;
     configuration["sizes"] = sizes.json(&firmware.sizes);

@@ -41,7 +41,6 @@ use crate::live_values::var_requests::VariableQueuePort;
 use crate::live_values::RequestQueueFull;
 use crate::loading::deployment_hold::DeploymentHold;
 use crate::loading::install::Checked;
-use crate::loading::project_clients::{ProjectClient, ProjectClients};
 use crate::loading::reload;
 use crate::method_call::{MethodCall, MethodCallRefusal};
 use crate::metrics::RuntimeMetricsSnapshot;
@@ -50,6 +49,7 @@ use crate::ports::{
     ProgramControl, ProgramIdentities, ProgramIdentity, RecordsPort, ResourcePort, StatusPort,
     TransferSessionError,
 };
+use crate::project_clients::{ProjectClient, ProjectClients};
 use crate::protocol::{ControlRequest, ControlResponse};
 use crate::resource::commands::{CommandClass, CommandSendError};
 use crate::resource::replies::no_installed_program;

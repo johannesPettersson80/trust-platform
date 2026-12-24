@@ -21,10 +21,10 @@ use trust_runtime_core::scheduler::ResourceState;
 use super::deployment_hold::{self, named_hold};
 use super::hmi_bindings::{self, Change};
 use super::install::{self, InstallError};
-use super::project_clients::{ProjectClient, ProjectClients};
 use crate::dispatch::transfers::{take_upload, transfer_member};
 use crate::installation::{Admitted, ContainerBytes};
 use crate::ports::{BrokenBinding, ControlHost, ProgramIdentity};
+use crate::project_clients::{ProjectClient, ProjectClients};
 use crate::protocol::refused::Refused;
 use crate::protocol::ControlResponse;
 use crate::resource::replies::{hung_refusal, resource_not_running};
@@ -190,4 +190,4 @@ fn installed_result(identity: ProgramIdentity, broken: &[BrokenBinding]) -> Valu
 }
 
 #[cfg(test)]
-mod contract_tests;
+pub(crate) mod contract_tests;

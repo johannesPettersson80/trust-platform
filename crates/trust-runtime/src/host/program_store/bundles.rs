@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use trust_runtime_services::loading::project_clients::ProjectClient;
+use trust_runtime_services::project_clients::ProjectClient;
 
 use super::{io_error, publish_atomic, refused, StoreError, NAME_SEQUENCE};
 use crate::config::RuntimeConfig;

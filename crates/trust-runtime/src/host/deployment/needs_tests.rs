@@ -18,7 +18,7 @@ use trust_runtime_core::native::image::{
     TABLE_PREFIX_BYTES,
 };
 use trust_runtime_services::installation::encode_image;
-use trust_runtime_services::loading::project_clients::ProjectClients;
+use trust_runtime_services::project_clients::ProjectClients;
 
 use super::super::{online_change, program};
 use super::*;

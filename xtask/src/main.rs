@@ -9,6 +9,7 @@ use serde::Serialize;
 use serde_json::json;
 
 mod browser_command;
+mod firmware_folder;
 mod full_map;
 mod portability;
 mod software_map;

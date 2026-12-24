@@ -28,7 +28,6 @@ use trust_runtime_services::live_values::queues::{
 use trust_runtime_services::live_values::var_requests::VariableQueuePort;
 use trust_runtime_services::live_values::RequestQueueFull;
 use trust_runtime_services::loading::deployment_hold::DeploymentHold;
-use trust_runtime_services::loading::project_clients::{ProjectClient, ProjectClients};
 use trust_runtime_services::method_call::{MethodCall, MethodCallRefusal};
 use trust_runtime_services::metrics::RuntimeMetricsSnapshot;
 use trust_runtime_services::ports::{
@@ -36,6 +35,7 @@ use trust_runtime_services::ports::{
     ProgramControl, ProgramIdentities, ProgramIdentity, RecordsPort, ResourcePort, StatusPort,
     TransferSessionError, SCAN_THREAD,
 };
+use trust_runtime_services::project_clients::{ProjectClient, ProjectClients};
 use trust_runtime_services::resource::commands::CommandSendError;
 use trust_runtime_services::simulator_advance::{runs_cycles, Advance, AdvanceRefusal, Advanced};
 use trust_runtime_services::simulator_replay::{ReplayRefusal, ReplayReport};

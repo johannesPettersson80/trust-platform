@@ -33,13 +33,13 @@ use crate::live_values::queues::{
 use crate::live_values::var_requests::VariableQueuePort;
 use crate::live_values::RequestQueueFull;
 use crate::loading::deployment_hold::DeploymentHold;
-use crate::loading::project_clients::{ProjectClient, ProjectClients};
 use crate::metrics::RuntimeMetricsSnapshot;
 use crate::ports::{
     AccessPort, AuditRecord, AuditSink, BrokenBinding, EventSink, ExtensionDispatch,
     ProgramControl, ProgramIdentities, ProgramIdentity, RecordsPort, ResourcePort, StatusPort,
     TransferSessionError,
 };
+use crate::project_clients::{ProjectClient, ProjectClients};
 use crate::protocol::{ControlRequest, ControlResponse};
 use crate::resource::commands::CommandSendError;
 use crate::status::{IoDriverStatus, StatusSettings};

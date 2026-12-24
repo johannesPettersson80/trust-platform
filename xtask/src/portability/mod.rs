@@ -7,7 +7,6 @@ mod build_artifacts;
 mod database_runner;
 mod elf;
 mod firmware;
-mod firmware_folder;
 mod pack;
 mod sizes;
 mod source_identity;

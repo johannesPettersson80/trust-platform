@@ -9,9 +9,7 @@ use std::fs;
 use std::path::Path;
 
 use serde_json::{json, Value as Json};
-pub use trust_runtime_services::loading::project_clients::{
-    ProjectClient, ProjectClients, SocketLists,
-};
+pub use trust_runtime_services::project_clients::{ProjectClient, ProjectClients, SocketLists};
 
 use super::program_store::{
     scratch_path, stage_configuration, validate_bundle_relative_path, Payload, PayloadFile,

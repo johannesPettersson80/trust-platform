@@ -14,7 +14,7 @@ const FIRST_SLOT: &str = "ota_0";
 /// Writes the firmware folder of `chip` as `<parent>/<chip>`, from the linked firmware `elf` and the
 /// boot loader and the partition table of its crate. Answers whether truST installs the chip that
 /// way.
-pub(super) fn write(crate_dir: &Path, chip: &ChipFile, elf: &[u8], parent: &Path) -> Result<bool> {
+pub(crate) fn write(crate_dir: &Path, chip: &ChipFile, elf: &[u8], parent: &Path) -> Result<bool> {
     let (target, flash_size) = match chip.identity.name.as_str() {
         "esp32c6" => (Chip::Esp32c6, FlashSize::_8Mb),
         _ => return Ok(false),
