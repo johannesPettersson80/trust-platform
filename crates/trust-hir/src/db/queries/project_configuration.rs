@@ -131,7 +131,8 @@ fn entry_targets(
 }
 
 /// The global variables and the programs' variables of the file whose symbols are `symbols`, and those of
-/// every function block and class of which these hold an instance, inherited ones among them.
+/// every function block and class of which these hold an instance, inherited ones among them. A
+/// `VAR_IN_OUT` and a `VAR_EXTERNAL` hold none: they name a variable that is declared elsewhere.
 fn instance_variables(symbols: &SymbolTable) -> Vec<&Symbol> {
     let mut variables = Vec::new();
     let mut owners = Vec::new();
@@ -160,7 +161,12 @@ fn instance_variables(symbols: &SymbolTable) -> Vec<&Symbol> {
         }
         owners.extend(symbols.base_symbols(owner));
         for member in members.remove(&owner).unwrap_or_default() {
-            note_instances(symbols, member.type_id, &mut types, &mut owners);
+            if !matches!(
+                member.declared_qualifier,
+                Some(VarQualifier::InOut | VarQualifier::External)
+            ) {
+                note_instances(symbols, member.type_id, &mut types, &mut owners);
+            }
             variables.push(member);
         }
     }

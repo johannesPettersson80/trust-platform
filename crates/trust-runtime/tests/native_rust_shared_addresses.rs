@@ -79,6 +79,42 @@ impl Body for Desk {
         Ok(())
     }
 }
+
+/// Holds a mixer: writes two of its inputs' addresses through references, then changes the last field of
+/// its grid and the name of its order, and calls it.
+#[trust_fb(name = \"PLANNER\")]
+#[budget(\"4us\")]
+pub struct Planner {
+    #[in_out]
+    pub corner: Ref<Byte>,
+    #[in_out]
+    pub amount: Ref<Word>,
+    mixer: st::MIXER,
+}
+
+impl Body for Planner {
+    fn body(&mut self, cx: &mut Cx) -> Result<(), Fault> {
+        self.corner.set(cx, Byte(5))?;
+        self.amount.set(cx, Word(0x0102))?;
+        let grid = &mut self.mixer.input.GRID;
+        if let Some(field) = grid.get_mut(2).and_then(|row| row.get_mut(1)) {
+            *field = Byte(9);
+        }
+        self.mixer.input.ORDER.NAME = Str::from_text(\"Oat\");
+        self.mixer.call(cx)
+    }
+}
+
+/// Gives the recipe it is given a name and the amount 16#0203.
+#[trust_function(name = \"PRESCRIBE\")]
+#[budget(\"1us\")]
+pub fn prescribe(_cx: &mut Cx, recipe: InOut<'_, st::RECIPE>) -> Result<bool, Fault> {
+    let mut prescribed = recipe.get();
+    prescribed.NAME = Str::from_text(\"Rye\");
+    prescribed.AMOUNT = Word(0x0203);
+    recipe.set(prescribed);
+    Ok(true)
+}
 ";
 
 /// Runs one scan of a program with the variables `variables` and the statements `body`, and has `check` look
@@ -106,6 +142,22 @@ VAR
     CALLS : INT;
 END_VAR
 CALLS := CALLS + 1;
+END_FUNCTION_BLOCK
+
+TYPE RECIPE : STRUCT
+    NAME : STRING[8];
+    AMOUNT AT %QW4 : WORD;
+END_STRUCT; END_TYPE
+
+FUNCTION_BLOCK MIXER
+VAR_INPUT
+    GRID AT %QB8 : ARRAY[1..2, 0..1] OF BYTE;
+    ORDER : RECIPE;
+END_VAR
+VAR
+    MIXED : STRING[8];
+END_VAR
+MIXED := ORDER.NAME;
 END_FUNCTION_BLOCK
 
 PROGRAM Line
@@ -198,6 +250,45 @@ fn a_held_blocks_input_at_an_address_is_shared_both_ways() {
             },
         );
     }
+}
+
+/// The mixer's grid lies at `%QB8` to `%QB11`, row by row, and its order's amount at `%QW4`. PLANNER changes
+/// the grid's last field and the order's name alone: `Edge` at `%QB11` reads 9, and what its references wrote
+/// meanwhile stays, 5 in the first field and 16#0102 in the amount. Catches an array of two dimensions that is
+/// written as one of a single one, and a structure with a text that goes back whole, older than what was written
+/// at its component's address.
+#[test]
+fn a_held_blocks_arrays_and_structures_give_back_only_what_changed() {
+    one_scan(
+        "Block : PLANNER; Corner AT %QB8 : BYTE; Edge AT %QB11 : BYTE; Amount AT %QW4 : WORD;",
+        "Block(corner := Corner, amount := Amount);",
+        |program, ended| {
+            assert_eq!(ended, Ok(()));
+            assert_eq!(program.value("MAIN.EDGE"), Some(Value::Byte(9)));
+            assert_eq!(program.value("MAIN.CORNER"), Some(Value::Byte(5)));
+            assert_eq!(program.value("MAIN.AMOUNT"), Some(Value::Word(0x0102)));
+            let ordered = program.value("MAIN.BLOCK.MIXER.ORDER.AMOUNT");
+            assert_eq!(ordered, Some(Value::Word(0x0102)));
+            let mixed = program.value("MAIN.BLOCK.MIXER.MIXED");
+            assert_eq!(mixed, Some(Value::String("Oat".into())));
+        },
+    );
+}
+
+/// PRESCRIBE writes a whole recipe through its in-out, a text among its components: the next statement reads
+/// the amount 16#0203 at `%QW4`. Catches an in-out that nobody shares because it holds more than numbers.
+#[test]
+fn a_structure_written_through_an_in_out_is_shared() {
+    one_scan(
+        "Order : RECIPE; Amount AT %QW4 : WORD; Done : BOOL;",
+        "Done := PRESCRIBE(recipe := Order); Seen := Amount;",
+        |program, ended| {
+            assert_eq!(ended, Ok(()));
+            assert_eq!(program.value("MAIN.SEEN"), Some(Value::Word(0x0203)));
+            let name = program.value("MAIN.ORDER.NAME");
+            assert_eq!(name, Some(Value::String("Rye".into())));
+        },
+    );
 }
 
 /// A program that writes its byte in its first run and its bit in its second.

@@ -184,7 +184,7 @@ pub(super) fn held_members(
             cells: member.field(),
             rust,
             ty: member.ty,
-            shares: types.member_shares(member) && rust_shared::elementary(types, member.ty),
+            shares: types.member_shares(member) && rust_shared::by_value(types, member.ty),
         });
     }
     Ok((inputs, outputs))

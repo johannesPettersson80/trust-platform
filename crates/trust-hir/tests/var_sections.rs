@@ -468,6 +468,26 @@ END_PROGRAM
         vec![Vec::<String>::new(); 3]
     );
 
+    // Nor has a block one that takes it in a VAR_IN_OUT, which names the variable that a call gives.
+    let taker = "FUNCTION_BLOCK Taker
+VAR_IN_OUT
+    Given : Lamp;
+END_VAR
+Given();
+END_FUNCTION_BLOCK
+PROGRAM Main
+VAR
+    Uncalled : Taker;
+    Level : INT;
+END_VAR
+Level := Level + 1;
+END_PROGRAM
+";
+    assert_eq!(
+        messages_by_file(&[LAMP, taker, &other]),
+        vec![Vec::<String>::new(); 3]
+    );
+
     // A global at an incomplete address is a variable that exists, in a list of its own too.
     let globals = "VAR_GLOBAL
     Horn AT %Q* : BOOL;

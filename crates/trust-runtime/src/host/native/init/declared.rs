@@ -9,7 +9,8 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use smol_str::SmolStr;
-use trust_hir::TypeId;
+use trust_hir::types::{StructField, TypeRegistry};
+use trust_hir::{Type, TypeId};
 
 use super::super::model::Model;
 use super::super::types::{Kind, Ty};
@@ -72,7 +73,7 @@ impl Declared {
                     Some(Expr::StructInitializer(values)) => values,
                     _ => &[],
                 };
-                for field in struct_fields(builder.registry(), type_id).unwrap_or_default() {
+                for field in components(builder.registry(), type_id) {
                     let named = |other: &SmolStr| other.eq_ignore_ascii_case(&field.name);
                     let Some(member) = members.iter().find(|member| named(&member.name)) else {
                         continue;
@@ -133,5 +134,23 @@ impl Declared {
             binding.initial = initial;
         }
         Ok(())
+    }
+}
+
+/// The components of the structure or the union `type_id` of trust-hir's registry, through its
+/// aliases.
+fn components(registry: &TypeRegistry, type_id: TypeId) -> Vec<StructField> {
+    match registry.get(type_id) {
+        Some(Type::Alias { target, .. }) => components(registry, *target),
+        Some(Type::Union { variants, .. }) => variants
+            .iter()
+            .map(|variant| StructField {
+                name: variant.name.clone(),
+                type_id: variant.type_id,
+                address: variant.address.clone(),
+                default_initializer: variant.default_initializer,
+            })
+            .collect(),
+        _ => struct_fields(registry, type_id).unwrap_or_default(),
     }
 }

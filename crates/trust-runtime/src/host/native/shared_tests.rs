@@ -71,12 +71,14 @@ fn a_wide_variable_meets_every_one_that_it_covers() {
 }
 
 /// Two variables at one hierarchical address share its value; one at another address of the same
-/// first number does not (specification 03 §5). Catches a hierarchical address taken for the byte
-/// of its first number.
+/// first number does not, nor one of another size or another bit at the same numbers (specification 03
+/// §5). Catches a hierarchical address taken for the byte of its first number, or for its numbers alone.
 #[test]
 fn one_hierarchical_address_is_shared() {
     let shared = shared_of(
-        "first AT %QW2.5.7 : WORD; second AT %QW2.5.7 : WORD; other AT %QW2.5.8 : WORD; flat AT %QW2 : WORD;",
+        "first AT %QW2.5.7 : WORD; second AT %QW2.5.7 : WORD; other AT %QW2.5.8 : WORD;
+         flat AT %QW2 : WORD; narrow AT %QB2.5.7 : BYTE;
+         bit AT %QX2.5.7 : BOOL; beside AT %QX2.5.6 : BOOL;",
     );
     assert_eq!(shared, ["FIRST", "SECOND"]);
 }

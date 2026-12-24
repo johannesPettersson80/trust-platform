@@ -585,7 +585,8 @@ by HIR.
   (`02-data-types.md` §3.6).
 - A variable of a function's or a method's `VAR`, or of `VAR_TEMP`, that is declared at an address is the
   one variable at that address. A call begins with the value that lies there, not with the default of its
-  type; an initial value that the declaration gives is written there at the start of each call.
+  type; an initial value that the declaration gives is written there at the start of each call, and by
+  no start of the program.
 - Such a section holds no instance of a type that has a variable at an address, and no array or structure
   of one: it would last no longer than the call. The build refuses it by the variable's name; the instance
   belongs into `VAR_STAT`, into a program, a function block or a class, or among the globals.

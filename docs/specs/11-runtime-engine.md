@@ -3451,7 +3451,8 @@ keeps, and where these differ, the later one of this order counts:
 1. the default value of a variable that is declared without an initial value;
 2. a declared initial value: the variable's own, the one that the instance which holds it or a
    `VAR_CONFIG` entry gives it, or the one that its type declares. An element or a member that such a
-   value leaves out has the first place;
+   value leaves out has the first place, and so has a variable of a function, of a method or of
+   `VAR_TEMP`, whose initial value its call writes;
 3. a value that the restart keeps: a retained one, or that of a variable marked
    `noinit` (specification 10 §4.8).
 

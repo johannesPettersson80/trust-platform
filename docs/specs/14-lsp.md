@@ -1879,7 +1879,9 @@ file's memory grows with what it uses, not with the size of its project.
   request (§6.1.2, §6.4.1).
 - Whether a `VAR_CONFIG` entry completes a variable's incomplete address (specification 03 §5) is answered for the
   whole project, since the file of a function block names neither the program nor the configuration. The answer keeps
-  which variables are completed, not the declarations on the way to them.
+  which variables are completed, not the declarations on the way to them. So it is an answer for a declaration, not
+  for each instance of it: the build alone reports an instance without an entry whose declaration has one for
+  another instance, a structure's component, an instance in `VAR_STAT` and one of a library's block.
 
 Two files that declare the same name are reported where the name is declared or used; a file that neither declares
 nor uses the name does not report it.

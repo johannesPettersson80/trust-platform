@@ -101,7 +101,7 @@ impl Types<'_> {
 
     /// Whether a write of the variable of type `ty` that a reference, a pointer or a `VAR_IN_OUT`
     /// names is shared: it may name every variable of its type. A value that holds an instance has no
-    /// address of its own.
+    /// address of its own, but its parts may have one.
     pub(super) fn reference_shares(&self, ty: Ty) -> bool {
         if self.holds_instance(ty) {
             self.holds_shared(ty)
@@ -110,14 +110,29 @@ impl Types<'_> {
         }
     }
 
-    /// Whether a value of type `ty` holds an instance with a variable whose write is shared.
+    /// Whether a write of the component `member` of a value of the structure type `ty` is shared,
+    /// whatever variable the value lies in: the component is declared at an address of its own, or it
+    /// holds a variable whose write is shared.
+    pub(super) fn component_shares(&self, ty: Ty, member: &Member) -> bool {
+        let Kind::Struct { members } = &self.info(ty).kind else {
+            return false;
+        };
+        let index = members.iter().position(|known| known.name == member.name);
+        let address = index.and_then(|index| self.member_address(ty, index));
+        (address.is_some() && self.shared.any()) || self.holds_shared(member.ty)
+    }
+
+    /// Whether a value of type `ty` holds a variable at an address of its own whose write is shared: an
+    /// instance's, or a component of a structure.
     pub(super) fn holds_shared(&self, ty: Ty) -> bool {
-        if self.shared.members.is_empty() {
+        if !self.shared.any() {
             return false;
         }
         match &self.info(ty).kind {
             Kind::Fb { members, .. } => members.iter().any(|member| self.member_shares(member)),
-            Kind::Struct { members } => members.iter().any(|member| self.holds_shared(member.ty)),
+            Kind::Struct { members } => members
+                .iter()
+                .any(|member| self.component_shares(ty, member)),
             Kind::Array { elem, .. } => self.holds_shared(*elem),
             _ => false,
         }
@@ -193,6 +208,7 @@ fn overlapping(bindings: &[Binding]) -> BTreeSet<usize> {
         for (at, &first) in numbers.iter().enumerate() {
             numbers[at + 1..]
                 .iter()
+                .filter(|&&second| bindings[first].address == bindings[second].address)
                 .for_each(|&second| meet(first, second));
         }
     }

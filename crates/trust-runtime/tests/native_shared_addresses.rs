@@ -280,6 +280,57 @@ ByElement := Block[1];",
     harness.assert_eq("ByElement", Value::Word(9));
 }
 
+/// `Level` of every `Station` lies at `%MW0`, beside a timer, whose instance no copy moves: by the program's
+/// variable (5), by an element (6), by a function's in-out (7) and by a block's variable (8), each write is read
+/// in the byte there by the next statement, and the byte's 9 by all of them. Catches a structure that is judged by the
+/// instance that it holds, whose own components no write shares.
+#[test]
+fn a_component_at_an_address_is_shared_beside_an_instance() {
+    let harness = after_one_scan(
+        "TYPE Station : STRUCT
+    Level AT %MW0 : INT;
+    Delay : TON;
+END_STRUCT; END_TYPE
+
+FUNCTION Fill : BYTE
+VAR_IN_OUT
+    Target : Station;
+END_VAR
+Target.Level := 7;
+Fill := %MB0;
+END_FUNCTION
+
+FUNCTION_BLOCK Cellar
+VAR
+    Own : Station;
+END_VAR
+VAR_OUTPUT
+    Low : BYTE;
+END_VAR
+Own.Level := 8;
+Low := %MB0;
+END_FUNCTION_BLOCK
+",
+        "One : Station; Many : ARRAY[0..1] OF Station; Block : Cellar;
+ByVariable : BYTE; ByElement : BYTE; ByInOut : BYTE; ByBlock : BYTE; Sum : INT;",
+        "One.Level := 5;
+ByVariable := %MB0;
+Many[1].Level := 6;
+ByElement := %MB0;
+ByInOut := Fill(Target := One);
+Block(Low => ByBlock);
+%MB0 := 9;
+Sum := One.Level + Many[0].Level + Many[1].Level;",
+        Dialect::Iec,
+    );
+    harness.assert_eq("ByVariable", Value::Byte(5));
+    harness.assert_eq("ByElement", Value::Byte(6));
+    harness.assert_eq("ByInOut", Value::Byte(7));
+    harness.assert_eq("ByBlock", Value::Byte(8));
+    harness.assert_eq("Sum", Value::Int(27));
+    harness.assert_eq("Block.Own.Level", Value::Int(9));
+}
+
 /// A `FOR` loop's control variable at `%MW0`, in a release image, which keeps a control variable in a
 /// register where nothing else can write it. The byte `%MB0` follows it: 1 + 2 + 3 = 6. A byte that the
 /// body writes moves the loop on: 10 there makes the next value 11, past 5, so the second loop makes one
@@ -384,12 +435,13 @@ ByResult := Fault;",
 #[test]
 fn a_start_gives_one_value_by_the_order_of_the_declarations() {
     let harness = after_one_scan(
-        "TYPE Seven : INT := 7; END_TYPE",
+        "TYPE Seven : INT := 7; Choice : UNION Count : WORD := 16#0108; END_UNION; END_TYPE",
         "BareByte AT %MB0 : BYTE := 16#05; Bare AT %MW0 : WORD;
 Early AT %MW2 : WORD := 16#0102; EarlyByte AT %MB2 : BYTE := 16#07;
 LateByte AT %MB4 : BYTE := 16#07; Late AT %MW4 : WORD := 16#0102;
 Typed AT %MW6 : Seven; TypedByte AT %MB6 : BYTE;
-Third AT %MB12 : BYTE := 16#09; Listed AT %MB10 : ARRAY[0..2] OF BYTE := [1, 2];",
+Third AT %MB12 : BYTE := 16#09; Listed AT %MB10 : ARRAY[0..2] OF BYTE := [1, 2];
+Chosen AT %MW14 : Choice; ChosenByte AT %MB14 : BYTE;",
         "",
         Dialect::Iec,
     );
@@ -399,6 +451,8 @@ Third AT %MB12 : BYTE := 16#09; Listed AT %MB10 : ARRAY[0..2] OF BYTE := [1, 2];
     harness.assert_eq("TypedByte", Value::Byte(7));
     harness.assert_eq("Listed[2]", Value::Byte(9));
     harness.assert_eq("Third", Value::Byte(9));
+    harness.assert_eq("Chosen.Count", Value::Word(0x0108));
+    harness.assert_eq("ChosenByte", Value::Byte(8));
 }
 
 /// A warm restart keeps the retained byte, which then counts over the word's declared initial value: 16#0101

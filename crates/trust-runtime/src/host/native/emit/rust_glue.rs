@@ -246,7 +246,7 @@ fn loaded(
     for (index, (place, value)) in places.iter().zip(&values).enumerate() {
         let loaded = load_in(lowerer, place.ty, &place.expr, structures)?;
         lowerer.line(&format!("let mut {value} = {loaded};"));
-        let kept = (place.shares && rust_shared::elementary(&lowerer.model.types, place.ty))
+        let kept = (place.shares && rust_shared::by_value(&lowerer.model.types, place.ty))
             .then(|| format!("rg{index}"));
         if let Some(kept) = &kept {
             lowerer.line(&format!("let {kept} = {value};"));
@@ -312,7 +312,7 @@ fn shared_in_outs(
         }
         let ty = lowerer.model.ty(param.type_id)?;
         let types = &lowerer.model.types;
-        if types.reference_shares(ty) && rust_shared::elementary(types, ty) {
+        if types.reference_shares(ty) && rust_shared::by_value(types, ty) {
             places.push(crate::native::lower::parameter(&param.name));
         }
     }

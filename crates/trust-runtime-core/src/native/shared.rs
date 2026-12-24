@@ -154,7 +154,7 @@ impl SharedAddresses {
     pub(super) fn of(bindings: &[Binding]) -> Self {
         let binding = |number: u32| &bindings[number as usize];
         let mut by_address: Vec<u32> = (0..).zip(bindings).map(|(number, _)| number).collect();
-        by_address.sort_unstable_by_key(|&number| binding(number).address());
+        sort(&mut by_address, &|number| binding(number).address());
         let mut shares = alloc::vec![false; by_address.len()];
         for (at, &first) in by_address.iter().enumerate() {
             let first = binding(first);
@@ -179,7 +179,10 @@ impl SharedAddresses {
         by_address.retain(|_| shares.next().unwrap_or(false));
         by_address.shrink_to_fit();
         let mut by_place = by_address.clone();
-        by_place.sort_unstable_by_key(|&number| binding(number).place());
+        sort(&mut by_place, &|number| {
+            let (area, offset) = binding(number).place();
+            (area, false, offset)
+        });
         Self {
             by_place,
             by_address,
@@ -189,6 +192,12 @@ impl SharedAddresses {
     pub(super) fn is_empty(&self) -> bool {
         self.by_place.is_empty()
     }
+}
+
+/// Puts `numbers` in the order of `key`. Both orders have this one function, since each kind of key
+/// takes a copy of the standard library's sort, 2.7 KB of a chip's flash.
+fn sort(numbers: &mut [u32], key: &dyn Fn(u32) -> (u8, bool, u32)) {
+    numbers.sort_unstable_by_key(|&number| key(number));
 }
 
 /// How much a value counts among the ones that variables with overlapping addresses start with

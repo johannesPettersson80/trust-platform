@@ -405,16 +405,18 @@ impl Lowerer<'_, '_> {
     }
 
     /// Whether a write of the member `member` of `base` is shared: an instance's when the member's own
-    /// declaration has such an address, a structure's when the structure's has.
+    /// declaration has such an address, a structure's when the structure's or the component's has.
     pub(super) fn member_shares(&self, base: &Place, member: &Member) -> bool {
+        let types = &self.model.types;
         match self.info(base.ty).kind {
-            Kind::Fb { .. } => self.model.types.member_shares(member),
-            _ => self.element_shares(base, member.ty),
+            Kind::Fb { .. } => types.member_shares(member),
+            _ if types.holds_instance(base.ty) => types.component_shares(base.ty, member),
+            _ => base.shares,
         }
     }
 
-    /// Whether a write of a part of `base` of type `ty` is shared: a value that holds an instance has
-    /// no address of its own, any other one is a variable at one address or lies in one.
+    /// Whether a write of the element of type `ty` of the array `base` is shared: a value that holds an
+    /// instance has no address of its own, any other one is a variable at one address or lies in one.
     pub(super) fn element_shares(&self, base: &Place, ty: Ty) -> bool {
         if self.model.types.holds_instance(base.ty) {
             self.model.types.holds_shared(ty)
